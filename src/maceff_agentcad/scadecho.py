@@ -36,6 +36,9 @@ from maceff_agentcad import annotate
 MARKER = "MACEFF_AGENTCAD_QC"
 
 _DECLARATION = re.compile(r'ECHO: "' + MARKER + r'"(?:,|\s*\Z)')
+#: The marker before the rename. It is not read; a file that still uses it is told so, never skipped in silence.
+OLD_MARKER = "AGENTCAD_QC"
+_OLD_DECLARATION = re.compile(r'ECHO: "' + OLD_MARKER + r'"(?:,|\s*\Z)')
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?=\s*=)")
 _TOKEN = re.compile(r"[^\s,\[\]]+")
 _INTEGER = re.compile(r"[+-]?\d+\Z")
@@ -202,6 +205,18 @@ def declaration_lines(*stderr: str) -> List[str]:
     for text in stderr:
         for line in (text or "").splitlines():
             if is_declaration(line) and line not in seen:
+                seen.add(line)
+                found.append(line)
+    return found
+
+
+def old_marker_lines(*stderr: str) -> List[str]:
+    """The ECHO lines in the given standard-error texts that carry the old marker, each distinct line once.
+    They are not declarations: the engine names them in a warning so the file can be updated."""
+    seen, found = set(), []
+    for text in stderr:
+        for line in (text or "").splitlines():
+            if _OLD_DECLARATION.match(line) and line not in seen:
                 seen.add(line)
                 found.append(line)
     return found

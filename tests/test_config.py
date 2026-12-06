@@ -104,3 +104,31 @@ def test_config_init_anywhere_keeps_outputs_in_that_folder(tmp_path, monkeypatch
     monkeypatch.chdir(folder)
     main(["config-init"])
     assert _session_folder(folder) == folder.resolve()
+
+
+def test_a_project_with_only_the_old_file_is_not_read_and_says_how_to_rename_it(tmp_path, capsys):
+    from maceff_agentcad.config import ProjectConfig, find_project
+    (tmp_path / "agentcad.toml").write_text('[project]\nname = "old"\n')
+    inner = tmp_path / "src"
+    inner.mkdir()
+    assert ProjectConfig.discover(inner) is None
+    assert find_project(tmp_path) is None
+    err = capsys.readouterr().err
+    assert err.count("agentcad.toml") >= 1 and "maceff-agentcad.toml" in err
+    assert str(tmp_path / "agentcad.toml") in err
+
+
+def test_the_new_file_wins_and_the_old_one_beside_it_says_nothing(tmp_path, capsys):
+    from maceff_agentcad.config import ProjectConfig
+    (tmp_path / "agentcad.toml").write_text('[project]\nname = "old"\n')
+    (tmp_path / "maceff-agentcad.toml").write_text('[project]\nname = "new"\n')
+    assert ProjectConfig.discover(tmp_path).name == "new"
+    assert capsys.readouterr().err == ""
+
+
+def test_an_old_table_in_the_new_file_is_named_as_ignored(tmp_path, capsys):
+    from maceff_agentcad.config import ProjectConfig
+    (tmp_path / "maceff-agentcad.toml").write_text('[agentcad]\nversion = "9"\n\n[project]\nname = "p"\n')
+    cfg = ProjectConfig.load(tmp_path / "maceff-agentcad.toml")
+    assert cfg.version != "9"
+    assert "[agentcad]" in capsys.readouterr().err

@@ -178,3 +178,14 @@ def test_maceff_agentcad_qc_flags_the_hole_at_the_users_file_and_the_teardrop_pa
     code, report, _ = _report(proj, capsys)
     assert not [f for f in report["findings"] if f["rule"] == "max_overhang"] and code == 0
     assert report["annotations"]["features"][0]["name"] == "pin hole"
+
+
+def test_a_declaration_under_the_old_marker_is_not_read_and_says_so(scad, tmp_path):
+    source = tmp_path / "old.scad"
+    source.write_text('echo("AGENTCAD_QC", "feature", name="boss", box=[0, 0, 0, 4, 4, 4]);\ncube(4);\n')
+    for result in (scad.render(source, tmp_path / "views", views=["iso"], image_size=64),
+                   scad.export(source, tmp_path / "old.stl")):
+        assert result.success, result.errors
+        assert "qc_annotations" not in result.metadata                          # the data names are new-only
+        said = [w for w in result.warnings if "AGENTCAD_QC" in w]
+        assert len(said) == 1 and "old.scad" in said[0] and '"MACEFF_AGENTCAD_QC"' in said[0]
