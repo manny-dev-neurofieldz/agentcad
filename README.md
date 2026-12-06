@@ -9,7 +9,7 @@ A design loop for an AI agent and parametric CAD: write the part as code, render
 
 Each picture comes from a [walkthrough](#walkthroughs) that runs as printed, replayed by `python examples/build_walkthroughs.py`.
 
-> **Renamed.** This project was called agentcad. The command is now `maceff_agentcad` (`agentcad` still runs, and says so on stderr), the package `maceff_agentcad`, the policies `maceff-agentcad-*` and the plugin's skills `/maceff-agentcad:<skill>`. The old data names are no longer read: rename a project's `agentcad.toml` to `maceff-agentcad.toml`, the `AGENTCAD_*` variables to `MACEFF_AGENTCAD_*`, the user config folder `~/.config/agentcad` to `~/.config/maceff-agentcad`, and the `AGENTCAD_QC` annotations in OpenSCAD sources to `MACEFF_AGENTCAD_QC`.
+> **Renamed.** This project was called agentcad. The command is now `maceff_agentcad` (`agentcad` still runs, and says so on stderr), the package `maceff_agentcad`, the policies `maceff-agentcad-*` and the plugin's skills `/maceff-agentcad:<skill>`. The old data names are no longer read: rename a project's `agentcad.toml` to `maceff-agentcad.toml`, the `AGENTCAD_*` variables to `MACEFF_AGENTCAD_*`, the user config folder `~/.config/agentcad` to `~/.config/maceff-agentcad`, and the `AGENTCAD_QC` annotations in OpenSCAD sources to `MACEFF_AGENTCAD_QC`. An old `agentcad.toml` where a project is looked for, an `[agentcad]` table, or an `AGENTCAD_QC` echo is reported on stderr or as a render warning, never read.
 
 ## Start here
 
