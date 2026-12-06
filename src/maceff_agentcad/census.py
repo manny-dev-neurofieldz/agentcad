@@ -215,7 +215,9 @@ def _distance(a, b) -> Optional[float]:
 #: A bore whose faces sweep at least this angle (deg) is a whole hole; less is an arc of an outline.
 WHOLE_DEG = 359.0
 #: A concave arc sweeping less than this (deg) is outline (a corner, a fillet), not a void that holds anything.
-SEAT_DEG = 180.0
+#: Corners and fillets sweep about 90; a seat about 180, and a measured half round can fall just under it, so the
+#: cut sits between the two rather than on the seat.
+SEAT_DEG = 135.0
 
 
 def _arc_segment(b3d, face, d, length) -> Any:
@@ -281,6 +283,26 @@ def _clip(shape, slab):
         return None
 
 
+def _in_window(feature: Dict[str, Any], windows: List[Dict[str, Any]]) -> bool:
+    """Whether a bore is the round end of a window (an obround slot's half rounds): one of its arc edges is an
+    edge of a window's outline. The window is the feature; its ends are not bores of their own."""
+    marks = []
+    for w in windows:
+        for e in w["wire"].edges():
+            if str(e.geom_type).split(".")[-1].lower() == "circle":
+                marks.append(_vec(e.position_at(0.5)))
+    if not marks:
+        return False
+    for f in feature["faces"]:
+        for e in f.edges():
+            if str(e.geom_type).split(".")[-1].lower() != "circle":
+                continue
+            m = _vec(e.position_at(0.5))
+            if any(math.sqrt(_dot(_sub(m, k), _sub(m, k))) < AXIS_TOL for k in marks):
+                return True
+    return False
+
+
 def _boxes_near(a, b, margin: float) -> bool:
     ba, bb = a.bounding_box(), b.bounding_box()
     return not (ba.max.X + margin < bb.min.X or bb.max.X + margin < ba.min.X or ba.max.Y + margin < bb.min.Y
@@ -295,8 +317,10 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
     b3d = probe._b3d()
     part = probe.load_shape(part_path, part_defines)
     bores = [f for f in _cylinders(part) if f["kind"] == "bore"]
+    windows = _windows(part)
+    bores = [f for f in bores if not _in_window(f, windows)]
     outline = [f for f in bores if f["arc_deg"] < SEAT_DEG]
-    feats = [f for f in bores if f["arc_deg"] >= SEAT_DEG] + _windows(part)
+    feats = [f for f in bores if f["arc_deg"] >= SEAT_DEG] + windows
     bosses = [f for f in _cylinders(part) if f["kind"] == "boss"]
     bb = part.bounding_box()
     thin = min(range(3), key=lambda i: (bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z)[i])
@@ -345,8 +369,12 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
                      "clearance_mm": None if gap is None else round(gap, 4)}
             if occ > OCCUPIED_MM3:
                 row["counterparts"].append(entry)
-            elif gap is not None and gap <= near:
-                row["beside"].append(entry)     # near the feature, nothing inside it: a lid, a neighbour
+            else:
+                # nothing inside: how near its walls the whole member comes (a lid resting over it, a neighbour)
+                near_gap = _distance(walls, shape)
+                if near_gap is not None and near_gap <= near:
+                    entry["clearance_mm"] = round(near_gap, 4)
+                    row["beside"].append(entry)
         row["verdict"] = "occupied" if row["counterparts"] else "no counterpart found"
         rows.append(row)
     for rec in members:
