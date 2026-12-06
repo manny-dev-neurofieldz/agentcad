@@ -366,6 +366,7 @@ def test_probe_rays_reads_a_parameter_override_and_an_stl(bore_block, bore_stl, 
 
 def test_probe_rays_names_what_is_missing_or_wrong(bore_block, tmp_path, capsys):
     from maceff_agentcad import cli
+    (tmp_path / "part.scad").write_text("cube(1);\n")             # a file that exists, of a kind rays does not read
     for argv, code, words in ((["probe", "rays", str(bore_block)], 2, "at least one --line or --fan"),
                               (["probe", "rays", str(bore_block), "--line", "1,2:3"], 2, "line spec"),
                               (["probe", "rays", str(bore_block), "--fan", "0,0,0:0,0,1:0"], 2, "fan spec"),

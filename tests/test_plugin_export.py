@@ -32,8 +32,15 @@ def test_an_export_holds_the_manifest_the_skills_the_reviewer_and_the_hooks(tmp_
     out = tmp_path / "plug"
     written = plugin.export(out)
     rel = sorted(str(p.relative_to(out)) for p in written)
-    assert rel == sorted([".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/run.sh", "agents/design-reviewer.md"]
+    assert rel == sorted([".claude-plugin/plugin.json", ".claude-plugin/icon.png", "README.md", "hooks/hooks.json",
+                          "hooks/run.sh", "agents/design-reviewer.md"]
                          + [f"skills/{s}/SKILL.md" for s in _shipped_skills()])
+    readme = (out / "README.md").read_text()
+    assert all(f"/maceff-agentcad:{s}" in readme for s in _shipped_skills()) and len(readme.split()) >= 40
+    icon = (out / ".claude-plugin/icon.png").read_bytes()
+    assert icon[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = int.from_bytes(icon[16:20], "big"), int.from_bytes(icon[20:24], "big")
+    assert width == height and 512 <= width <= 2048 and len(icon) < 2 * 1024 * 1024
     assert len(_shipped_skills()) >= 6
     meta = json.loads((out / ".claude-plugin/plugin.json").read_text())
     assert meta["name"] == "maceff-agentcad" and meta["version"] == maceff_agentcad.__version__
@@ -137,3 +144,4 @@ def test_claude_code_validates_the_export_strictly(tmp_path):
         assert done.returncode == 0 and report["success"], (manifest, done.stdout[-2000:])
         assert not report["manifest"]["warnings"] and not report["manifest"]["errors"]
         assert all(not c["warnings"] and not c["errors"] for c in report["contents"])
+        assert "README_MISSING" not in done.stdout + done.stderr and "ICON_MISSING" not in done.stdout + done.stderr

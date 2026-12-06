@@ -16,6 +16,8 @@ do the hooks (maceff_agentcad.plugin_hooks). The claude-code layout:
 
     .claude-plugin/plugin.json        name, version (the package's), description, author, license
     .claude-plugin/marketplace.json   with ``marketplace``: a local marketplace offering this plugin from "./"
+    .claude-plugin/icon.png           the package's icon, when it ships one
+    README.md                         what the plugin is, its skills and when each is for, what it needs
     skills/<name>/SKILL.md            each skill, invoked as /maceff-agentcad:<name>
     agents/design-reviewer.md         the reviewer agent, maceff-agentcad:design-reviewer
     hooks/hooks.json                  SessionStart, PostToolUse on Bash, PreToolUse on edits
@@ -37,7 +39,7 @@ NAME = bundles.NAME
 CMD = bundles.COMMAND
 TARGETS = ("claude-code", "maceff", "agents-md", "api-tools")
 #: What a claude-code export writes at the top of its folder; an earlier export holds only these.
-WRITTEN = (".claude-plugin", "agents", "hooks", "skills")
+WRITTEN = (".claude-plugin", "agents", "hooks", "skills", "README.md")
 #: The file that marks every other target's export as maceff-agentcad's, so a re-export may replace it.
 MARKER = "maceff-agentcad-export.json"
 MACEFF_LINK = "https://github.com/cversek/MacEff"
@@ -121,9 +123,39 @@ def runner(b: Optional[Bundle] = None) -> bytes:
     return RUN_SH.format(version=b.version, missing=missing).encode("ascii")
 
 
+def plugin_readme(b: Bundle) -> str:
+    """README.md: what the plugin is, each skill with the moment it is for, and what it needs to run."""
+    skills = "\n".join(f"- `/{b.name}:{s.name}`: {s.description}" for s in b.skills)
+    return f"""# {b.name} {b.version}
+
+{b.description}
+
+This plugin carries {b.name}'s skills, its design-reviewer agent and three hooks. The skills ask questions; the
+answers are in {b.name}'s policies, which they read from the installed package when they run
+(`{b.name} policy list`), so the plugin never goes stale against the version installed.
+
+## Skills
+
+{skills}
+
+## What it needs
+
+The `{b.name}` command, version {b.version}, installed where the plugin is used (`pip install {b.name}`). Without
+it the plugin says so once at session start and its skills fail at their first step. Export the plugin again
+after upgrading: `{b.name} plugin export --target claude-code -o DIR`.
+
+## Using it
+
+Load the exported folder for one session with `claude --plugin-dir DIR`, or export it with `--marketplace` and add
+that folder as a local marketplace (`/plugin marketplace add DIR`, then `/plugin install {b.name}@{b.name}`).
+"""
+
+
 def claude_code(b: Bundle, with_marketplace: bool = False) -> Dict[str, bytes]:
     files = {".claude-plugin/plugin.json": _json(manifest(b)), "hooks/hooks.json": _json(hooks(b)),
-             RUNNER: runner(b)}
+             RUNNER: runner(b), "README.md": plugin_readme(b).encode("utf-8")}
+    if b.icon is not None:
+        files[".claude-plugin/icon.png"] = b.icon
     if with_marketplace:
         files[".claude-plugin/marketplace.json"] = _json(marketplace(b))
     for skill in b.skills:

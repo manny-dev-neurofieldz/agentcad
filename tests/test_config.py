@@ -132,3 +132,33 @@ def test_an_old_table_in_the_new_file_is_named_as_ignored(tmp_path, capsys):
     cfg = ProjectConfig.load(tmp_path / "maceff-agentcad.toml")
     assert cfg.version != "9"
     assert "[agentcad]" in capsys.readouterr().err
+
+
+def test_project_names_are_looked_up_where_the_environment_or_user_config_says(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.cli import main
+    from maceff_agentcad.config import default_designs_dir
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("MACEFF_AGENTCAD_DESIGNS_DIR", raising=False)
+    (tmp_path / "xdg" / "maceff-agentcad").mkdir(parents=True)
+    (tmp_path / "xdg" / "maceff-agentcad" / "config.toml").write_text(f'designs_dir = "{tmp_path / "from_user"}"\n')
+    assert default_designs_dir() == tmp_path / "from_user"
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path / "from_env"))   # the environment wins
+    assert default_designs_dir() == tmp_path / "from_env"
+
+    main(["new-project", "widget", "-e", "build123d"])                     # created where its name is found
+    assert (tmp_path / "from_env" / "widget" / "maceff-agentcad.toml").is_file()
+    capsys.readouterr()
+    main(["projects"])
+    assert "widget" in capsys.readouterr().out
+
+
+def test_a_broken_user_config_falls_back_with_a_warning(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.config import OutputConfig, default_designs_dir
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("MACEFF_AGENTCAD_DESIGNS_DIR", raising=False)
+    (tmp_path / "maceff-agentcad").mkdir()
+    (tmp_path / "maceff-agentcad" / "config.toml").write_text("designs_dir = [\n")
+    assert default_designs_dir() == OutputConfig().designs_dir
+    assert "config.toml" in capsys.readouterr().err

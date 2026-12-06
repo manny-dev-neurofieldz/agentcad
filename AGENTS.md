@@ -76,6 +76,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad stage`: Write a finalized project's parts, posed and placed, for an output target
 - `maceff_agentcad status`: Show project status
 - `maceff_agentcad targets`: Registered output targets and the capabilities each declares
+- `maceff_agentcad tool run`: Run one tool call (a name and its JSON input) and print the command line, exit status, stdout and stderr as JSON
 - `maceff_agentcad viewer`: Regenerate HTML viewer from project files
 
 ## Policies: what to ask of each
@@ -434,7 +435,7 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 
 ### maceff-agentcad-plugin: Plugin Export: maceff-agentcad's Know-How Written Out for an Agent Harness
 
-Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`
+Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`, `maceff_agentcad tool run`
 
 **1 What an Export Holds**
 - Which files does an export write, and where do they come from?

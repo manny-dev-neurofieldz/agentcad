@@ -351,10 +351,41 @@ def find_project(project_path: Path) -> Optional[ProjectConfig]:
     return None
 
 
+#: The environment variable that names the folder project names are looked up in.
+DESIGNS_ENV = "MACEFF_AGENTCAD_DESIGNS_DIR"
+#: The user config file whose ``designs_dir`` key does the same, below the environment variable.
+USER_CONFIG_FILE = "config.toml"
+
+
+def default_designs_dir() -> Path:
+    """The folder a project NAME is looked up in, and the one ``maceff_agentcad projects`` and the gallery scan:
+    ``$MACEFF_AGENTCAD_DESIGNS_DIR``, else ``designs_dir`` in ``config.toml`` in the user config folder, else the
+    package default. A project's own ``[output]`` cannot say this, since the lookup runs before any
+    project is read."""
+    import os
+
+    env = os.environ.get(DESIGNS_ENV)
+    if env:
+        return Path(env).expanduser()
+    from maceff_agentcad.printers import user_config_dir
+
+    user_file = user_config_dir() / USER_CONFIG_FILE
+    if user_file.is_file() and tomllib is not None:
+        try:
+            with open(user_file, "rb") as f:
+                value = tomllib.load(f).get("designs_dir")
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            print(f"Warning: {user_file}: {e}; using the package's designs folder", file=sys.stderr)
+            value = None
+        if value:
+            return Path(str(value)).expanduser()
+    return OutputConfig().designs_dir
+
+
 def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
     """Find all maceff-agentcad projects under the designs directory."""
     if designs_dir is None:
-        designs_dir = OutputConfig().designs_dir
+        designs_dir = default_designs_dir()
     designs_dir = Path(designs_dir)
     projects = []
     if designs_dir.exists():
