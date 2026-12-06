@@ -1,0 +1,406 @@
+"""The mates census: every void and mating feature of a part, each with the neighbour that occupies it.
+
+A part's holes, bosses and windows are where it meets the parts around it. A redesign that fills a window it took
+for a lightening hole, or moves a bore its shaft relied on, passes every single-part check. The census lists the
+part's features (``datums`` reads the posing facts alone) and, given the members of its assembly, says for each
+feature which member puts material inside it, by how much and how near its walls, which member is only beside it
+(a lid, a neighbour), which feature nothing is inside (``no counterpart found``), which members overlap the part (interference, with the volume), and which members sit nowhere near it
+(unposed: placed in another frame, or not placed at all), with the features they could be posed by.
+
+Members are exact shapes (STEP files or build123d programs), placed as modelled unless a member spec moves them.
+A member spec is ``PATH``, ``PATH?KEY=VAL&KEY=VAL`` to set a program's parameters, and ``@DX,DY,DZ`` after either to
+move it; ``A|B`` names alternatives for one slot, each judged against the same features.
+"""
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+#: Two cylinder faces are one feature when their axes are this close (mm) and parallel, with equal radii.
+AXIS_TOL = 1e-3
+#: A member is a counterpart of a feature when it occupies the feature's region by more than this volume (mm^3),
+#: or when its surface comes within ``near`` of the feature's surface.
+OCCUPIED_MM3 = 1e-6
+
+
+@dataclass
+class Member:
+    spec: str
+    label: str
+    path: Path
+    defines: Dict[str, str] = field(default_factory=dict)
+    offset: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    moved: bool = False
+
+
+def parse_member(spec: str) -> Member:
+    """``PATH[?KEY=VAL&...][@DX,DY,DZ]`` -> Member. ValueError names what is malformed."""
+    rest, _, at = spec.partition("@")
+    path, _, query = rest.partition("?")
+    if not path:
+        raise ValueError(f"--with {spec!r}: no path")
+    defines: Dict[str, str] = {}
+    for item in filter(None, query.split("&")):
+        key, eq, val = item.partition("=")
+        if not eq or not key:
+            raise ValueError(f"--with {spec!r}: {item!r} is not KEY=VAL")
+        defines[key] = val
+    offset = (0.0, 0.0, 0.0)
+    if at:
+        try:
+            offset = tuple(float(v) for v in at.split(","))
+        except ValueError:
+            raise ValueError(f"--with {spec!r}: the offset after @ is DX,DY,DZ in mm, not {at!r}") from None
+        if len(offset) != 3:
+            raise ValueError(f"--with {spec!r}: the offset after @ is three numbers, DX,DY,DZ")
+    label = Path(path).stem + "".join(f"[{k}={v}]" for k, v in defines.items())
+    return Member(spec, label, Path(path), defines, offset, moved=bool(at))
+
+
+def parse_slot(spec: str) -> List[Member]:
+    """``A|B|...``: the alternatives for one slot."""
+    return [parse_member(s) for s in spec.split("|")]
+
+
+def _load(member: Member):
+    from maceff_agentcad import probe
+
+    shape = probe.load_shape(member.path, member.defines or None)
+    if member.moved:
+        b3d = probe._b3d()
+        shape = b3d.Pos(*member.offset) * shape
+    return shape
+
+
+# --- the part's features ----------------------------------------------------------------------------------
+
+def _vec(v) -> Tuple[float, float, float]:
+    return (float(v.X), float(v.Y), float(v.Z))
+
+
+def _dot(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def _round(v, n=4):
+    return [round(float(x), n) for x in v]
+
+
+def _cylinders(shape) -> List[Dict[str, Any]]:
+    """Cylindrical faces grouped into features by axis line and radius: a bore (material outside) or a boss
+    (material inside), with its extent along the axis."""
+    found: List[Dict[str, Any]] = []
+    for f in shape.faces():
+        if str(f.geom_type).split(".")[-1].lower() != "cylinder":
+            continue
+        try:
+            ax = f.axis_of_rotation
+            r = float(f.radius)
+        except Exception:
+            continue
+        o, d = _vec(ax.position), _vec(ax.direction)
+        n = math.sqrt(_dot(d, d)) or 1.0
+        d = tuple(x / n for x in d)
+        c = _vec(f.center())
+        foot = tuple(o[i] + d[i] * _dot(_sub(c, o), d) for i in range(3))
+        to_axis = _sub(foot, c)
+        normal = _vec(f.normal_at(f.center()))
+        kind = "bore" if _dot(normal, to_axis) > 0 else "boss"
+        ts = [_dot(_sub(_vec(v), o), d) for v in f.vertices()] or [0.0]
+        if len(ts) < 2:          # a seamless full cylinder: its extent from the bounding box along the axis
+            bb = f.bounding_box()
+            corners = [(x, y, z) for x in (bb.min.X, bb.max.X) for y in (bb.min.Y, bb.max.Y)
+                       for z in (bb.min.Z, bb.max.Z)]
+            ts = [_dot(_sub(p, o), d) for p in corners]
+        lo, hi = min(ts), max(ts)
+        try:
+            area = float(f.area)
+        except Exception:
+            area = 0.0
+        for g in found:
+            same_dir = abs(abs(_dot(g["direction"], d)) - 1.0) < 1e-6
+            off = _sub(o, g["origin"])
+            perp = _sub(off, tuple(x * _dot(off, g["direction"]) for x in g["direction"]))
+            if g["kind"] == kind and same_dir and abs(g["radius"] - r) < AXIS_TOL and math.sqrt(_dot(perp, perp)) < AXIS_TOL:
+                t0 = _dot(_sub(o, g["origin"]), g["direction"]) * (1 if _dot(g["direction"], d) > 0 else -1)
+                g["t"] = [min(g["t"][0], t0 + lo), max(g["t"][1], t0 + hi)]
+                g["faces"].append(f)
+                g["areas"].append(area)
+                break
+        else:
+            found.append({"kind": kind, "radius": r, "origin": o, "direction": d, "t": [lo, hi],
+                          "faces": [f], "areas": [area]})
+    out = []
+    for g in found:
+        o, d, (lo, hi) = g["origin"], g["direction"], g["t"]
+        start = tuple(o[i] + d[i] * lo for i in range(3))
+        # the angle the faces sweep: their area over radius times length (stacked or side by side alike)
+        arc = min(360.0, math.degrees(sum(g["areas"]) / (g["radius"] * (hi - lo)))) if hi > lo and g["radius"] > 0 else 0.0
+        rec = {"kind": g["kind"], "radius": round(g["radius"], 4), "axis_point": _round(start),
+               "axis_direction": _round(d, 6), "length": round(hi - lo, 4), "arc_deg": round(arc, 1),
+               "faces": g["faces"]}
+        out.append(rec)
+    return out
+
+
+def _public(feature: Dict[str, Any]) -> Dict[str, Any]:
+    """A feature without its shapes, for the record."""
+    return {k: v for k, v in feature.items() if k not in ("wire", "faces")}
+
+
+def _windows(shape) -> List[Dict[str, Any]]:
+    """Openings that are not round holes: the inner loops of planar faces, one per opening (the loop on the far
+    face of a through opening is the same opening)."""
+    out: List[Dict[str, Any]] = []
+    for f in shape.faces():
+        if str(f.geom_type).split(".")[-1].lower() != "plane":
+            continue
+        normal = _vec(f.normal_at(f.center()))
+        for w in f.inner_wires():
+            kinds = {str(e.geom_type).split(".")[-1].lower() for e in w.edges()}
+            if kinds <= {"circle"}:
+                continue                      # a round hole: its cylinder is the feature
+            bb = w.bounding_box()
+            centre = ((bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2, (bb.min.Z + bb.max.Z) / 2)
+            rec = {"kind": "window", "centre": _round(centre), "normal": _round(normal, 6),
+                   "box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)), "wire": w}
+            for o in out:
+                if abs(abs(_dot(o["normal"], normal)) - 1) < 1e-6:
+                    a = _sub(o["centre"], centre)
+                    along = _dot(a, normal)
+                    perp = _sub(a, tuple(x * along for x in normal))
+                    if math.sqrt(_dot(perp, perp)) < AXIS_TOL:
+                        o["depth"] = round(abs(along), 4)
+                        break
+            else:
+                out.append(rec)
+    return out
+
+
+def datums(shape) -> Dict[str, Any]:
+    """The posing facts of one part: cylinder axes by line (bores and bosses), windows, and the box."""
+    bb = shape.bounding_box()
+    return {"box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)),
+            "cylinders": [_public(c) for c in _cylinders(shape)],
+            "windows": [_public(w) for w in _windows(shape)]}
+
+
+# --- the census ------------------------------------------------------------------------------------------
+
+def _volume(shape) -> float:
+    try:
+        return float(shape.volume)
+    except Exception:
+        return 0.0
+
+
+def _common(a, b) -> float:
+    try:
+        return _volume(a & b)
+    except Exception:
+        return 0.0
+
+
+def _distance(a, b) -> Optional[float]:
+    try:
+        return float(a.distance_to(b))
+    except Exception:
+        return None
+
+
+#: A bore whose faces sweep at least this angle (deg) is a whole hole; less is an arc of an outline.
+WHOLE_DEG = 359.0
+#: A concave arc sweeping less than this (deg) is outline (a corner, a fillet), not a void that holds anything.
+SEAT_DEG = 180.0
+
+
+def _arc_segment(b3d, face, d, length) -> Any:
+    """The circular segment an arc face closes with its chord, through the feature's length: the space a
+    concave arc of an outline leaves, where a whole cylinder would reach into its neighbours."""
+    circles = [e for e in face.edges() if str(e.geom_type).split(".")[-1].lower() == "circle"]
+    if not circles:
+        return None
+    e = min(circles, key=lambda c: _dot(_vec(c.center()), d))
+    a, b = e.position_at(0), e.position_at(1)
+    wire = b3d.Wire([e, b3d.Edge.make_line(b, a)])
+    return b3d.extrude(b3d.Face(wire), amount=length, dir=tuple(d))
+
+
+def _region(b3d, feature) -> Any:
+    """The space a feature leaves for a counterpart: a hole's cylinder, an arc's segment, a window's prism."""
+    if feature["kind"] == "bore":
+        o, d = feature["axis_point"], feature["axis_direction"]
+        if feature.get("arc_deg", 360.0) < WHOLE_DEG:
+            parts = [s for s in (_arc_segment(b3d, f, d, feature["length"]) for f in feature["faces"]) if s is not None]
+            if parts:
+                region = parts[0]
+                for s in parts[1:]:
+                    region = region + s
+                return region
+        plane = b3d.Plane(origin=tuple(o), z_dir=tuple(d))
+        return plane * b3d.Cylinder(feature["radius"], feature["length"],
+                                    align=(b3d.Align.CENTER, b3d.Align.CENTER, b3d.Align.MIN))
+    w = feature["wire"]
+    face = b3d.Face(w)
+    n = feature["normal"]
+    depth = max(feature.get("depth", 0.0), 1e-3)
+    return b3d.extrude(face, amount=depth, dir=tuple(-x for x in n))
+
+
+def _walls(b3d, feature) -> Any:
+    """The part's own surface around a feature: a bore's cylinder faces, a window's sides. Clearance is
+    measured to these, so a lid resting on the part does not stand in for the gap inside the feature."""
+    if feature["kind"] == "bore":
+        return b3d.Compound(children=list(feature["faces"]))
+    n = feature["normal"]
+    sides = [f for f in _region(b3d, feature).faces() if abs(abs(_dot(_vec(f.normal_at(f.center())), n)) - 1) > 1e-6]
+    return b3d.Compound(children=sides)
+
+
+def _slab(b3d, feature, size: float) -> Any:
+    """The layer a feature spans along its axis (a bore) or through the part (a window): the part of a member
+    outside it, a lid or a flange, is not what sits in the feature."""
+    if feature["kind"] == "bore":
+        o, d, length = feature["axis_point"], feature["axis_direction"], feature["length"]
+    else:
+        n = feature["normal"]
+        o, d, length = feature["centre"], tuple(-x for x in n), max(feature.get("depth", 0.0), 1e-3)
+    plane = b3d.Plane(origin=tuple(o), z_dir=tuple(d))
+    return plane * b3d.Box(size, size, length, align=(b3d.Align.CENTER, b3d.Align.CENTER, b3d.Align.MIN))
+
+
+def _clip(shape, slab):
+    try:
+        out = shape & slab
+        return out if _volume(out) > OCCUPIED_MM3 else None
+    except Exception:
+        return None
+
+
+def _boxes_near(a, b, margin: float) -> bool:
+    ba, bb = a.bounding_box(), b.bounding_box()
+    return not (ba.max.X + margin < bb.min.X or bb.max.X + margin < ba.min.X or ba.max.Y + margin < bb.min.Y
+                or bb.max.Y + margin < ba.min.Y or ba.max.Z + margin < bb.min.Z or bb.max.Z + margin < ba.min.Z)
+
+
+def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0,
+           part_defines: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Each feature of the part with the member that occupies or touches it, per alternative of each slot."""
+    from maceff_agentcad import probe
+
+    b3d = probe._b3d()
+    part = probe.load_shape(part_path, part_defines)
+    bores = [f for f in _cylinders(part) if f["kind"] == "bore"]
+    outline = [f for f in bores if f["arc_deg"] < SEAT_DEG]
+    feats = [f for f in bores if f["arc_deg"] >= SEAT_DEG] + _windows(part)
+    bosses = [f for f in _cylinders(part) if f["kind"] == "boss"]
+    bb = part.bounding_box()
+    thin = min(range(3), key=lambda i: (bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z)[i])
+    span = ((bb.min.X, bb.max.X), (bb.min.Y, bb.max.Y), (bb.min.Z, bb.max.Z))[thin]
+    regions = [(f, _region(b3d, f), _walls(b3d, f)) for f in feats]
+
+    members: List[Dict[str, Any]] = []
+    for slot_no, slot in enumerate(slots, 1):
+        for m in slot:
+            shape = _load(m)
+            mb = shape.bounding_box()
+            mspan = ((mb.min.X, mb.max.X), (mb.min.Y, mb.max.Y), (mb.min.Z, mb.max.Z))[thin]
+            rec: Dict[str, Any] = {"slot": slot_no, "alternatives": len(slot), "member": m.label, "spec": m.spec,
+                                   "interference_mm3": round(_common(part, shape), 4),
+                                   "layer": {"axis": "xyz"[thin], "part": _round(span, 3), "member": _round(mspan, 3),
+                                             "overlaps": mspan[0] < span[1] and span[0] < mspan[1]}}
+            if not _boxes_near(part, shape, near):
+                mcyl = _cylinders(shape)
+                rec["posed"] = False
+                rec["candidates"] = [
+                    {"part_feature": f"bore r {f['radius']:g} at {f['axis_point']}", "member_feature":
+                     f"{c['kind']} r {c['radius']:g} at {c['axis_point']}"}
+                    for f in feats if f["kind"] == "bore" for c in mcyl
+                    if c["kind"] == "boss" and c["radius"] <= f["radius"] + AXIS_TOL
+                    and abs(abs(_dot(c["axis_direction"], f["axis_direction"])) - 1) < 1e-6]
+                rec["_shape"] = None
+            else:
+                rec["posed"] = True
+                rec["_shape"] = shape
+            members.append(rec)
+
+    rows = []
+    size = 4 * max(bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z) + 4 * near
+    for f, region, walls in regions:
+        slab = _slab(b3d, f, size)
+        row = _public(f)
+        row["counterparts"], row["beside"] = [], []
+        for rec in members:
+            shape = rec["_shape"]
+            if shape is None:
+                continue
+            occ = _common(region, shape)
+            inside = _clip(shape, slab)
+            gap = _distance(walls, inside) if inside is not None else None
+            entry = {"member": rec["member"], "slot": rec["slot"], "occupies_mm3": round(occ, 4),
+                     "clearance_mm": None if gap is None else round(gap, 4)}
+            if occ > OCCUPIED_MM3:
+                row["counterparts"].append(entry)
+            elif gap is not None and gap <= near:
+                row["beside"].append(entry)     # near the feature, nothing inside it: a lid, a neighbour
+        row["verdict"] = "occupied" if row["counterparts"] else "no counterpart found"
+        rows.append(row)
+    for rec in members:
+        rec.pop("_shape", None)
+    return {"part": str(part_path), "near_mm": near, "features": rows,
+            "outline_arcs": len(outline), "seat_deg": SEAT_DEG,
+            "bosses": [_public(b) for b in bosses], "members": members}
+
+
+def render_datums(d: Dict[str, Any]) -> List[str]:
+    lines = [f"box {d['box']}"]
+    for c in d["cylinders"]:
+        lines.append(f"{c['kind']} r {c['radius']:g}: axis through {c['axis_point']} along {c['axis_direction']}, "
+                     f"length {c['length']:g}")
+    for w in d["windows"]:
+        lines.append(f"window centred {w['centre']}, normal {w['normal']}, box {w['box']}"
+                     + (f", through {w['depth']:g}" if "depth" in w else ""))
+    if not d["cylinders"] and not d["windows"]:
+        lines.append("no bores, bosses or windows")
+    return lines
+
+
+def render_census(res: Dict[str, Any]) -> List[str]:
+    lines = [f"{res['part']}: {len(res['features'])} feature(s) that leave room for a counterpart; "
+             f"a counterpart puts material inside the feature; a member within {res['near_mm']:g} mm "
+             f"of its walls with nothing inside is beside it"]
+
+    def gap(c):
+        return "clearance not measured" if c["clearance_mm"] is None else f"{c['clearance_mm']:g} mm to its wall"
+
+    for f in res["features"]:
+        where = f.get("axis_point") or f.get("centre")
+        if f["kind"] == "bore":
+            arc = f.get("arc_deg", 360.0)
+            name = f"bore r {f['radius']:g}" + (f" (arc {arc:g} deg)" if arc < WHOLE_DEG else "") + f" at {where}"
+        else:
+            name = f"window at {where}"
+        said = "; ".join(f"{c['member']} (slot {c['slot']}) in it {c['occupies_mm3']:g} mm^3, {gap(c)}"
+                         for c in f["counterparts"]) or "no counterpart found"
+        if f.get("beside"):
+            said += "; beside it: " + "; ".join(f"{c['member']} (slot {c['slot']}), {gap(c)}" for c in f["beside"])
+        lines.append(f"  {name}: {said}")
+    if res.get("outline_arcs"):
+        lines.append(f"  {res['outline_arcs']} concave arc(s) under {res['seat_deg']:g} deg are outline "
+                     f"(corners, fillets), not counted")
+    for m in res["members"]:
+        head = f"member {m['member']} (slot {m['slot']}" + (f", 1 of {m['alternatives']} alternatives" if m["alternatives"] > 1 else "") + ")"
+        if not m["posed"]:
+            cand = "; ".join(f"{c['member_feature']} could sit in {c['part_feature']}" for c in m["candidates"]) \
+                or "no shared axis found"
+            lines.append(f"{head}: unposed: nowhere near the part. Candidates: {cand}")
+            continue
+        lay = m["layer"]
+        lines.append(f"{head}: {'interference ' + format(m['interference_mm3'], 'g') + ' mm^3' if m['interference_mm3'] > OCCUPIED_MM3 else 'no interference'}; "
+                     f"along {lay['axis']} it spans {lay['member']} against the part's {lay['part']}"
+                     + ("" if lay["overlaps"] else ": not in the part's layer"))
+    return lines

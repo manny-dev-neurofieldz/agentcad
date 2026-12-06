@@ -67,6 +67,7 @@ Each goal below names a skill (the plugin's skills, exported by `maceff_agentcad
 | Design a new part | design-session, then render-gate | maceff-agentcad-engines, maceff-agentcad-session, maceff-agentcad-design-practice | `maceff_agentcad new-project NAME` |
 | Change a part that exists only as a STEP or a mesh | reverse-engineer | maceff-agentcad-reverse-engineering, maceff-agentcad-probe-recover, maceff-agentcad-compare | `maceff_agentcad probe inventory PART.step` |
 | Check a fit | fit-check | maceff-agentcad-fit | `maceff_agentcad fit A B --mate NAME` |
+| Read an assembly before changing one of its parts | fit-check | maceff-agentcad-probe-mates | `maceff_agentcad probe mates PART --with MEMBER` |
 | Review a design | review | maceff-agentcad-design-review | `maceff_agentcad session status PROJECT` |
 | Get a part printed | print-prep | maceff-agentcad-qc, maceff-agentcad-print-intent, maceff-agentcad-targets | `maceff_agentcad qc PROJECT` |
 | Make the know-how available in a harness | none (this is how the skills are made) | maceff-agentcad-plugin | `maceff_agentcad plugin export --target claude-code -o DIR` |

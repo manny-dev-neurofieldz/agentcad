@@ -99,6 +99,8 @@ A feature is a delta; assert the delta. After each feature, check that the volum
 
 A mate stated in one program is a hypothesis. Take the relation, and the datum it counts from, from the other part's source rather than from a description of it, then test the mate with both bodies posed from their datums (`maceff-agentcad-fit`): penetration both ways, the clearance in each mate's window, and an insertion sweep. Every single-part instrument passes a key slot whose reach was derived from the wrong radius; only the fit check sees it.
 
+A part that lives among other parts is read with them before it is changed: every bore and window either has the member that occupies it named, or is marked as having none, and a void with no named counterpart blocks a redesign until someone says what it is for (`maceff_agentcad probe mates`, `maceff-agentcad-probe-mates`). A window the redesign takes for a lightening hole may be where a neighbour's pin runs.
+
 As-printed is not nominal: a material and a process take their own share of a clearance. Where a fit depends on it, print the mating feature at several clearances side by side (`maceff-agentcad-render-export`, section 2.1) and keep the one that fits.
 
 ## 7 Orientation and Process

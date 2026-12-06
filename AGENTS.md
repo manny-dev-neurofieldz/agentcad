@@ -53,10 +53,12 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad printer list`: The printers the host knows, with their state
 - `maceff_agentcad printer status`: What the printer is doing: state, temperatures and the running job
 - `maceff_agentcad printers`: The printers QC knows: process, build volume, nozzle, defaults
+- `maceff_agentcad probe datums`: A part's posing facts: bores and bosses by axis and radius, windows, the box
 - `maceff_agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
 - `maceff_agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
 - `maceff_agentcad probe inventory`: bbox, volume, census, cylinder axes, loops on planes
 - `maceff_agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
+- `maceff_agentcad probe mates`: The census: each bore and window of a part with the member that occupies it, or 'no counterpart found'; interference, layers, unposed members
 - `maceff_agentcad probe rays`: Material and void intervals along lines and radial fans: wall thickness, bore depth, gaps
 - `maceff_agentcad probe section`: Closed loops of exact edges on named planes (loops.json); an STL gives polylines with extents
 - `maceff_agentcad probe sketches`: DRAWN vs APPLIED: a design dump's sketches in mm with construction flags, parameters, timeline
@@ -747,6 +749,38 @@ Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_a
 - Which readings of these probes mislead?
 
 **10 Evolution and Feedback**
+- How does this policy change?
+
+### maceff-agentcad-probe-mates: Probe Mates: What Occupies Each Void of a Part
+
+Commands: `maceff_agentcad probe datums`, `maceff_agentcad probe mates`
+
+**1 Datums**
+- What does a part's datum listing hold, and how are cylinders grouped into features?
+
+**2 The Census**
+- Which features does the census count, when is a member a feature's counterpart, and when is it only beside it?
+- What does it say about a member that overlaps the part, or sits outside its layer?
+
+**2.1 Members**
+- How is a member named, given parameters, moved, or offered as one of several alternatives?
+
+**2.2 Unposed Members**
+- What does the census say when it cannot place a member against the part?
+
+**3 Recipes**
+- What does a census of a plate and its peg say, and what does an unposed member look like?
+
+**4 Constraints to Probe**
+- Which limits of the census are found by a command before its verdicts are trusted?
+
+**5 Integration with Other Policies**
+- Which policies use the census?
+
+**6 Anti-Patterns**
+- Which readings of a census mislead?
+
+**7 Evolution and Feedback**
 - How does this policy change?
 
 ### maceff-agentcad-probe-recover: Recovering Curves: Arcs, Chains and Drawn Intent
