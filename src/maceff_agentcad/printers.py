@@ -68,10 +68,22 @@ BUILT_IN: Dict[str, Printer] = {
 }
 
 
+#: Whether the hint about the folder's old name was printed in this process.
+_HINTED = False
+
+
 def user_config_dir() -> Path:
-    """The maceff-agentcad user config folder: ``$XDG_CONFIG_HOME/maceff-agentcad`` or ``~/.config/maceff-agentcad``."""
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "maceff-agentcad"
+    """The maceff-agentcad user config folder: ``$XDG_CONFIG_HOME/maceff-agentcad`` or ``~/.config/maceff-agentcad``.
+    The folder's old name, ``agentcad``, is not read; when only it exists, one hint on stderr says to rename it,
+    so a printer, a host login or a slicer profile kept there does not just look missing."""
+    global _HINTED
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+    folder, old = base / "maceff-agentcad", base / "agentcad"
+    if not _HINTED and not folder.exists() and old.is_dir():
+        _HINTED = True
+        print(f"maceff_agentcad: {old} is not read: the user config folder is now {folder}; rename it",
+              file=sys.stderr)
+    return folder
 
 
 def from_table(name: str, table: Mapping[str, Any], source: str) -> Printer:
