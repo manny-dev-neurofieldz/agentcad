@@ -29,7 +29,7 @@ Run `maceff_agentcad policy navigate NAME` for each policy below. Read its Reach
 ## Workflow
 
 1. Where does the other part's source state the relation this mate depends on, and is the mate declared in both parts?
-2. `maceff_agentcad fit A B --mate NAME -o DIR`. Does the mate slide in, and if it does, along which axis does fit say to sweep (`--sweep AXIS`)?
+2. `maceff_agentcad fit A B --mate NAME -o DIR`. Does the mate slide in, and if it does, along which axis does fit say to sweep (`--sweep AXIS`)? Is either side only a mesh (an STL)? What does fit require of it, and which of its numbers are estimates?
 3. What do the interference, the windows, the contacts, the sweep and the pose notes say, and what do the views show (the render-gate skill)?
 4. Which part's relation is wrong? Change that, not the number, and run `maceff_agentcad fit` again.
 5. `maceff_agentcad fit A B --mate NAME --record`, or `maceff_agentcad session finalize PROJECT` for a project that declares the mate; in a library, `maceff_agentcad records check LIBRARY`.
