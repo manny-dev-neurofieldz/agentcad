@@ -12,22 +12,11 @@ import sys
 import pytest
 
 from maceff_agentcad import cli
-
-
-def _walk(parser, path=(), help_text=None):
-    """Yield (path, parser, help) for every leaf command."""
-    subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
-    if not subs:
-        yield path, parser, help_text
-        return
-    for action in subs:
-        helps = {c.dest: c.help for c in action._choices_actions}
-        for name, child in action.choices.items():
-            yield from _walk(child, path + (name,), helps.get(name))
+from maceff_agentcad.bundle import leaves
 
 
 def _leaves():
-    return list(_walk(cli.build_parser()))
+    return list(leaves(cli.build_parser()))
 
 
 def test_build_parser_returns_the_whole_tree():

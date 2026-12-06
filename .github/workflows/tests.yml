@@ -59,3 +59,57 @@ jobs:
         with:
           name: coverage-${{ matrix.python-version }}
           path: coverage.xml
+
+  # The suite above installs editable, which reads policies, skills, agents and
+  # templates straight from the source tree, so a file missing from the built
+  # package goes unseen. This job installs the package as a user would (a
+  # regular install into a fresh virtual environment, not editable), moves out
+  # of the checkout, and runs the commands that read package data. It fails
+  # when any of it is missing.
+  smoke-install:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the libraries the headless render needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libxrender1 libxcursor1 libxft2 libxinerama1
+
+      - name: Non-editable install into a fresh virtual environment
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/smoke/bin/python" -m pip install ".[build123d]"
+
+      - name: Smoke path from the installed package
+        env:
+          SMOKE: ${{ runner.temp }}/smoke
+          OUT: ${{ runner.temp }}/smoke-out
+        run: |
+          set -eu
+          # Away from the checkout, so nothing is read from src/.
+          cd "$RUNNER_TEMP"
+          "$SMOKE/bin/python" -c "import maceff_agentcad; assert 'site-packages' in maceff_agentcad.__file__, maceff_agentcad.__file__; print(maceff_agentcad.__file__)"
+          "$SMOKE/bin/maceff-agentcad" info
+          "$SMOKE/bin/maceff-agentcad" policy list | tee "$OUT.policies"
+          grep -q maceff-agentcad-records "$OUT.policies"
+          xvfb-run -a "$SMOKE/bin/maceff-agentcad" render "$GITHUB_WORKSPACE/examples/j_hook/source/j_hook.py" -e build123d -v iso -o "$OUT/render"
+          find "$OUT/render" -name '*.png' | grep -q .
+          "$SMOKE/bin/maceff-agentcad" plugin export --target claude-code -o "$OUT/plugin"
+          find "$OUT/plugin" -path '*skills*' -name '*.md' | grep -q .
+          find "$OUT/plugin" -path '*agents*' -name '*.md' | grep -q .
+          # The package's own copies, counted: policies, skills, agents, viewer templates.
+          "$SMOKE/bin/python" - <<'PY'
+          from pathlib import Path
+          import maceff_agentcad
+          root = Path(maceff_agentcad.__file__).parent
+          for pattern, least in (("policies/*.md", 20), ("skills/*/*.md", 6), ("agents/*.md", 1), ("templates/*.html", 2)):
+              found = list(root.glob(pattern))
+              assert len(found) >= least, f"{pattern}: {len(found)} found, at least {least} expected"
+          PY
