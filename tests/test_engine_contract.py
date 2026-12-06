@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.camera import MULTI_VIEW_DEFAULT
-from agentcad.engine import CADEngine, ExportResult, RenderResult, ValidationResult
-from agentcad.engines import get_engine
+from maceff_agentcad.camera import MULTI_VIEW_DEFAULT
+from maceff_agentcad.engine import CADEngine, ExportResult, RenderResult, ValidationResult
+from maceff_agentcad.engines import get_engine
 
 from .conftest import BAD_SOURCES, SOURCES, stl_extent
 
@@ -103,7 +103,7 @@ def test_metadata_keys_are_documented(engine, source_file, tmp_path):
     The report layer reads only the documented vocabulary; a number an
     engine wants on the tray must go under one of those names.
     """
-    from agentcad.engine import METADATA_KEYS
+    from maceff_agentcad.engine import METADATA_KEYS
 
     result = engine.export(source_file, tmp_path / "m.stl", fmt="stl")
     assert result.success, result.errors
@@ -129,7 +129,7 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 @pytest.mark.parametrize("example", ["hex_tray", "j_hook"])
 def test_repository_examples_render_through_their_engine(example, tmp_path):
     """Two of the shipped examples are contract fixtures: real designs, not toy sources."""
-    from agentcad.config import find_project
+    from maceff_agentcad.config import find_project
 
     folder = EXAMPLES / example
     cfg = find_project(folder)
@@ -145,14 +145,14 @@ def test_repository_examples_render_through_their_engine(example, tmp_path):
 
 def test_openscad_binary_setting_chooses_the_executable(tmp_path, monkeypatch):
     """A machine can carry a broken openscad ahead of a working one on PATH; the project says which.
-    Precedence: the setting, then AGENTCAD_OPENSCAD, then PATH."""
-    from agentcad.engines.openscad import OpenSCADEngine
+    Precedence: the setting, then MACEFF_AGENTCAD_OPENSCAD, then PATH."""
+    from maceff_agentcad.engines.openscad import OpenSCADEngine
 
     broken = tmp_path / "broken"
     broken.write_text("#!/bin/sh\necho 'error while loading shared libraries' >&2\nexit 127\n")
     broken.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=False)
-    monkeypatch.delenv("AGENTCAD_OPENSCAD", raising=False)
+    monkeypatch.delenv("MACEFF_AGENTCAD_OPENSCAD", raising=False)
 
     working = tmp_path / "working"
     working.write_text("#!/bin/sh\necho 'OpenSCAD version 2021.01'\n")
@@ -160,7 +160,7 @@ def test_openscad_binary_setting_chooses_the_executable(tmp_path, monkeypatch):
 
     assert OpenSCADEngine(settings={"binary": str(working)}).available() is True
     assert OpenSCADEngine(settings={"binary": str(broken)}).available() is False
-    monkeypatch.setenv("AGENTCAD_OPENSCAD", str(working))
+    monkeypatch.setenv("MACEFF_AGENTCAD_OPENSCAD", str(working))
     assert OpenSCADEngine().available() is True          # the env var when no setting
     assert OpenSCADEngine(settings={"binary": str(broken)}).available() is False   # the setting wins
     assert "binary" in OpenSCADEngine.known_settings     # so a project toml may carry it

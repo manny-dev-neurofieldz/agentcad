@@ -1,4 +1,4 @@
-"""Shared fixtures for the agentcad test suite.
+"""Shared fixtures for the maceff-agentcad test suite.
 
 Engine tests are parametrized over the registry and skip when a backend is
 not installed, so the suite is green on a machine with only one engine and
@@ -11,21 +11,21 @@ from typing import Dict, Tuple
 
 import pytest
 
-import agentcad
-from agentcad.engines import get_engine, list_engines
+import maceff_agentcad
+from maceff_agentcad.engines import get_engine, list_engines
 
 # The suite tests the code beside it. An editable install made from another checkout (a git
 # worktree's tests importing the main clone's package) would pass or fail for the wrong tree, and
 # say nothing; refuse to run instead, naming both trees.
 _HERE = Path(__file__).resolve().parents[1] / "src"
-_IMPORTED = Path(agentcad.__file__).resolve()
-if (_HERE / "agentcad").is_dir() and _HERE not in _IMPORTED.parents:
-    pytest.exit(f"these tests belong to {_HERE.parent} but import agentcad from {_IMPORTED.parent}; "
+_IMPORTED = Path(maceff_agentcad.__file__).resolve()
+if (_HERE / "maceff_agentcad").is_dir() and _HERE not in _IMPORTED.parents:
+    pytest.exit(f"these tests belong to {_HERE.parent} but import maceff_agentcad from {_IMPORTED.parent}; "
                 f"set PYTHONPATH={_HERE} (or reinstall from this checkout) and run again", returncode=4)
 # The engines build in worker processes, which start in the working folder of the command. A relative PYTHONPATH
-# (PYTHONPATH=src) does not reach them from a scratch folder, and they then import whatever agentcad the user site
+# (PYTHONPATH=src) does not reach them from a scratch folder, and they then import whatever maceff-agentcad the user site
 # holds, another checkout's. Give them this tree by its absolute path.
-if (_HERE / "agentcad").is_dir():
+if (_HERE / "maceff_agentcad").is_dir():
     import os
 
     _paths = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and Path(p).resolve() != _HERE]

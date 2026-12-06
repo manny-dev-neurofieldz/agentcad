@@ -15,7 +15,7 @@ file; `lowpass_cutoff` is raised from 0.25 to 0.35 because the lattice walls
 are a few voxels wide at this grid. The session record's `surface` block says
 which pipeline ran, with the triangle count and time.
 
-Try: `agentcad render examples/gyroid_support_plug/source/gyroid_support_plug.py --report`,
+Try: `maceff_agentcad render examples/gyroid_support_plug/source/gyroid_support_plug.py --report`,
 then `-D wall=0.2 -D lattice=0.75` (the original's thinner lattice): the
 report counts the loose slivers a cylinder leaves when it trims a thin
 lattice, ten of them, which the original hid at export with

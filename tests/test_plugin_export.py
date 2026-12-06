@@ -1,4 +1,4 @@
-"""agentcad plugin export: the package's skills and reviewer agent as a Claude Code plugin, the same bytes every
+"""maceff_agentcad plugin export: the package's skills and reviewer agent as a Claude Code plugin, the same bytes every
 time, never deleting what it did not write, and valid by ``claude plugin validate --strict`` where Claude Code is
 installed."""
 import json
@@ -9,8 +9,8 @@ from importlib import resources
 
 import pytest
 
-import agentcad
-from agentcad import plugin
+import maceff_agentcad
+from maceff_agentcad import plugin
 from tests.gcode_fixtures import run_cli
 
 
@@ -24,7 +24,7 @@ def _tree(root):
 
 
 def _shipped_skills():
-    return sorted(e.name for e in (resources.files("agentcad") / "skills").iterdir()
+    return sorted(e.name for e in (resources.files("maceff_agentcad") / "skills").iterdir()
                   if e.is_dir() and not e.name.startswith(("_", ".")))
 
 
@@ -36,7 +36,7 @@ def test_an_export_holds_the_manifest_the_skills_the_reviewer_and_the_hooks(tmp_
                          + [f"skills/{s}/SKILL.md" for s in _shipped_skills()])
     assert len(_shipped_skills()) >= 6
     meta = json.loads((out / ".claude-plugin/plugin.json").read_text())
-    assert meta["name"] == "agentcad" and meta["version"] == agentcad.__version__
+    assert meta["name"] == "maceff-agentcad" and meta["version"] == maceff_agentcad.__version__
     assert meta["description"] and meta["author"]["name"]
     hooked = json.loads((out / "hooks/hooks.json").read_text())["hooks"]
     assert sorted(hooked) == ["PostToolUse", "PreToolUse", "SessionStart"]
@@ -46,7 +46,7 @@ def test_an_export_holds_the_manifest_the_skills_the_reviewer_and_the_hooks(tmp_
         (hook,) = entries[0]["hooks"]
         assert hook["type"] == "command" and hook["command"].startswith('"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" ')
     for s in _shipped_skills():
-        shipped = (resources.files("agentcad") / "skills" / s / "SKILL.md").read_bytes()
+        shipped = (resources.files("maceff_agentcad") / "skills" / s / "SKILL.md").read_bytes()
         assert (out / "skills" / s / "SKILL.md").read_bytes() == shipped, f"{s} copied byte for byte"
     assert not (out / ".claude-plugin/marketplace.json").exists()
     assert not list(out.rglob("*.py")) and not (out / "policies").exists(), "no code and no copied policies"
@@ -67,9 +67,9 @@ def test_a_marketplace_offers_the_plugin_from_its_own_folder(tmp_path):
     out = tmp_path / "plug"
     plugin.export(out, with_marketplace=True)
     market = json.loads((out / ".claude-plugin/marketplace.json").read_text())
-    assert market["name"] == "agentcad" and market["description"] and market["owner"]["name"]
-    assert market["plugins"] == [{"name": "agentcad", "source": "./", "description": plugin.manifest()["description"],
-                                  "version": agentcad.__version__}]
+    assert market["name"] == "maceff-agentcad" and market["description"] and market["owner"]["name"]
+    assert market["plugins"] == [{"name": "maceff-agentcad", "source": "./", "description": plugin.manifest()["description"],
+                                  "version": maceff_agentcad.__version__}]
 
 
 def test_an_earlier_export_is_replaced_whole_so_a_stale_skill_does_not_survive(tmp_path):
@@ -100,9 +100,9 @@ def test_a_folder_that_already_exists_keeps_its_own_mode(tmp_path):
 
 @pytest.mark.parametrize("setup,said", [
     (lambda d: (d / "notes.txt").write_text("mine"), "notes.txt"),
-    (lambda d: ((d / "skills").mkdir(), (d / "skills" / "x.md").write_text("mine")), "not an earlier agentcad export"),
+    (lambda d: ((d / "skills").mkdir(), (d / "skills" / "x.md").write_text("mine")), "not an earlier maceff_agentcad export"),
     (lambda d: ((d / ".claude-plugin").mkdir(),
-                (d / ".claude-plugin" / "plugin.json").write_text('{"name": "other"}')), "not an earlier agentcad export"),
+                (d / ".claude-plugin" / "plugin.json").write_text('{"name": "other"}')), "not an earlier maceff_agentcad export"),
 ])
 def test_a_folder_holding_anything_else_is_refused_and_left_alone(tmp_path, setup, said):
     out = tmp_path / "plug"

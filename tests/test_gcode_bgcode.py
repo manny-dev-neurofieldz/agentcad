@@ -11,7 +11,7 @@ import zlib
 
 import pytest
 
-from agentcad.gcode import bgcode as bg
+from maceff_agentcad.gcode import bgcode as bg
 
 GCODE = (
     "; generated for a test\n"
@@ -162,7 +162,7 @@ def test_cli_decode_and_info(tmp_path):
     src = tmp_path / "t.bgcode"
     src.write_bytes(bgcode_file(heatshrink(packed, 12), 3, len(packed)))
     out = tmp_path / "t.gcode"
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "decode", str(src), "-o", str(out)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert normalised(out.read_text()) == normalised(GCODE)

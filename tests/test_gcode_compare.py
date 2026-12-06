@@ -14,12 +14,12 @@ import sys
 
 import pytest
 
-from agentcad import cli
-from agentcad import policy as pol
-from agentcad.gcode import check, compare, sliced, supports
+from maceff_agentcad import cli
+from maceff_agentcad import policy as pol
+from maceff_agentcad.gcode import check, compare, sliced, supports
 from tests import gcode_fixtures as fx
 
-RUN = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+RUN = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
 run_cli = fx.run_cli
 
 
@@ -37,7 +37,7 @@ def record(a, b, **kw):
 def test_a_fixture_pair_matches_the_hand_computed_deltas(files):
     r = record(files["a"], files["b"])
     a, b, d = r["a"], r["b"], r["delta"]
-    assert r["schema"] == "agentcad.gcode.compare/1" and list(r) == ["schema", "a", "b", "delta", "settings"]
+    assert r["schema"] == "maceff_agentcad.gcode.compare/1" and list(r) == ["schema", "a", "b", "delta", "settings"]
     # the printing time each file states: 1h 2m 3s = 3723 s, 56m 22s = 3382 s; B minus A = -341 s
     assert a["estimated_time"] == {"seconds": 3723, "text": "1h 2m 3s"}
     assert b["estimated_time"] == {"seconds": 3382, "text": "56m 22s"}
@@ -349,5 +349,5 @@ def test_the_policy_governs_the_command_and_explains_what_it_reports():
     assert ("gcode", "compare") in p.commands
     _, lines = pol.section(p.text, "7")
     body = "\n".join(lines)
-    for phrase in ("agentcad gcode compare", "agentcad.gcode.compare/1", "--all-settings", "--min-area", "exits 0"):
+    for phrase in ("maceff_agentcad gcode compare", "maceff_agentcad.gcode.compare/1", "--all-settings", "--min-area", "exits 0"):
         assert phrase in body, phrase

@@ -22,7 +22,7 @@ import zlib
 from pathlib import Path
 from typing import Dict, Optional, Union
 
-from agentcad import cli
+from maceff_agentcad import cli
 from tests.test_gcode_bgcode import block, heatshrink, meatpack   # the codec writers live with their tests
 
 FRAME = ";LAYER_CHANGE\n;Z:{z}\n;HEIGHT:{h}\nG1 Z{z}\n{body}"

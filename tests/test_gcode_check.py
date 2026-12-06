@@ -3,9 +3,9 @@ import json
 import subprocess
 import sys
 
-from agentcad.config import ProjectConfig
-from agentcad.gcode import check
-from agentcad.manifest import PrintManifest
+from maceff_agentcad.config import ProjectConfig
+from maceff_agentcad.gcode import check
+from maceff_agentcad.manifest import PrintManifest
 
 PLAIN = """G1 X1 E1
 ; prusaslicer_config = begin
@@ -27,11 +27,11 @@ brim_width = 5
 def test_findings_say_what_differs_and_why(tmp_path):
     g = tmp_path / "part.gcode"
     g.write_text(PLAIN)
-    t = tmp_path / "agentcad.toml"
+    t = tmp_path / "maceff-agentcad.toml"
     t.write_text(INTENT)
     cfg = check.embedded_config(g)
     assert cfg["temperature"] == "280" and "printhost_apikey" in cfg
-    by = {f.key: f for f in check.check(cfg, check.load_intent(t), "agentcad.toml [slice]")}
+    by = {f.key: f for f in check.check(cfg, check.load_intent(t), "maceff-agentcad.toml [slice]")}
     assert by["layer_height"].severity == "ok"
     assert by["temperature"].severity == "warning"                 # outside the declared range
     f = by["support_material_buildplate_only"]
@@ -95,12 +95,12 @@ def test_private_keys_are_never_checked_or_echoed():
 
 
 def test_slice_intent_travels_with_the_project_and_the_manifest(tmp_path):
-    (tmp_path / "agentcad.toml").write_text('[project]\nname = "p"\n' + INTENT)
-    cfg = ProjectConfig.load(tmp_path / "agentcad.toml")
+    (tmp_path / "maceff-agentcad.toml").write_text('[project]\nname = "p"\n' + INTENT)
+    cfg = ProjectConfig.load(tmp_path / "maceff-agentcad.toml")
     assert cfg.slice_intent["layer_height"] == 0.2
     (tmp_path / "old").mkdir()
-    (tmp_path / "old" / "agentcad.toml").write_text('[project]\nname = "old"\n')
-    assert ProjectConfig.load(tmp_path / "old" / "agentcad.toml").slice_intent == {}      # old projects unchanged
+    (tmp_path / "old" / "maceff-agentcad.toml").write_text('[project]\nname = "old"\n')
+    assert ProjectConfig.load(tmp_path / "old" / "maceff-agentcad.toml").slice_intent == {}      # old projects unchanged
     m = PrintManifest(part_name="p", slice_intent=cfg.slice_intent)
     m.save(tmp_path / "p.print.json")
     assert PrintManifest.load(tmp_path / "p.print.json").slice_intent["brim_width"] == 5
@@ -109,8 +109,8 @@ def test_slice_intent_travels_with_the_project_and_the_manifest(tmp_path):
 def test_cli_exits_1_on_an_error_and_reports_without_intent(tmp_path):
     g = tmp_path / "part.gcode"
     g.write_text(PLAIN)
-    (tmp_path / "agentcad.toml").write_text(INTENT)
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    (tmp_path / "maceff-agentcad.toml").write_text(INTENT)
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "check", str(g), "--project", str(tmp_path)], capture_output=True, text=True)
     assert r.returncode == 1 and "ERROR: support_material_buildplate_only is 0" in r.stdout
     r = subprocess.run(run + ["gcode", "check", str(g)], capture_output=True, text=True)
@@ -186,7 +186,7 @@ def test_with_json_stdout_carries_only_the_findings_and_the_rest_goes_to_stderr(
     g = tmp_path / "part.gcode"
     g.write_text(SLICED)
     (tmp_path / "job.toml").write_text(JOB.replace("brim_width =", "layer_height = 0.2\nbrim_width ="))
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(tmp_path / "job.toml"), "--json"],
                        capture_output=True, text=True)
     findings = json.loads(r.stdout)
@@ -203,7 +203,7 @@ def test_cli_reports_conflicts_and_unmapped_keys_and_refuses_an_unusable_print_v
     g = tmp_path / "part.gcode"
     g.write_text(SLICED)
     (tmp_path / "job.toml").write_text(JOB)
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(tmp_path / "job.toml")],
                        capture_output=True, text=True)
     assert r.returncode == 1

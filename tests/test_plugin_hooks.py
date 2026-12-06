@@ -1,5 +1,5 @@
 """The plugin's hooks: what each answers to a harness's payload (context, a refusal, or nothing), through the
-function, through ``agentcad plugin hook`` and through the exported runner script."""
+function, through ``maceff_agentcad plugin hook`` and through the exported runner script."""
 import io
 import json
 import os
@@ -7,8 +7,8 @@ import subprocess
 
 import pytest
 
-import agentcad
-from agentcad import plugin, plugin_hooks
+import maceff_agentcad
+from maceff_agentcad import plugin, plugin_hooks
 from tests.gcode_fixtures import run_cli
 
 
@@ -33,13 +33,13 @@ def _edit(tool, path, cwd=None, key="file_path"):
 
 
 def test_session_start_is_silent_at_the_plugins_version_and_names_both_versions_otherwise():
-    assert plugin_hooks.run("session-start", {}, agentcad.__version__) is None
+    assert plugin_hooks.run("session-start", {}, maceff_agentcad.__version__) is None
     assert plugin_hooks.run("session-start", {}, None) is None
     out = plugin_hooks.run("session-start", {}, "9.9.9")["hookSpecificOutput"]
     assert out["hookEventName"] == "SessionStart"
-    assert "9.9.9" in out["additionalContext"] and agentcad.__version__ in out["additionalContext"]
+    assert "9.9.9" in out["additionalContext"] and maceff_agentcad.__version__ in out["additionalContext"]
     assert out["additionalContext"].endswith(plugin_hooks.WHY)
-    assert "agentcad policy navigate agentcad-plugin" in plugin_hooks.WHY and not any(c.isdigit() for c in plugin_hooks.WHY)
+    assert "maceff_agentcad policy navigate maceff-agentcad-plugin" in plugin_hooks.WHY and not any(c.isdigit() for c in plugin_hooks.WHY)
 
 
 def test_after_an_iterate_the_session_is_told_the_last_iterations_warnings_findings_and_renders(tmp_path):
@@ -48,7 +48,7 @@ def test_after_an_iterate_the_session_is_told_the_last_iterations_warnings_findi
                        {"rule": "min_wall", "severity": "error", "sentence": "wall 0.3 mm is under 0.8 mm."},
                        {"rule": "build_volume", "severity": "ok", "sentence": "fits the bed."}],
              images={"iso": "/x/v3_iso.png", "top": "/x/v3_top.png"})
-    out = plugin_hooks.run("post-tool-use", _bash("agentcad session iterate bracket part.py -D w=3", tmp_path))
+    out = plugin_hooks.run("post-tool-use", _bash("maceff_agentcad session iterate bracket part.py -D w=3", tmp_path))
     text = out["hookSpecificOutput"]["additionalContext"]
     assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
     assert "iteration 3 of bracket" in text and "an old warning" not in text
@@ -60,20 +60,20 @@ def test_after_an_iterate_the_session_is_told_the_last_iterations_warnings_findi
 
 def test_a_long_list_is_cut_with_the_count_left_and_a_clean_iteration_says_so(tmp_path):
     _session(tmp_path / "many", warnings=[f"warning {i}" for i in range(11)])
-    text = plugin_hooks.run("post-tool-use", _bash("cd x && agentcad session iterate many p.py", tmp_path))[
+    text = plugin_hooks.run("post-tool-use", _bash("cd x && maceff_agentcad session iterate many p.py", tmp_path))[
         "hookSpecificOutput"]["additionalContext"]
-    assert "warning 7" in text and "warning 8" not in text and "and 3 more: agentcad session status many" in text
+    assert "warning 7" in text and "warning 8" not in text and "and 3 more: maceff_agentcad session status many" in text
     _session(tmp_path / "clean")
-    text = plugin_hooks.run("post-tool-use", _bash("/opt/bin/agentcad session iterate clean p.py", tmp_path))[
+    text = plugin_hooks.run("post-tool-use", _bash("/opt/bin/maceff_agentcad session iterate clean p.py", tmp_path))[
         "hookSpecificOutput"]["additionalContext"]
     assert "No tray warnings or findings." in text
 
 
 @pytest.mark.parametrize("payload", [
-    {"tool_name": "Bash", "tool_input": {"command": "agentcad session status bracket"}},
-    {"tool_name": "Bash", "tool_input": {"command": "agentcad session iterate nowhere p.py"}},
-    {"tool_name": "Bash", "tool_input": {"command": "agentcad session iterate 'unclosed"}},
-    {"tool_name": "Read", "tool_input": {"command": "agentcad session iterate bracket p.py"}},
+    {"tool_name": "Bash", "tool_input": {"command": "maceff_agentcad session status bracket"}},
+    {"tool_name": "Bash", "tool_input": {"command": "maceff_agentcad session iterate nowhere p.py"}},
+    {"tool_name": "Bash", "tool_input": {"command": "maceff_agentcad session iterate 'unclosed"}},
+    {"tool_name": "Read", "tool_input": {"command": "maceff_agentcad session iterate bracket p.py"}},
     {"tool_name": "Bash"},
 ])
 def test_other_calls_and_projects_without_a_record_get_no_context(tmp_path, payload):
@@ -85,7 +85,7 @@ def test_an_iterate_that_records_nothing_new_is_said_to_have_failed_not_reported
     """The record's last iteration is told once; the same command again, with no new iteration in the record (the
     build failed, or the source was refused), says the call recorded nothing, never the old iteration as new."""
     _session(tmp_path / "bracket", warnings=["2 solids"], images={"iso": "/x/v3_iso.png"})
-    command = _bash("agentcad session iterate bracket part.py", tmp_path)
+    command = _bash("maceff_agentcad session iterate bracket part.py", tmp_path)
     first = plugin_hooks.run("post-tool-use", command)["hookSpecificOutput"]["additionalContext"]
     assert "recorded iteration 3 of bracket" in first
     again = plugin_hooks.run("post-tool-use", command)["hookSpecificOutput"]["additionalContext"]
@@ -106,7 +106,7 @@ def test_a_session_started_again_reports_its_first_iteration_as_new(tmp_path):
     record = folder / "_work" / "session.json"
     record.parent.mkdir(parents=True)
     record.write_text(json.dumps({"iterations": [{"number": 1, "timestamp": "2026-01-01T10:00:00", "report": {}}]}))
-    command = _bash("agentcad session iterate bracket part.py", tmp_path)
+    command = _bash("maceff_agentcad session iterate bracket part.py", tmp_path)
     assert "recorded iteration 1 of bracket" in plugin_hooks.run("post-tool-use", command)[
         "hookSpecificOutput"]["additionalContext"]
     record.write_text(json.dumps({"iterations": [{"number": 1, "timestamp": "2026-01-01T10:05:00", "report": {}}]}))
@@ -117,7 +117,7 @@ def test_a_session_started_again_reports_its_first_iteration_as_new(tmp_path):
 @pytest.mark.parametrize("response", [{"interrupted": True, "stdout": "", "stderr": ""}])
 def test_a_call_the_harness_reports_as_cut_short_is_said_to_have_failed_even_the_first_time(tmp_path, response):
     _session(tmp_path / "bracket", warnings=["2 solids"])
-    payload = dict(_bash("agentcad session iterate bracket part.py", tmp_path), tool_response=response)
+    payload = dict(_bash("maceff_agentcad session iterate bracket part.py", tmp_path), tool_response=response)
     text = plugin_hooks.run("post-tool-use", payload)["hookSpecificOutput"]["additionalContext"]
     assert "recorded no new iteration of bracket" in text and "tray:" not in text
     ok = dict(payload, tool_response={"interrupted": False, "stdout": "iteration 3", "stderr": ""})
@@ -126,7 +126,7 @@ def test_a_call_the_harness_reports_as_cut_short_is_said_to_have_failed_even_the
 
 def _library(root, table):
     root.mkdir(parents=True, exist_ok=True)
-    (root / "agentcad.toml").write_text(table)
+    (root / "maceff-agentcad.toml").write_text(table)
     (root / "parts" / "arm" / "source").mkdir(parents=True)
     return root
 
@@ -174,27 +174,27 @@ def test_on_a_volume_that_ignores_case_a_path_in_another_case_is_still_guarded(t
 def test_the_volume_case_rule_is_read_from_the_library_folder_itself(tmp_path):
     folder = tmp_path / "lib"
     folder.mkdir()
-    (folder / "agentcad.toml").write_text("[library]\n")
-    expected = (folder / "AGENTCAD.TOML").exists()          # what this volume does with the other spelling
+    (folder / "maceff-agentcad.toml").write_text("[library]\n")
+    expected = (folder / "MACEFF-AGENTCAD.TOML").exists()          # what this volume does with the other spelling
     assert plugin_hooks.case_insensitive(folder) is expected
     if not expected:                                        # a volume that keeps case can hold both spellings
-        (folder / "AGENTCAD.TOML").write_text("")
+        (folder / "MACEFF-AGENTCAD.TOML").write_text("")
         assert plugin_hooks.case_insensitive(folder) is False, "two files, one per spelling: a volume that keeps case"
 
 
 def test_a_config_that_does_not_parse_is_said_on_stderr_and_the_next_one_up_still_guards(tmp_path, capsys):
     lib = _library(tmp_path / "lib", '[library]\nguarded = ["parts/*"]\n')
-    (lib / "parts" / "agentcad.toml").write_text("not = [toml")
+    (lib / "parts" / "maceff-agentcad.toml").write_text("not = [toml")
     out = plugin_hooks.run("pre-tool-use", _edit("Edit", lib / "parts/arm/source/arm.py"))
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     err = capsys.readouterr().err
-    assert "parts/agentcad.toml cannot be read" in err and "guard it may hold is not applied" in err
+    assert "parts/maceff-agentcad.toml cannot be read" in err and "guard it may hold is not applied" in err
 
 
 def test_a_session_record_that_does_not_parse_is_said_on_stderr_and_gives_no_context(tmp_path, capsys):
     _session(tmp_path / "bracket")
     (tmp_path / "bracket" / "_work" / "session.json").write_text("{half")
-    assert plugin_hooks.run("post-tool-use", _bash("agentcad session iterate bracket p.py", tmp_path)) is None
+    assert plugin_hooks.run("post-tool-use", _bash("maceff_agentcad session iterate bracket p.py", tmp_path)) is None
     assert "session.json cannot be read" in capsys.readouterr().err
 
 
@@ -206,7 +206,7 @@ def test_the_command_answers_on_stdout_and_says_a_bad_payload_on_stderr(tmp_path
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(_edit("Edit", tmp_path / "free.py"))))
     assert run_cli(capsys, "plugin", "hook", "pre-tool-use") == (0, "", "")
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    assert run_cli(capsys, "plugin", "hook", "session-start", "--plugin-version", agentcad.__version__) == (0, "", "")
+    assert run_cli(capsys, "plugin", "hook", "session-start", "--plugin-version", maceff_agentcad.__version__) == (0, "", "")
     monkeypatch.setattr("sys.stdin", io.StringIO("{not json"))
     rc, out, err = run_cli(capsys, "plugin", "hook", "post-tool-use")
     assert rc == 1 and not out and "not JSON" in err
@@ -226,18 +226,18 @@ def _run_runner(tmp_path, event, path_dirs):
 def test_the_runner_hands_the_event_to_the_installed_command_with_the_plugins_version(tmp_path):
     fake = tmp_path / "bin"
     fake.mkdir()
-    (fake / "agentcad").write_text('#!/bin/sh\necho "called: $*"\n')
-    (fake / "agentcad").chmod(0o755)
+    (fake / "maceff_agentcad").write_text('#!/bin/sh\necho "called: $*"\n')
+    (fake / "maceff_agentcad").chmod(0o755)
     done = _run_runner(tmp_path, "pre-tool-use", [str(fake), "/usr/bin", "/bin"])
     assert done.returncode == 0
-    assert done.stdout.strip() == f"called: plugin hook pre-tool-use --plugin-version {agentcad.__version__}"
+    assert done.stdout.strip() == f"called: plugin hook pre-tool-use --plugin-version {maceff_agentcad.__version__}"
 
 
 def test_without_the_command_the_runner_says_so_once_at_session_start_and_is_silent_otherwise(tmp_path):
     done = _run_runner(tmp_path, "session-start", ["/usr/bin", "/bin"])
     said = json.loads(done.stdout)["hookSpecificOutput"]
     assert done.returncode == 0 and said["hookEventName"] == "SessionStart"
-    assert "no agentcad command is on PATH" in said["additionalContext"] and agentcad.__version__ in said["additionalContext"]
+    assert "no maceff-agentcad command is on PATH" in said["additionalContext"] and maceff_agentcad.__version__ in said["additionalContext"]
     for event in ("post-tool-use", "pre-tool-use"):
         done = _run_runner(tmp_path, event, ["/usr/bin", "/bin"])
         assert (done.returncode, done.stdout, done.stderr) == (0, "", ""), event

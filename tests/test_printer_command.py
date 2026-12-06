@@ -1,4 +1,4 @@
-"""``agentcad printer``: the four commands against the fake PrusaLink, the exit statuses, the
+"""``maceff_agentcad printer``: the four commands against the fake PrusaLink, the exit statuses, the
 downloads, and the promise that no credential is ever printed, logged, put in JSON or written.
 """
 
@@ -12,8 +12,8 @@ import re
 
 import pytest
 
-from agentcad import cli, hosts
-from agentcad import policy as pol
+from maceff_agentcad import cli, hosts
+from maceff_agentcad import policy as pol
 from tests.hostfakes import PASSWORD, USER, FakePrusaLink, default_tree, file_node, loopback_only  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("loopback_only")
@@ -32,12 +32,12 @@ def run(argv, capsys):
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     """A project folder as the working directory, an empty user config folder, no host variables set."""
-    for key in [k for k in os.environ if k.startswith("AGENTCAD_PRUSALINK_")]:
+    for key in [k for k in os.environ if k.startswith("MACEFF_AGENTCAD_PRUSALINK_")]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     folder = tmp_path / "project"
     folder.mkdir()
-    (folder / "agentcad.toml").write_text('[project]\nname = "demo"\n')
+    (folder / "maceff-agentcad.toml").write_text('[project]\nname = "demo"\n')
     monkeypatch.chdir(folder)
     return folder
 
@@ -49,10 +49,10 @@ def printer(project, monkeypatch):
     def start(**options):
         fake = FakePrusaLink(**options)
         started.append(fake)
-        monkeypatch.setenv("AGENTCAD_PRUSALINK_URL", fake.url)
-        monkeypatch.setenv("AGENTCAD_PRUSALINK_USER", fake.user)
-        monkeypatch.setenv("AGENTCAD_PRUSALINK_PASSWORD", fake.password)
-        monkeypatch.setenv("AGENTCAD_PRUSALINK_TIMEOUT", "2")
+        monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_URL", fake.url)
+        monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_USER", fake.user)
+        monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_PASSWORD", fake.password)
+        monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_TIMEOUT", "2")
         return fake
     yield start
     for fake in started:
@@ -70,7 +70,7 @@ def test_list_files_and_status_print_text_and_json_with_a_schema(printer, capsys
     assert "bracket_v2" in lines[1] and "bracket_v1" in lines[2] and "(folder)" in lines[4]       # newest first, folder last
     code, out, _ = run(["printer", "files", "--limit", "2", "--json"], capsys)
     record = json.loads(out)
-    assert record["schema"] == "agentcad.printer.files/1" and record["host"] == "prusalink"
+    assert record["schema"] == "maceff_agentcad.printer.files/1" and record["host"] == "prusalink"
     assert record["total"] == 4 and len(record["entries"]) == 2 and record["entries"][0]["name"] == "BRACKE~1.BGC"
     code, out, _ = run(["printer", "files", "old"], capsys)
     assert code == 0 and "spare_part_0.15mm.bgcode  [SPARE~1.BGC]" in out and out.startswith("usb:/OLD: 1 item(s)")
@@ -78,7 +78,7 @@ def test_list_files_and_status_print_text_and_json_with_a_schema(printer, capsys
     assert code == 0 and out.splitlines()[0] == "prusalink: IDLE" and "nozzle 30.9/0 C, bed 31.3/0 C" in out and "no job" in out
     for sub, schema in (("list", "list"), ("status", "status")):
         code, out, _ = run(["printer", sub, "--json"], capsys)
-        assert code == 0 and json.loads(out)["schema"] == f"agentcad.printer.{schema}/1"
+        assert code == 0 and json.loads(out)["schema"] == f"maceff_agentcad.printer.{schema}/1"
 
 
 def test_status_shows_the_running_job(printer, capsys):
@@ -94,7 +94,7 @@ def test_get_writes_a_file_a_folder_entry_or_the_display_name_and_reports_the_ha
     display = default_tree()[1]["display_name"]
     code, out, _ = run(["printer", "get", display, "-o", "fixtures/bracket.bgcode", "--json"], capsys)
     record = json.loads(out)
-    assert code == 0 and record["schema"] == "agentcad.printer.get/1" and record["bytes"] == len(want)
+    assert code == 0 and record["schema"] == "maceff_agentcad.printer.get/1" and record["bytes"] == len(want)
     assert (project / "fixtures" / "bracket.bgcode").read_bytes() == want            # a missing folder is created
     assert record["sha256"] == hashlib.sha256(want).hexdigest() and record["output"] == str(project / "fixtures" / "bracket.bgcode")
     code, out, _ = run(["printer", "get", "BRACKE~1.BGC", "-o", "fixtures/"], capsys)   # a folder: the display name is kept
@@ -135,20 +135,20 @@ def test_exit_statuses_and_one_line_messages(printer, project, monkeypatch, caps
     assert code == 2 and "unknown printer host 'nope'; registered: prusalink" in err
     code, out, err = run(["printer", "get", "no-such-file.bgcode"], capsys)
     assert code == 1 and err.startswith("Error: no file named 'no-such-file.bgcode' on the printer") and err.count("\n") == 1
-    monkeypatch.setenv("AGENTCAD_PRUSALINK_PASSWORD", "wrong-" + PASSWORD)
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_PASSWORD", "wrong-" + PASSWORD)
     code, out, err = run(["printer", "status"], capsys)
     assert code == 1 and "rejected the credentials (from environment)" in err
-    monkeypatch.delenv("AGENTCAD_PRUSALINK_PASSWORD")
+    monkeypatch.delenv("MACEFF_AGENTCAD_PRUSALINK_PASSWORD")
     code, out, err = run(["printer", "status"], capsys)
-    assert code == 2 and "no password: set AGENTCAD_PRUSALINK_PASSWORD" in err
-    monkeypatch.setenv("AGENTCAD_PRUSALINK_URL", "http://127.0.0.1:1")
-    monkeypatch.setenv("AGENTCAD_PRUSALINK_PASSWORD", PASSWORD)
+    assert code == 2 and "no password: set MACEFF_AGENTCAD_PRUSALINK_PASSWORD" in err
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_PASSWORD", PASSWORD)
     code, out, err = run(["printer", "status"], capsys)
     assert code == 1 and "cannot reach 127.0.0.1:1" in err
 
 
 def test_a_group_readable_credentials_file_stops_every_command_with_the_fix(project, monkeypatch, capsys, tmp_path):
-    folder = tmp_path / "xdg" / "agentcad"
+    folder = tmp_path / "xdg" / "maceff-agentcad"
     folder.mkdir(parents=True)
     path = folder / "hosts.toml"
     path.write_text(f'[prusalink]\nurl = "192.0.2.10"\nuser = "{USER}"\npassword = "{PASSWORD}"\n')
@@ -204,7 +204,7 @@ def test_credentials_never_appear_in_output_logs_json_or_files(printer, project,
     neither the user, the password, their Basic encoding, nor anything computed from them (the Digest
     response hashes, the client nonces) appears in what is printed, logged or written."""
     fake = printer()
-    caplog.set_level(logging.DEBUG, logger="agentcad")
+    caplog.set_level(logging.DEBUG, logger="maceff_agentcad")
     runs = [["printer", "list"], ["printer", "files"], ["printer", "status"], ["printer", "get", "lid.bgcode", "-o", "a.bgcode"],
             ["printer", "list", "--json"], ["printer", "files", "--json"], ["printer", "status", "--json"],
             ["printer", "get", "lid.bgcode", "-o", "b.bgcode", "--json"], ["printer", "get", "nope", "--json"]]
@@ -217,9 +217,9 @@ def test_credentials_never_appear_in_output_logs_json_or_files(printer, project,
                 assert leaf not in (USER, PASSWORD, "user", "password")
     for failing in (dict(password="wrong-" + PASSWORD), dict(url="http://127.0.0.1:1")):
         for name, value in failing.items():
-            monkeypatch.setenv("AGENTCAD_PRUSALINK_" + name.upper(), value)
+            monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_" + name.upper(), value)
             streams += list(run(["printer", "status"], capsys)[1:])
-            monkeypatch.setenv("AGENTCAD_PRUSALINK_" + name.upper(), {"password": PASSWORD, "url": fake.url}[name])
+            monkeypatch.setenv("MACEFF_AGENTCAD_PRUSALINK_" + name.upper(), {"password": PASSWORD, "url": fake.url}[name])
     fake.close()
     bad = printer(truncate=True, fail={"/api/v1/info": 500})
     streams += list(run(["printer", "get", "BRACKE~1.BGC", "-o", "c.bgcode"], capsys)[1:])
@@ -227,7 +227,7 @@ def test_credentials_never_appear_in_output_logs_json_or_files(printer, project,
     secrets = {USER, PASSWORD, base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode(), "wrong-" + PASSWORD}
     secrets |= fake.derived_secrets() | bad.derived_secrets()
     assert len(secrets) > 8 and any(len(s) == 32 for s in secrets)                   # the hashes were really collected
-    assert any(r.name.startswith("agentcad") for r in caplog.records)                # there were log lines to look in
+    assert any(r.name.startswith("maceff_agentcad") for r in caplog.records)                # there were log lines to look in
     haystack = "\n".join(streams + [r.getMessage() for r in caplog.records] + [str(r.args) for r in caplog.records])
     for secret in secrets:
         assert secret not in haystack, f"{secret[:6]}... leaked into output or logs"
@@ -252,7 +252,7 @@ def test_the_policy_names_every_flag_and_claims_the_four_commands():
             missing += [o for o in action.option_strings if o not in p.text]
     assert not missing, f"flags the policy does not mention: {missing}"
     for variable in ("URL", "USER", "PASSWORD", "TIMEOUT", "STORAGE"):
-        assert f"AGENTCAD_PRUSALINK_{variable}" in p.text
+        assert f"MACEFF_AGENTCAD_PRUSALINK_{variable}" in p.text
 
 
 def test_a_tiny_file_shows_its_size_in_bytes(printer, capsys):
@@ -266,7 +266,7 @@ def test_a_destination_that_cannot_be_written_is_exit_2_and_leaves_nothing(print
     (project / "a-file").write_text("not a folder")
     code, out, err = run(["printer", "get", "lid.bgcode", "-o", "a-file/inside.bgcode"], capsys)
     assert code == 2 and err.startswith("Error: cannot write ") and "a-file" in err
-    import agentcad.commands.printer as command
+    import maceff_agentcad.commands.printer as command
 
     def failing_replace(src, dst):
         raise OSError(13, "Permission denied")

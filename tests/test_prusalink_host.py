@@ -10,10 +10,10 @@ import socket
 
 import pytest
 
-from agentcad import hosts
-from agentcad.hosts import (HostAuthError, HostError, HostNotFound, HostServerError, HostUnreachable,
+from maceff_agentcad import hosts
+from maceff_agentcad.hosts import (HostAuthError, HostError, HostNotFound, HostServerError, HostUnreachable,
                             ReadOnlyViolation)
-from agentcad.hosts.credentials import HostSettings
+from maceff_agentcad.hosts.credentials import HostSettings
 from tests.hostfakes import PASSWORD, USER, FakePrusaLink, blob, default_tree, file_node, loopback_only  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("loopback_only")
@@ -137,7 +137,7 @@ def test_an_expired_nonce_is_answered_once_more_and_a_basic_only_host_is_refused
     assert host.job_status()["job"] is None
     assert [r["authorized"] for r in fake.requests][:3] == [False, False, True]    # bare, answered stale, answered fresh
     basic, _ = serve(basic_only=True)
-    with pytest.raises(HostAuthError, match=r"asks for Basic authentication; agentcad speaks Digest only"):
+    with pytest.raises(HostAuthError, match=r"asks for Basic authentication; maceff-agentcad speaks Digest only"):
         basic.job_status()
 
 
@@ -241,9 +241,9 @@ def test_a_reply_that_is_not_what_the_host_expects_is_a_named_error(serve):
         https.job_status()
 
 
-def test_a_challenge_agentcad_cannot_answer_and_endless_stale_nonces_are_refused_not_looped(serve):
+def test_a_challenge_maceff_agentcad_cannot_answer_and_endless_stale_nonces_are_refused_not_looped(serve):
     host, fake = serve(qop="auth-int")
-    with pytest.raises(HostAuthError, match=r"not one agentcad can answer \(offered: MD5 qop=auth-int\)"):
+    with pytest.raises(HostAuthError, match=r"not one maceff-agentcad can answer \(offered: MD5 qop=auth-int\)"):
         host.job_status()
     assert len(fake.requests) == 1                                                  # nothing was sent that it could not stand behind
     host, fake = serve(always_stale=True)

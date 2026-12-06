@@ -1,6 +1,6 @@
 """One reader for a sliced file, and the printing time the summary gains from it.
 
-``agentcad.gcode.sliced`` reads a .bgcode or plain G-code once and serves both ``gcode summary`` and
+``maceff_agentcad.gcode.sliced`` reads a .bgcode or plain G-code once and serves both ``gcode summary`` and
 ``gcode compare``. The summary record keeps every field and value it had and gains ``estimated_time``: the time
 the file states for itself, read, never computed. GOLDEN holds what the unchanged summary printed for the
 fixtures (tests/gcode_fixtures.py): its JSON record and its text.
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.gcode import check, sliced
+from maceff_agentcad.gcode import check, sliced
 from tests import gcode_fixtures as fx
 
 GOLDEN = json.loads((Path(__file__).resolve().parent / "data" / "gcode_summary_golden.json").read_text())

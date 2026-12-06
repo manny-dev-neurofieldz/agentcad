@@ -10,8 +10,8 @@ cylinder, a chamfer on the peg tip.
 from build123d import *
 
 try:
-    from agentcad.annotate import suppress
-except ImportError:                       # without agentcad the annotations are only comments
+    from maceff_agentcad.annotate import suppress
+except ImportError:                       # without maceff-agentcad the annotations are only comments
     def suppress(*args, **kwargs):
         pass
 

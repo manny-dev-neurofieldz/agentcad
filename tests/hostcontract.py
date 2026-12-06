@@ -23,7 +23,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from agentcad.hosts import CAPABILITIES, NotSupported, ReadOnlyViolation
+from maceff_agentcad.hosts import CAPABILITIES, NotSupported, ReadOnlyViolation
 
 WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT", "get", "head", "Get", "",
                  "GET /x HTTP/1.1\r\nPOST", "GET ", "GETS")
@@ -107,7 +107,7 @@ def check_module_is_network_free(path: Path) -> None:
 
 def check_source(host_cls) -> None:
     """The host's own modules (its class and the host classes it inherits from, not the base contract)."""
-    from agentcad.hosts import PrinterHost
+    from maceff_agentcad.hosts import PrinterHost
     name = host_cls.network_function
     classes = [c for c in host_cls.__mro__ if c not in (PrinterHost, object) and issubclass(c, PrinterHost)]
     owners = [c for c in classes if name in vars(c)]

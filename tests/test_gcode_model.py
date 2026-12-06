@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from agentcad.gcode import model as gm
+from maceff_agentcad.gcode import model as gm
 
 SLICED = """M83
 M486 S0
@@ -75,14 +75,14 @@ def test_files_without_feature_comments_still_give_layers_and_totals():
 
 def test_summary_record_and_cli(tmp_path):
     s = gm.summary(gm.parse(SLICED), density=1.24)
-    assert s["schema"] == "agentcad.gcode.summary/1"
+    assert s["schema"] == "maceff_agentcad.gcode.summary/1"
     assert s["support"]["first_layer"] == 0 and s["support"]["first_z"] == 0.2
     assert s["by_object"]["peg.stl"]["support_share"] == pytest.approx(0.5 / 4.5, abs=1e-3)
     assert s["brim_area_mm2"] == pytest.approx(math.hypot(10, 3) * 0.5, abs=0.05)   # from where the purge ended
     assert "mass_g" in s["filament_used"]
     f = tmp_path / "peg.gcode"
     f.write_text(SLICED)
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "summary", str(f), "--json"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["layers"] == 2

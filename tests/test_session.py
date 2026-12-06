@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.config import OutputConfig, ProjectConfig
-from agentcad.engine import CADEngine, ExportResult, RenderResult, ValidationResult
-from agentcad.session import SESSION_SCHEMA, DesignSession, Iteration
+from maceff_agentcad.config import OutputConfig, ProjectConfig
+from maceff_agentcad.engine import CADEngine, ExportResult, RenderResult, ValidationResult
+from maceff_agentcad.session import SESSION_SCHEMA, DesignSession, Iteration
 
 
 class FakeEngine(CADEngine):
@@ -225,7 +225,7 @@ def test_tag_freezes_the_latest_iteration_and_refuses_to_overwrite(session):
 def _part_project(root: Path, parent: str, part: str, extra: str = "") -> Path:
     d = root / "designs" / parent / "parts" / part
     d.mkdir(parents=True)
-    (d / "agentcad.toml").write_text(
+    (d / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "{part}"\nengine = "openscad"\n'
         f'[output]\nbase_dir = "{root / "designs" / parent}"\nsub_dir = "parts"\n{extra}'
     )
@@ -233,24 +233,24 @@ def _part_project(root: Path, parent: str, part: str, extra: str = "") -> Path:
 
 
 def test_a_parent_project_declares_its_parts_and_iterates_them_all(tmp_path):
-    from agentcad.config import ProjectConfig, list_projects
+    from maceff_agentcad.config import ProjectConfig, list_projects
 
     parent = tmp_path / "designs" / "asm"
     parent.mkdir(parents=True)
-    (parent / "agentcad.toml").write_text(
+    (parent / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "asm"\nengine = "openscad"\nparts = ["parts/*"]\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n'
     )
     _part_project(tmp_path, "asm", "lid")
     _part_project(tmp_path, "asm", "base")
 
-    cfg = ProjectConfig.load(parent / "agentcad.toml")
+    cfg = ProjectConfig.load(parent / "maceff-agentcad.toml")
     parts = cfg.part_projects()
     assert [p.name for _, p in parts] == ["base", "lid"]
     listed = list_projects(tmp_path / "designs")
     assert [(c.name, c.parent_name) for c in listed] == [("asm", None), ("base", "asm"), ("lid", "asm")]
 
-    solo = ProjectConfig.load(_part_project(tmp_path, "solo", "x") / "agentcad.toml")
+    solo = ProjectConfig.load(_part_project(tmp_path, "solo", "x") / "maceff-agentcad.toml")
     assert solo.part_projects() == []
 
 
@@ -287,7 +287,7 @@ def test_files_of_an_unrecorded_session_move_aside_instead_of_being_overwritten(
 
 
 def test_manifest_lists_parts_with_quantities_and_keeps_fit_results(session):
-    from agentcad.manifest import PrintManifest
+    from maceff_agentcad.manifest import PrintManifest
     session.iterate("volume = 10\n")
     session.part_meshes = [("lid", session.project.exports_dir / "lid_v1.stl", 1), ("peg", session.project.exports_dir / "peg_v1.stl", 3)]
     session.finalize()
@@ -303,7 +303,7 @@ def test_manifest_lists_parts_with_quantities_and_keeps_fit_results(session):
 
 
 def test_finalize_writes_a_toolpath_page_for_each_sliced_file_in_exports(session):
-    from agentcad.manifest import PrintManifest
+    from maceff_agentcad.manifest import PrintManifest
     session.iterate("volume = 10\n")
     session.finalize()
     exports = session.project.exports_dir

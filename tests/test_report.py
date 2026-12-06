@@ -2,7 +2,7 @@
 warnings that name this project's failure modes. Pure functions, no engine.
 """
 
-from agentcad.report import feature_effect, render_lines
+from maceff_agentcad.report import feature_effect, render_lines
 
 BOX = {
     "volume": 1000.0, "area": 600.0, "bbox_size": [10.0, 10.0, 10.0],

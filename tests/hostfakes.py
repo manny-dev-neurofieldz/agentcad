@@ -29,7 +29,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from agentcad.hosts.credentials import HostSettings
+from maceff_agentcad.hosts.credentials import HostSettings
 
 USER = "agent-u-4821"
 PASSWORD = "p4ss-W0rd-ZZ91"

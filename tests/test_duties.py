@@ -1,4 +1,4 @@
-"""Owed work derived from records (``agentcad duties``), checked against the duties written down for the
+"""Owed work derived from records (``maceff_agentcad duties``), checked against the duties written down for the
 fixture library before this code existed."""
 
 import json
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import duties, records
-from agentcad.cli import main
+from maceff_agentcad import duties, records
+from maceff_agentcad.cli import main
 
 LIBRARY = Path(__file__).parent / "data" / "records_library"
 EXPECTED = json.loads((LIBRARY / "expected_duties.json").read_text())
@@ -140,7 +140,7 @@ def test_duties_lists_what_is_owed_with_its_evidence(capsys):
 def test_duties_json_and_as_of(capsys):
     assert _cli(["duties", str(LIBRARY), "--json", "--as-of", "2026-03-05"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["schema"] == "agentcad.duties/1" and data["as_of"] == "2026-03-05" and data["record_errors"] == 0
+    assert data["schema"] == "maceff_agentcad.duties/1" and data["as_of"] == "2026-03-05" and data["record_errors"] == 0
     assert "print_by_plan" not in {d["kind"] for d in data["duties"]}       # 2026-03-10 had not come yet
 
 

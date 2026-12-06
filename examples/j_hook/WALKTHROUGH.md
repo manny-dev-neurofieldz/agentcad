@@ -2,7 +2,7 @@
 
 A J-shaped hook swept from a round section, with a peg that plugs a pegboard hole. The design question here is how it prints. This walkthrough is one session that tries three answers, measures each, and ends on a decision rather than on a quiet QC report. Every command below runs exactly as printed (`python examples/build_walkthroughs.py --verify` replays it), and the pictures are rebuilt from it. Each block runs in a workspace of its own, so it starts the session again and replays the iterations before it.
 
-**Skill**: design-session, then render-gate and print-prep (see `agentcad policy navigate start`).
+**Skill**: design-session, then render-gate and print-prep (see `maceff_agentcad policy navigate start`).
 **Policies read**: `engines` (why build123d: a swept B-rep with exact faces to measure), `design-practice` (pin the load-bearing dimension, a feature is a delta), `qc` (overhangs, the print pose, suppressions with a reason), `probe-inspect` (rays).
 
 ## The goal
@@ -13,17 +13,17 @@ A hook for a pegboard with 6.35 mm holes: the peg must stay 6.2 mm round to sit 
 
 ```console
 # recipe: examples
-$ agentcad session start examples/j_hook
+$ maceff_agentcad session start examples/j_hook
 Session started for project 'j_hook'
-$ agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
 Iteration v1 recorded
 counts     solids 1, faces 10
 # image: examples/j_hook/_work/v1/j_hook_v1_iso.png -> v1_iso.png
-$ agentcad qc examples/j_hook
+$ maceff_agentcad qc examples/j_hook
 warning: max_overhang: 72 mm2 of faces turned down up to 77 deg
 warning: max_overhang: 11 mm2 of faces turned down up to 90 deg
 qc: 0 error(s), 2 warning(s)
-$ agentcad probe rays examples/j_hook/source/j_hook.py --line 0,-10,3:0,1,0 --length 20
+$ maceff_agentcad probe rays examples/j_hook/source/j_hook.py --line 0,-10,3:0,1,0 --length 20
 material 6.2000 in 1 run(s)
 ```
 
@@ -37,14 +37,14 @@ material 6.2000 in 1 run(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/j_hook
+$ maceff_agentcad session start examples/j_hook
 Session started
-$ agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
 Iteration v1 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
 Iteration v2 recorded
 source changed but nothing measurable did
-$ agentcad qc examples/j_hook
+$ maceff_agentcad qc examples/j_hook
 pose up [0.0, -1.0, 0.0]
 warning: max_overhang: 235 mm2 of faces turned down up to 90 deg
 qc: 0 error(s), 4 warning(s)
@@ -58,18 +58,18 @@ qc: 0 error(s), 4 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/j_hook
+$ maceff_agentcad session start examples/j_hook
 Session started
-$ agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
 Iteration v1 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
 Iteration v2 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v3.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v3.py
 Iteration v3 recorded
 # image: examples/j_hook/_work/v3/j_hook_v3_iso.png -> v3_iso.png
-$ agentcad qc examples/j_hook
+$ maceff_agentcad qc examples/j_hook
 qc: 0 error(s), 0 warning(s)
-$ agentcad probe rays examples/j_hook/walkthrough/v3.py --line 0,-10,3:0,1,0 --length 20
+$ maceff_agentcad probe rays examples/j_hook/walkthrough/v3.py --line 0,-10,3:0,1,0 --length 20
 material 4.8678 in 1 run(s)
 ```
 
@@ -83,23 +83,23 @@ material 4.8678 in 1 run(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/j_hook
+$ maceff_agentcad session start examples/j_hook
 Session started
-$ agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/source/j_hook.py
 Iteration v1 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v2.py
 Iteration v2 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v3.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v3.py
 Iteration v3 recorded
-$ agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v4.py
+$ maceff_agentcad session iterate examples/j_hook examples/j_hook/walkthrough/v4.py
 Iteration v4 recorded
 # image: examples/j_hook/_work/v4/j_hook_v4_front.png -> v4_front.png
-$ agentcad qc examples/j_hook
+$ maceff_agentcad qc examples/j_hook
 suppressed: max_overhang
 qc: 0 error(s), 0 warning(s)
-$ agentcad probe rays examples/j_hook/walkthrough/v4.py --line 0,-10,3:0,1,0 --length 20
+$ maceff_agentcad probe rays examples/j_hook/walkthrough/v4.py --line 0,-10,3:0,1,0 --length 20
 material 6.2000 in 1 run(s)
-$ agentcad session finalize examples/j_hook
+$ maceff_agentcad session finalize examples/j_hook
 Session finalized.
 ```
 

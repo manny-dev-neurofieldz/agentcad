@@ -7,8 +7,8 @@ attributes a thin sheet to it and names the line below. The voxel size is the pr
 (``[engine.voxelcad]``), never the program's: it decides what the mesh can show.
 """
 try:
-    from agentcad.annotate import feature, suppress, print_pose
-except ImportError:                       # without agentcad the annotations do nothing
+    from maceff_agentcad.annotate import feature, suppress, print_pose
+except ImportError:                       # without maceff-agentcad the annotations do nothing
     def feature(*args, **kwargs):
         pass
     suppress = print_pose = feature

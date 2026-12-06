@@ -2,7 +2,7 @@
 
 A tray of hexagonal pockets for small parts. The source in `source/` looks reasonable and renders, and it has a defect a printer would find. This walkthrough is one design session as an agent lives it: look at each iteration, measure what looking suggests, change the source, and look again until the part is right. Every command below runs exactly as printed (`python examples/build_walkthroughs.py --verify` replays it), and the pictures are rebuilt from it.
 
-**Skill**: design-session, then render-gate and print-prep (`agentcad plugin export --target claude-code`, see `agentcad policy navigate start`).
+**Skill**: design-session, then render-gate and print-prep (`maceff_agentcad plugin export --target claude-code`, see `maceff_agentcad policy navigate start`).
 **Policies read**: `start` (goal: design a part), `engines` (why OpenSCAD: a parametric family of plain CSG), `session` (the loop and the render gate), `qc` (the printer's design rules).
 
 ## The goal
@@ -13,15 +13,15 @@ Twelve hexagonal pockets, 14 mm across their flats, 10 mm deep, in three stagger
 
 ```console
 # recipe: examples
-$ agentcad session start examples/hex_tray
+$ maceff_agentcad session start examples/hex_tray
 Session started for project 'hex_tray'
-$ agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 Iteration v1 recorded
 bbox       [66, 50.57, 12]
 counts     solids 1
 # image: examples/hex_tray/_work/v1/hex_tray_v1_top.png -> v1_top.png
 # image: examples/hex_tray/_work/v1/hex_tray_v1_iso.png -> v1_iso.png
-$ agentcad qc examples/hex_tray
+$ maceff_agentcad qc examples/hex_tray
 warning: min_wall: a wall 0.564 mm thick
 qc: 0 error(s), 27 warning(s)
 ```
@@ -38,15 +38,15 @@ qc: 0 error(s), 27 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/hex_tray
+$ maceff_agentcad session start examples/hex_tray
 Session started
-$ agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 Iteration v1 recorded
-$ agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
 Iteration v2 recorded
 counts     solids 1 (+0)
 # image: examples/hex_tray/_work/v2/hex_tray_v2_top.png -> v2_top.png
-$ agentcad qc examples/hex_tray
+$ maceff_agentcad qc examples/hex_tray
 qc: 0 error(s), 6 warning(s)
 ```
 
@@ -62,21 +62,21 @@ qc: 0 error(s), 6 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/hex_tray
+$ maceff_agentcad session start examples/hex_tray
 Session started
-$ agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 Iteration v1 recorded
-$ agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
 Iteration v2 recorded
-$ agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v3.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v3.scad
 Iteration v3 recorded
 bbox       [74, 47.88, 12] (+8, -2.689, +0)
 counts     solids 1 (+0)
 # image: examples/hex_tray/_work/v3/hex_tray_v3_top.png -> v3_top.png
 # image: examples/hex_tray/_work/v3/hex_tray_v3_iso.png -> v3_iso.png
-$ agentcad qc examples/hex_tray
+$ maceff_agentcad qc examples/hex_tray
 qc: 0 error(s), 0 warning(s)
-$ agentcad session finalize examples/hex_tray
+$ maceff_agentcad session finalize examples/hex_tray
 Session finalized.
 ```
 
@@ -87,7 +87,7 @@ Session finalized.
 
 **Measured**: no QC warning. The tray grew 8 mm in x for the overhanging row and lost 2.7 mm in y, because a row is now spaced by the true honeycomb pitch.
 
-**Finished**: the finalize writes the exports, the print manifest and the viewer. Next would be staging for a printer (the print-prep skill, `agentcad policy navigate print-intent`).
+**Finished**: the finalize writes the exports, the print manifest and the viewer. Next would be staging for a printer (the print-prep skill, `maceff_agentcad policy navigate print-intent`).
 
 ## What this session shows
 
@@ -103,19 +103,19 @@ The tray is staged for PrusaSlicer with its printer, filament and print settings
 
 ```console
 # recipe: fixtures
-$ agentcad session start examples/hex_tray
+$ maceff_agentcad session start examples/hex_tray
 Session started
-$ agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v3.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v3.scad
 Iteration v1 recorded
 # image: examples/hex_tray/_work/v1/hex_tray_v1_iso.png -> staged_iso.png
-$ agentcad qc examples/hex_tray
+$ maceff_agentcad qc examples/hex_tray
 qc: 0 error(s), 0 warning(s)
-$ agentcad session finalize examples/hex_tray
+$ maceff_agentcad session finalize examples/hex_tray
 Session finalized.
-$ agentcad stage examples/hex_tray --target prusaslicer --base-config fixtures/golden_pair/peg.bgcode -o staged
+$ maceff_agentcad stage examples/hex_tray --target prusaslicer --base-config fixtures/golden_pair/peg.bgcode -o staged
 staged hex_tray for prusaslicer on MK4IS (its bed from peg.bgcode)
 staged/hex_tray.3mf
-$ agentcad gcode check staged/hex_tray.3mf
+$ maceff_agentcad gcode check staged/hex_tray.3mf
 layer_height = 0.2
 ```
 
@@ -127,9 +127,9 @@ Once sliced, the file is read against the intent before it prints. Here a real s
 
 ```console
 # recipe: fixtures
-$ agentcad gcode summary fixtures/golden_pair/peg.bgcode
+$ maceff_agentcad gcode summary fixtures/golden_pair/peg.bgcode
 70 layers to z 14.0
-$ agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_intent.toml
+$ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_intent.toml
 # exit 1
 ERROR: layer_height is 0.2 in the file; peg_intent.toml [slice] asks for 0.15
 ```

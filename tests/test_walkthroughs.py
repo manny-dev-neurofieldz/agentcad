@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from agentcad.engines import get_engine
+from maceff_agentcad.engines import get_engine
 
 SCRIPT = Path(__file__).resolve().parents[1] / "examples" / "build_walkthroughs.py"
 spec = importlib.util.spec_from_file_location("build_walkthroughs", SCRIPT)
@@ -26,9 +26,9 @@ Start a session, iterate once, keep the picture.
 
 ```console
 # recipe: examples
-$ agentcad session start examples/hex_tray
+$ maceff_agentcad session start examples/hex_tray
 Session started for project 'hex_tray'
-$ agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 Iteration v1 recorded
 # image: {IMAGE} -> v1_iso.png
 ```
@@ -105,7 +105,7 @@ def test_an_image_the_step_did_not_produce_is_named(tree, capsys):
 
 def test_an_image_line_before_any_step_is_refused(tree, capsys):
     root, images, write = tree
-    write("```console\n# recipe: empty\n# image: a.png -> b.png\n$ agentcad info\nagentcad\n```\n")
+    write("```console\n# recipe: empty\n# image: a.png -> b.png\n$ maceff_agentcad info\nmaceff-agentcad\n```\n")
     assert run(root, images) == 1
     assert "under a step" in capsys.readouterr().err
 
@@ -113,7 +113,7 @@ def test_an_image_line_before_any_step_is_refused(tree, capsys):
 @pytest.mark.parametrize("dest", ["../escape.png", "/abs/escape.png", "a/../../b.png"])
 def test_a_destination_that_escapes_the_images_folder_is_refused(tree, capsys, dest):
     root, images, write = tree
-    write(f"```console\n# recipe: empty\n$ agentcad info\nagentcad\n# image: a.png -> {dest}\n```\n")
+    write(f"```console\n# recipe: empty\n$ maceff_agentcad info\nmaceff-agentcad\n# image: a.png -> {dest}\n```\n")
     assert run(root, images) == 1
     assert "leaves docs/images/tiny" in capsys.readouterr().err
     assert not (images.parent / "escape.png").exists()
@@ -121,7 +121,7 @@ def test_a_destination_that_escapes_the_images_folder_is_refused(tree, capsys, d
 
 def test_a_walkthrough_with_no_recipe_block_is_refused(tree, capsys):
     root, images, write = tree
-    write("# Prose only\n\n```console\n$ agentcad info\n```\n")
+    write("# Prose only\n\n```console\n$ maceff_agentcad info\n```\n")
     assert run(root, images) == 1
     assert "no recipe block" in capsys.readouterr().err
 
@@ -133,7 +133,7 @@ def test_a_walkthrough_whose_engine_is_missing_is_skipped_unless_strict(tree, ca
     assert run(root, images) == 0
     assert "skip tiny" in capsys.readouterr().out
     assert run(root, images, "--verify") == 0
-    monkeypatch.setenv("AGENTCAD_DOCS_STRICT", "1")
+    monkeypatch.setenv("MACEFF_AGENTCAD_DOCS_STRICT", "1")
     assert run(root, images, "--verify") == 1
     assert "not installed" in capsys.readouterr().err
     assert run(root, images) == 0, "building still skips: strict is a verify rule"
@@ -148,7 +148,7 @@ def test_a_python_engine_without_pyvista_is_skipped_with_that_reason(tree, capsy
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "pyvista" else real(name, *a))
     assert run(root, images, "--verify") == 0
     assert "skip tiny: engine voxelcad renders with PyVista, which is not installed here" in capsys.readouterr().out
-    monkeypatch.setenv("AGENTCAD_DOCS_STRICT", "1")
+    monkeypatch.setenv("MACEFF_AGENTCAD_DOCS_STRICT", "1")
     assert run(root, images, "--verify") == 1
     assert "PyVista" in capsys.readouterr().err
 

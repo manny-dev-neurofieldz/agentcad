@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import cli, qc
-from agentcad.config import OutputConfig, ProjectConfig
-from agentcad.engine import METADATA_KEYS
-from agentcad.engines import get_engine, list_engines
-from agentcad.session import DesignSession
+from maceff_agentcad import cli, qc
+from maceff_agentcad.config import OutputConfig, ProjectConfig
+from maceff_agentcad.engine import METADATA_KEYS
+from maceff_agentcad.engines import get_engine, list_engines
+from maceff_agentcad.session import DesignSession
 
 pytestmark = pytest.mark.skipif("openscad" not in list_engines(), reason="openscad engine not registered")
 
@@ -69,20 +69,20 @@ def test_a_pose_and_a_suppression_declared_in_openscad_take_effect_and_name_the_
 
     _, bare, overhangs = judge("bare", "")
     assert len(overhangs) == 1 and bare["pose_from"] == "as modelled"                      # the ledge, as modelled
-    source, upside_down, overhangs = judge("posed", 'echo("AGENTCAD_QC", "pose", up=[0, 0, -1]);\n')
+    source, upside_down, overhangs = judge("posed", 'echo("MACEFF_AGENTCAD_QC", "pose", up=[0, 0, -1]);\n')
     assert overhangs == [] and upside_down["pose_from"] == f"annotation at {source}"       # its top is on the bed
     source, accepted, overhangs = judge(
-        "suppressed", 'echo("AGENTCAD_QC", "suppress", rule="max_overhang", why="planned supports");\n')
+        "suppressed", 'echo("MACEFF_AGENTCAD_QC", "suppress", rule="max_overhang", why="planned supports");\n')
     assert overhangs == []
     (item,) = accepted["suppressed"]
     assert (item["rule"], item["why"], item["source"]) == ("max_overhang", "planned supports", str(source))
 
 
-ECHOES = '''echo("AGENTCAD_QC", "feature", name="boss", box=[0, 0, 0, 5, 5, 5], kind="boss");
-echo("AGENTCAD_QC", "suppress", rule="max_overhang", why="WARNING: the supports are planned");
-echo("a note", "AGENTCAD_QC");
-echo("AGENTCAD_QC", "feature", name="boss", box=[0, 0, 0, 5, 5, 5], kind="boss");
-echo("AGENTCAD_QC", "feature", name="rod \\"A\\"", box=[1, 1, 1, 2, 2, 2]);
+ECHOES = '''echo("MACEFF_AGENTCAD_QC", "feature", name="boss", box=[0, 0, 0, 5, 5, 5], kind="boss");
+echo("MACEFF_AGENTCAD_QC", "suppress", rule="max_overhang", why="WARNING: the supports are planned");
+echo("a note", "MACEFF_AGENTCAD_QC");
+echo("MACEFF_AGENTCAD_QC", "feature", name="boss", box=[0, 0, 0, 5, 5, 5], kind="boss");
+echo("MACEFF_AGENTCAD_QC", "feature", name="rod \\"A\\"", box=[1, 1, 1, 2, 2, 2]);
 cube(5);
 '''
 
@@ -100,24 +100,24 @@ def test_each_declaration_is_made_once_however_many_views_render_and_other_echoe
 
 
 @pytest.mark.parametrize("declaration,message", [
-    ('echo("AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1, 1], colour="red");', "unknown argument 'colour'"),
-    ('echo("AGENTCAD_QC", "suppress", rule="max_overhang", why=" ");', "needs its reason"),
-    ('echo("AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1]);', "six"),
-    ('echo("AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1, 1]);\n'
-     'echo("AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 2, 2, 2]);', "declared twice"),
-    ('echo("AGENTCAD_QC", "feature", name="a", box=[0 : 5]);', "expected , or ]"),
+    ('echo("MACEFF_AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1, 1], colour="red");', "unknown argument 'colour'"),
+    ('echo("MACEFF_AGENTCAD_QC", "suppress", rule="max_overhang", why=" ");', "needs its reason"),
+    ('echo("MACEFF_AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1]);', "six"),
+    ('echo("MACEFF_AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 1, 1, 1]);\n'
+     'echo("MACEFF_AGENTCAD_QC", "feature", name="a", box=[0, 0, 0, 2, 2, 2]);', "declared twice"),
+    ('echo("MACEFF_AGENTCAD_QC", "feature", name="a", box=[0 : 5]);', "expected , or ]"),
 ])
 def test_a_declaration_that_cannot_be_read_or_is_refused_fails_the_export_and_names_the_line(scad, tmp_path, declaration, message):
     source = tmp_path / "bad.scad"
     source.write_text(declaration + "\ncube(5);\n")
     result = scad.export(source, tmp_path / "bad.stl")
     assert not result.success and "qc_annotations" not in result.metadata
-    assert any(message in e and "AGENTCAD_QC" in e and "bad.scad" in e for e in result.errors), result.errors
+    assert any(message in e and "MACEFF_AGENTCAD_QC" in e and "bad.scad" in e for e in result.errors), result.errors
 
 
 def test_a_declaration_the_validator_refuses_fails_the_render_too(scad, tmp_path):
     source = tmp_path / "bad.scad"
-    source.write_text('echo("AGENTCAD_QC", "suppress", rule="nonesuch", why="x");\ncube(5);\n')
+    source.write_text('echo("MACEFF_AGENTCAD_QC", "suppress", rule="nonesuch", why="x");\ncube(5);\n')
     render = scad.render(source, tmp_path / "bad_views", views=["iso"], image_size=64)
     assert not render.success and any("unknown rule" in e for e in render.errors), render.errors
     assert "qc_annotations" not in render.metadata
@@ -126,7 +126,7 @@ def test_a_declaration_the_validator_refuses_fails_the_render_too(scad, tmp_path
 def _plate_project(root: Path):
     proj = root / "designs" / "plate"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         '[project]\nname = "plate"\nengine = "openscad"\n'
         f'[output]\nbase_dir = "{root}"\nsub_dir = "designs"\nimage_size = 64\ndefault_views = ["iso"]\n'
         '[qc]\nprinter = "mk4"\n')
@@ -161,7 +161,7 @@ def test_a_session_keeps_the_declarations_and_finalize_judges_by_them(scad, tmp_
     assert (hole["feature"], hole["source"]) == ("pin hole", str(source.resolve()))                 # mapped to the user's
 
 
-def test_agentcad_qc_flags_the_hole_at_the_users_file_and_the_teardrop_passes_and_fixes_is_refused(scad, tmp_path, capsys):
+def test_maceff_agentcad_qc_flags_the_hole_at_the_users_file_and_the_teardrop_passes_and_fixes_is_refused(scad, tmp_path, capsys):
     proj, source = _plate_project(tmp_path)
     cli.main(["session", "start", str(proj)])
     cli.main(["session", "iterate", str(proj), str(source)])

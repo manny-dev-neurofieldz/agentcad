@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from agentcad.camera import CameraPreset, MULTI_VIEW_DEFAULT, STANDARD_PRESETS
+from maceff_agentcad.camera import CameraPreset, MULTI_VIEW_DEFAULT, STANDARD_PRESETS
 
 
 @pytest.mark.parametrize("name,rotate", [

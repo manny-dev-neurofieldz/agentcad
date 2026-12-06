@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from agentcad import qc
+from maceff_agentcad import qc
 from tests.test_qc import _box_stl
 
 MK4 = "mk4"             # min_feature 0.45 mm (one line of a 0.4 mm nozzle), min_wall 0.9 mm

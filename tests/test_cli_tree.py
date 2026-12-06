@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from agentcad import cli
+from maceff_agentcad import cli
 
 
 def _walk(parser, path=(), help_text=None):
@@ -60,7 +60,7 @@ def test_main_takes_an_argument_list(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
-    assert "agentcad" in capsys.readouterr().out
+    assert "maceff_agentcad" in capsys.readouterr().out          # the program name --version prints
     with pytest.raises(SystemExit) as exc:
         cli.main([])
     assert exc.value.code == 0

@@ -1,9 +1,9 @@
-"""Check that agentcad's documentation is true where a machine can tell.
+"""Check that maceff-agentcad's documentation is true where a machine can tell.
 
 Usage: python tools/check_docs.py [--no-mermaid] [--root DIR] [--mermaid-js FILE]
 
 Over README.md, AGENTS.md, docs/**/*.md, examples/*/WALKTHROUGH.md, examples/*/README.md and
-src/agentcad/policies/*.md it checks:
+src/maceff_agentcad/policies/*.md it checks:
 
   a. every relative link and image target resolves to a file (http(s):, mailto: and pure #anchors are skipped;
      a #fragment is stripped; targets resolve relative to the file that holds them)
@@ -14,7 +14,7 @@ src/agentcad/policies/*.md it checks:
   c. no flowchart is drawn as text art: a fenced block with no info string (or text/txt/ascii) holding arrows
      (-->, <--, a line that is only v or ^), box corners or +-- joints should be a mermaid diagram. Directory
      box-drawing trees and tables are not flagged
-  d. AGENTS.md at the root, when present, equals what `agentcad plugin export --target agents-md` writes
+  d. AGENTS.md at the root, when present, equals what `maceff_agentcad plugin export --target agents-md` writes
 
 Each problem prints as FILE:LINE: what. Exit status: 0 clean, 1 problems, 2 the Mermaid parse could not run.
 """
@@ -43,14 +43,14 @@ def doc_files(root: Path) -> List[Path]:
     found += sorted((root / "docs").glob("**/*.md"))
     found += sorted((root / "examples").glob("*/WALKTHROUGH.md"))
     found += sorted((root / "examples").glob("*/README.md"))
-    found += sorted((root / "src" / "agentcad" / "policies").glob("*.md"))
+    found += sorted((root / "src" / "maceff_agentcad" / "policies").glob("*.md"))
     return [p for p in found if p.is_file()]
 
 
 def fences(text: str) -> List[Tuple[int, str, List[str]]]:
     """(line of the opening fence, info string, body lines) for each fenced block, by the policy parser's own
     rule (a fence is a line starting with three backticks or three tildes), so docs and policies agree."""
-    from agentcad.policy import _fences
+    from maceff_agentcad.policy import _fences
 
     return _fences(text)
 
@@ -102,7 +102,7 @@ def _kind(src: str) -> str:
 
 
 def check_mermaid_kinds(path: Path, text: str, root: Path) -> List[str]:
-    from agentcad.policy import MERMAID_KINDS
+    from maceff_agentcad.policy import MERMAID_KINDS
 
     problems = []
     for at, src in mermaid_blocks(text):
@@ -137,7 +137,7 @@ def check_agents_md(root: Path) -> List[str]:
     import contextlib
     import io
 
-    from agentcad import cli
+    from maceff_agentcad import cli
 
     with tempfile.TemporaryDirectory(prefix="check_docs_") as tmp:
         try:
@@ -145,7 +145,7 @@ def check_agents_md(root: Path) -> List[str]:
                 cli.main(["plugin", "export", "--target", "agents-md", "-o", tmp])
         except SystemExit as e:
             if e.code not in (0, None):
-                return [f"AGENTS.md:1: `agentcad plugin export --target agents-md` failed ({e.code})"]
+                return [f"AGENTS.md:1: `maceff_agentcad plugin export --target agents-md` failed ({e.code})"]
         made = Path(tmp) / "AGENTS.md"
         if not made.is_file():
             return ["AGENTS.md:1: the export wrote no AGENTS.md"]
@@ -154,7 +154,7 @@ def check_agents_md(root: Path) -> List[str]:
         return []
     a, b = want.split("\n"), have.split("\n")
     first = next((i for i, (x, y) in enumerate(zip(a, b), 1) if x != y), min(len(a), len(b)) + 1)
-    return [f"AGENTS.md:{first}: differs from `agentcad plugin export --target agents-md` "
+    return [f"AGENTS.md:{first}: differs from `maceff_agentcad plugin export --target agents-md` "
             f"(first difference here); regenerate it"]
 
 

@@ -40,8 +40,8 @@ from unittest import mock
 
 import pytest
 
-from agentcad import cli
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad import cli
+from maceff_agentcad.engines import get_engine, list_engines
 from tests import gcode_fixtures as gf
 from tests import targetfixtures as tf
 
@@ -151,7 +151,7 @@ MATES_KEY_AWAY = MATES_KEY.replace("point = [0, 0, -2]", "point = [0, 0, -1]")
 
 def _write_geometry(root: Path):
     from build123d import export_step, export_stl
-    from agentcad import probe
+    from maceff_agentcad import probe
 
     def program(rel, text, step=True, stl=False):
         path = root / rel
@@ -168,13 +168,13 @@ def _write_geometry(root: Path):
     program("plate.py", PLATE)
     program("slot/source/slot.py", SLOT)
     program("key/source/key.py", KEY)
-    (root / "slot" / "agentcad.toml").write_text(MATES_SLOT.format(nominal=0.1))
+    (root / "slot" / "maceff-agentcad.toml").write_text(MATES_SLOT.format(nominal=0.1))
     (root / "key" / "part.toml").write_text(MATES_KEY)
     (root / "alt_slot").mkdir()
-    (root / "alt_slot" / "agentcad.toml").write_text(MATES_SLOT.format(nominal=0.5))
+    (root / "alt_slot" / "maceff-agentcad.toml").write_text(MATES_SLOT.format(nominal=0.5))
     (root / "alt_key").mkdir()
     (root / "alt_key" / "part.toml").write_text(MATES_KEY_AWAY)
-    from agentcad.manifest import PrintManifest
+    from maceff_agentcad.manifest import PrintManifest
     (root / "slot" / "exports").mkdir()
     PrintManifest(part_name="slot", project_name="slot").save(root / "slot" / "exports" / "slot.print.json")
     shutil.copy(Path(__file__).parent / "data" / "design_dump_synthetic.json", root / "dump.json")
@@ -202,14 +202,14 @@ def _write_sliced(root: Path):
     (root / "a_badcrc.bgcode").write_bytes(_crc_broken(a_bg))
     # intent in each shape a reader meets: a project's flat [slice], a job's [print], a job's [slice.<target>]
     (root / "proj").mkdir()
-    (root / "proj" / "agentcad.toml").write_text('[project]\nname = "proj"\n\n[slice]\nlayer_height = 0.2\n')
+    (root / "proj" / "maceff-agentcad.toml").write_text('[project]\nname = "proj"\n\n[slice]\nlayer_height = 0.2\n')
     (root / "job_print.toml").write_text('[print]\nlayer_height = 0.2\n')
     (root / "job_native.toml").write_text('[slice.prusaslicer]\nfill_density = "15%"\n')
     # a placement naming slice A's peg, its STL kept apart from the sidecar so --stl-root has work to do
     (root / "stls").mkdir()
     _write_box_stl(root / "stls" / "peg.stl", (0, 0, 0), (60, 60, 2))
     (root / "plate.placement.json").write_text(
-        '{"schema": "agentcad.placement/1", "objects": [{"name": "peg.stl", "stl": "peg.stl", '
+        '{"schema": "maceff_agentcad.placement/1", "objects": [{"name": "peg.stl", "stl": "peg.stl", '
         '"instances": [{"label": "peg.stl", "bed_offset": [0, 0, 0]}]}]}')
 
 
@@ -226,7 +226,7 @@ def _write_box_stl(path: Path, lo, hi):
 
 QC_TUBE = (
     "try:\n"
-    "    from agentcad.annotate import feature\n"
+    "    from maceff_agentcad.annotate import feature\n"
     "except ImportError:\n"
     "    def feature(*args, **kwargs):\n"
     "        pass\n"
@@ -260,7 +260,7 @@ def _write_qc_projects(root: Path):
         proj.mkdir(parents=True)
         source.parent.mkdir(exist_ok=True)
         source.write_text(text())
-        (proj / "agentcad.toml").write_text(
+        (proj / "maceff-agentcad.toml").write_text(
             f'[project]\nname = "{name}"\nengine = "{kind}"\n{extra}'
             '[output]\nbase_dir = ".."\nsub_dir = "."\nimage_size = 64\ndefault_views = ["iso"]\n'
             '[qc]\nprinter = "mk4"\n')
@@ -269,7 +269,7 @@ def _write_qc_projects(root: Path):
                 try:
                     cli.main(words)
                 except SystemExit as e:
-                    assert e.code in (0, None), f"agentcad {' '.join(words)} failed while writing the fixtures"
+                    assert e.code in (0, None), f"maceff_agentcad {' '.join(words)} failed while writing the fixtures"
 
 
 RENDER_SOURCES = {   # kind (an engine) -> its source, sharing a parameter `size` so one -D cell means one thing
@@ -281,13 +281,13 @@ RENDER_SOURCES = {   # kind (an engine) -> its source, sharing a parameter `size
 
 
 def _write_render_projects(root: Path):
-    """One folder per engine under rx/, its source beside an agentcad.toml that names the engine, so render and
+    """One folder per engine under rx/, its source beside an maceff-agentcad.toml that names the engine, so render and
     export find the engine, the view and the image size from the project."""
     for kind, (filename, text, extra) in RENDER_SOURCES.items():
         folder = root / "rx" / kind
         folder.mkdir(parents=True)
         (folder / filename).write_text(text)
-        (folder / "agentcad.toml").write_text(
+        (folder / "maceff-agentcad.toml").write_text(
             f'[project]\nname = "{kind}"\nengine = "{kind}"\n{extra}'
             '[output]\nimage_size = 64\ndefault_views = ["iso"]\n')
 
@@ -303,7 +303,7 @@ def _write_session_projects(root: Path):
             proj.mkdir(parents=True)
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(text)
-            (proj / "agentcad.toml").write_text(
+            (proj / "maceff-agentcad.toml").write_text(
                 f'[project]\nname = "{kind}"\nengine = "{kind}"\n{extra}'
                 '[output]\nbase_dir = ".."\nsub_dir = "."\nimage_size = 64\ndefault_views = ["iso"]\n')
             if group == "sy":
@@ -312,7 +312,7 @@ def _write_session_projects(root: Path):
                         try:
                             cli.main(words)
                         except SystemExit as e:
-                            assert e.code in (0, None), f"agentcad {' '.join(words)} failed while writing the fixtures"
+                            assert e.code in (0, None), f"maceff_agentcad {' '.join(words)} failed while writing the fixtures"
 
 
 STAGE_BOX = "from build123d import *\n\ndef build():\n    return Box(20, 10, 5)\n"
@@ -328,7 +328,7 @@ def _write_stage_project(root: Path):
     proj.mkdir(parents=True)
     source.parent.mkdir(parents=True)
     source.write_text(STAGE_BOX)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         '[project]\nname = "box"\nengine = "build123d"\n'
         '[output]\nbase_dir = ".."\nsub_dir = "."\nimage_size = 64\ndefault_views = ["iso"]\n')
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -337,7 +337,7 @@ def _write_stage_project(root: Path):
             try:
                 cli.main(words)
             except SystemExit as e:
-                assert e.code in (0, None), f"agentcad {' '.join(words)} failed while writing the fixtures"
+                assert e.code in (0, None), f"maceff_agentcad {' '.join(words)} failed while writing the fixtures"
     tf.write_ini(st / "base.ini", tf.synthetic_config())
     tf.write_ini(st / "other.ini", tf.synthetic_config(layer_height="0.15"))
     slicer = st / "slicer"
@@ -439,7 +439,7 @@ def _masked(text: str) -> str:
 
 
 def run(fixtures: Path, scratch: Path, words) -> Run:
-    """``agentcad <words>`` in-process, in a fresh copy of the fixtures ({D} in the words is that copy), with
+    """``maceff_agentcad <words>`` in-process, in a fresh copy of the fixtures ({D} in the words is that copy), with
     the renderers that need a display replaced by stubs that write their file."""
     _RUNS[0] += 1
     d = scratch / f"run{_RUNS[0]:05d}"
@@ -456,8 +456,8 @@ def run(fixtures: Path, scratch: Path, words) -> Run:
     os.chdir(d)
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch("agentcad.fit._render_pair", _no_render), mock.patch("agentcad.cli._supports_png", _stub_png), \
-                mock.patch.dict(os.environ, {"AGENTCAD_PRUSASLICER": str(d / "st" / "slicer" / "prusa-slicer")}):
+                mock.patch("maceff_agentcad.fit._render_pair", _no_render), mock.patch("maceff_agentcad.cli._supports_png", _stub_png), \
+                mock.patch.dict(os.environ, {"MACEFF_AGENTCAD_PRUSASLICER": str(d / "st" / "slicer" / "prusa-slicer")}):
             cli.main(argv)
     except SystemExit as e:
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
@@ -879,9 +879,9 @@ def _baseline(fixtures, scratch, command, kind, needs):
     if key not in _BASELINES:
         words = [*command.path, *command.kinds[kind], *command.base, *needs]
         first, second = run(fixtures, scratch, words), run(fixtures, scratch, words)
-        assert first.crash is None, f"`agentcad {' '.join(words)}` crashed: {first.crash}"
+        assert first.crash is None, f"`maceff_agentcad {' '.join(words)}` crashed: {first.crash}"
         assert first.result() == second.result(), (
-            f"`agentcad {' '.join(words)}` gives two results from one input, so no flag can be judged against it. "
+            f"`maceff_agentcad {' '.join(words)}` gives two results from one input, so no flag can be judged against it. "
             f"What moved (name each field's source before masking it):\n{_moved(first, second, fixtures)}")
         _BASELINES[key] = first
     return _BASELINES[key]
@@ -907,7 +907,7 @@ def test_a_flag_changes_the_result_refuses_or_says_why_not(fixtures, scratch, co
     effect = _view(got, options, echo) != _view(base, options, echo)
     seen = ("crashed: " + got.crash if got.crash else "changed the result" if effect
             else "said so" if said else "did nothing and said nothing")
-    where = (f"`agentcad {' '.join(words)}` [{kind}]: expected {want}, it {seen}\n"
+    where = (f"`maceff_agentcad {' '.join(words)}` [{kind}]: expected {want}, it {seen}\n"
              f"exit {base.code} -> {got.code}\nstdout:\n{got.out[-1500:]}\nstderr:\n{got.err[-1500:]}")
     assert got.crash is None, where
     if want == CHANGES:

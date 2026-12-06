@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
                                 reason="build123d backend not available")
@@ -31,7 +31,7 @@ def plate(tmp_path) -> Path:
 
 
 def test_section_loops_count_the_outline_and_the_holes(plate):
-    from agentcad import probe
+    from maceff_agentcad import probe
     shape = probe.load_shape(plate)
     plane, coord = probe.parse_plane("z=mid", shape)
     loops = probe.section_loops(shape, plane)
@@ -45,7 +45,7 @@ def test_section_loops_count_the_outline_and_the_holes(plate):
 
 
 def test_the_cap_is_printed_and_recorded_never_silent(plate, capsys):
-    from agentcad import probe
+    from maceff_agentcad import probe
     shape = probe.load_shape(plate)
     plane, _ = probe.parse_plane("z=0", shape)
     loops = probe.section_loops(shape, plane, max_loops=1)
@@ -54,7 +54,7 @@ def test_the_cap_is_printed_and_recorded_never_silent(plate, capsys):
 
 
 def test_inventory_reports_cylinder_axes_not_centroids(plate):
-    from agentcad import probe
+    from maceff_agentcad import probe
     inv = probe.inventory(probe.load_shape(plate))
     cyl = [c for c in inv["cylinders"] if c["type"] == "cylinder"]
     assert len(cyl) == 2
@@ -66,7 +66,7 @@ def test_inventory_reports_cylinder_axes_not_centroids(plate):
 
 def test_circle_fit_recovers_a_polylined_arc():
     import math
-    from agentcad import probe
+    from maceff_agentcad import probe
     pts = [[3 + 5 * math.cos(a), -2 + 5 * math.sin(a), 0.0] for a in [i * 2 * math.pi / 40 for i in range(40)]]
     fit = probe.fit_circle(pts)
     assert fit["radius"] == pytest.approx(5.0, abs=1e-6)
@@ -74,7 +74,7 @@ def test_circle_fit_recovers_a_polylined_arc():
 
 
 def test_loop_gate_is_red_on_a_missing_hole_and_green_on_the_same_part(plate, tmp_path):
-    from agentcad import probe
+    from maceff_agentcad import probe
     same = probe.compare(plate, plate, planes=["z=mid"], out_dir=tmp_path / "cmp")
     assert same["gate"] is True and same["planes"][0]["equal"]
     assert same["deviation"]["candidate_to_original"]["max"] == pytest.approx(0.0, abs=1e-9)
@@ -86,7 +86,7 @@ def test_loop_gate_is_red_on_a_missing_hole_and_green_on_the_same_part(plate, tm
 
 
 def test_loops_json_round_trips(plate, tmp_path):
-    from agentcad import probe
+    from maceff_agentcad import probe
     shape = probe.load_shape(plate)
     plane, coord = probe.parse_plane("z=mid", shape)
     data = {"source": str(plate), "planes": [{"plane": "z=mid", "coordinate": coord,
@@ -111,7 +111,7 @@ TWO_CALLS = ("from build123d import *\n\n"
 
 
 def test_probe_fillet_on_a_box_takes_every_radius(tmp_path):
-    from agentcad import probe
+    from maceff_agentcad import probe
     p = tmp_path / "box.py"
     p.write_text(FILLET_BOX)
     res = probe.fillet_probe(p, radii=(2.0, 1.0, 0.5))
@@ -126,7 +126,7 @@ def test_probe_fillet_on_a_box_takes_every_radius(tmp_path):
 
 
 def test_probe_fillet_across_a_step_refuses_and_names_the_step(tmp_path):
-    from agentcad import probe
+    from maceff_agentcad import probe
     p = tmp_path / "step.py"
     p.write_text(FILLET_STEP)
     res = probe.fillet_probe(p, radii=(1.0, 0.25))
@@ -139,7 +139,7 @@ def test_probe_fillet_across_a_step_refuses_and_names_the_step(tmp_path):
 
 def test_probe_fillet_captures_the_call_by_index_and_leaves_build123d_intact(tmp_path):
     import build123d
-    from agentcad import probe
+    from maceff_agentcad import probe
     real = build123d.fillet
     p = tmp_path / "two.py"
     p.write_text(TWO_CALLS)
@@ -181,7 +181,7 @@ def _pocket_sides(res):
 
 def test_probe_draft_controls_read_zero_and_the_drafted_angle(tmp_path):
     """The instrument first: an undrafted pocket reads exactly 0 and a +2 draft exactly +2 on every wall."""
-    from agentcad import probe
+    from maceff_agentcad import probe
     p = tmp_path / "pocket.py"
     p.write_text(POCKET)
     flat = probe.draft_analysis(probe.load_shape(p))
@@ -194,7 +194,7 @@ def test_probe_draft_controls_read_zero_and_the_drafted_angle(tmp_path):
 
 
 def test_probe_draft_flags_an_undercut_and_does_not_judge_faces_along_the_pull(tmp_path):
-    from agentcad import probe
+    from maceff_agentcad import probe
     p = tmp_path / "pocket.py"
     p.write_text(POCKET)
     res = probe.draft_analysis(probe.load_shape(p, {"angle": "-2.0"}))

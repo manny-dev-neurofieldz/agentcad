@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.gcode import bgcode, sliced
+from maceff_agentcad.gcode import bgcode, sliced
 
 DATA = Path(__file__).resolve().parent / "data" / "golden_pair"
 BINARY = DATA / "peg.bgcode"

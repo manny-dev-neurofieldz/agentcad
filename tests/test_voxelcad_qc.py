@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import annotate, cli
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad import annotate, cli
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("voxelcad" not in list_engines() or not get_engine("voxelcad").available(),
                                 reason="voxelcad backend not available")
@@ -31,7 +31,7 @@ def _project(root: Path, voxel_size: float):
     """A started and iterated VoxelCAD project; the program is read from a file elsewhere, the user's."""
     proj = root / "designs" / "lattice"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         '[project]\nname = "lattice"\nengine = "voxelcad"\n'
         f'[engine.voxelcad]\nvoxel_size = {voxel_size}\nmc_stride = 2\n'
         f'[output]\nbase_dir = "{root}"\nsub_dir = "designs"\nimage_size = 64\ndefault_views = ["iso"]\n'
@@ -86,7 +86,7 @@ def test_a_grid_target_build_of_an_annotated_program_declares_each_feature_once(
 
 
 def test_the_worker_starts_each_build_with_an_empty_registry(tmp_path, monkeypatch):
-    from agentcad.engines import voxelcad_worker
+    from maceff_agentcad.engines import voxelcad_worker
     import voxelcad.environment as ENV
     monkeypatch.setattr(ENV, "voxel_size", ENV.voxel_size)             # the worker sets it; restored afterwards
     annotate.feature("stale", box=(0, 0, 0, 1, 1, 1))                  # left over from an earlier build
@@ -101,7 +101,7 @@ def test_the_worker_starts_each_build_with_an_empty_registry(tmp_path, monkeypat
 # --- the engine says how fine its mesh is -----------------------------------------------------------------
 
 def test_the_engine_reports_the_finest_feature_its_mesh_can_show(tmp_path):
-    from agentcad.engine import METADATA_KEYS
+    from maceff_agentcad.engine import METADATA_KEYS
     assert "resolution_mm" in METADATA_KEYS
     for settings, expected in (({"voxel_size": 0.1, "mc_stride": 2}, 0.2),         # a cell edge times the stride
                                ({"voxel_size": 0.1, "mc_stride": 1}, 0.1),
@@ -119,7 +119,7 @@ def test_a_resolution_of_exactly_half_a_limit_reads_as_that_and_both_wall_rules_
     """The grid keeps float32 edges (0.075 is 0.07500000298..., and three of them 0.22500000894), so the product is
     rounded to six digits; unrounded, a mesh at exactly half the 0.45 mm feature limit would read as a hair over it
     and lose the rule."""
-    from agentcad import qc
+    from maceff_agentcad import qc
     result = get_engine("voxelcad", settings={"voxel_size": 0.075, "mc_stride": 3}).export(GYROID, tmp_path / "edge.stl")
     assert result.success, result.errors
     assert result.metadata["resolution_mm"] == 0.225
@@ -137,7 +137,7 @@ def test_the_engine_says_where_its_mesh_sits_in_the_frame_the_program_built_in(t
     """VoxelCAD writes a mesh from the corner of its grid, so a part built at (10, 20, 30) comes out near the
     origin; mesh_offset is the corner, and the mesh plus it is the part, to within the mesh's resolution."""
     import numpy as np
-    from agentcad import qc
+    from maceff_agentcad import qc
     source = tmp_path / "away.py"
     source.write_text(AWAY)
     for settings in ({"voxel_size": 0.2, "mc_stride": 2}, {"voxel_size": 0.2, "mc_stride": 1},
@@ -193,7 +193,7 @@ def test_a_mesh_exported_for_qc_alone_is_judged_by_the_resolution_it_has_now(tmp
     """The iteration was built at 0.2 mm; the project's voxel size was made coarser since, and qc exports the
     mesh again with today's settings, so it is the new mesh's resolution that says what can be read."""
     proj, _ = _project(tmp_path, 0.1)
-    settings = proj / "agentcad.toml"
+    settings = proj / "maceff-agentcad.toml"
     settings.write_text(settings.read_text().replace("voxel_size = 0.1", "voxel_size = 0.25"))
     _, report, _ = _report(proj, capsys)
     assert report["resolution"]["mm"] == pytest.approx(0.5) and report["resolution"]["voxel_mm"] == pytest.approx(0.25)
@@ -201,8 +201,8 @@ def test_a_mesh_exported_for_qc_alone_is_judged_by_the_resolution_it_has_now(tmp
 
 
 def test_finalize_judges_the_latest_iteration_by_its_declarations_and_its_resolution(tmp_path):
-    from agentcad.config import OutputConfig, ProjectConfig
-    from agentcad.session import DesignSession
+    from maceff_agentcad.config import OutputConfig, ProjectConfig
+    from maceff_agentcad.session import DesignSession
     cfg = ProjectConfig(output=OutputConfig(base_dir=tmp_path, sub_dir="designs", default_views=["iso"], image_size=64))
     cfg.qc = {}
     session = DesignSession("lattice", get_engine("voxelcad", settings={"voxel_size": 0.1}), config=cfg)

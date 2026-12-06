@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.camera import STANDARD_PRESETS
-from agentcad.config import ProjectConfig, generate_config_template
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.camera import STANDARD_PRESETS
+from maceff_agentcad.config import ProjectConfig, generate_config_template
+from maceff_agentcad.engines import get_engine, list_engines
 
 TOML = """
 [project]
@@ -28,7 +28,7 @@ voxel_size = 0.5
 
 @pytest.fixture
 def cfg(tmp_path) -> ProjectConfig:
-    path = tmp_path / "agentcad.toml"
+    path = tmp_path / "maceff-agentcad.toml"
     path.write_text(TOML)
     return ProjectConfig.load(path)
 
@@ -83,22 +83,22 @@ def test_template_names_all_three_engines():
 
 def _session_folder(folder):
     """Where a session started on the project in ``folder`` writes: its designs dir plus the folder's name."""
-    from agentcad.config import find_project
-    from agentcad.output import DesignProject
+    from maceff_agentcad.config import find_project
+    from maceff_agentcad.output import DesignProject
     cfg = find_project(folder)
     return DesignProject(Path(folder).name, cfg.output).project_dir.resolve()
 
 
 def test_a_new_project_keeps_its_outputs_in_its_own_folder(tmp_path, capsys):
-    from agentcad.cli import main
+    from maceff_agentcad.cli import main
     main(["new-project", "demo", "-b", str(tmp_path), "-e", "build123d"])
     folder = tmp_path / "mechanical_designs" / "demo"
-    assert (folder / "agentcad.toml").is_file()
+    assert (folder / "maceff-agentcad.toml").is_file()
     assert _session_folder(folder) == folder.resolve()
 
 
 def test_config_init_anywhere_keeps_outputs_in_that_folder(tmp_path, monkeypatch, capsys):
-    from agentcad.cli import main
+    from maceff_agentcad.cli import main
     folder = tmp_path / "elsewhere" / "bracket"
     folder.mkdir(parents=True)
     monkeypatch.chdir(folder)

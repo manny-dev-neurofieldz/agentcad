@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines(), reason="build123d engine not registered")
 

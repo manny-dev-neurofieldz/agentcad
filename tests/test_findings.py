@@ -1,4 +1,4 @@
-"""One finding type wherever agentcad judges something.
+"""One finding type wherever maceff-agentcad judges something.
 
 The settings check keeps every field its JSON had; the tray's findings say
 which rule judged, which layer set the limit and how to fix it; a session
@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import cli
-from agentcad.findings import Finding
-from agentcad.report import feature_effect
+from maceff_agentcad import cli
+from maceff_agentcad.findings import Finding
+from maceff_agentcad.report import feature_effect
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -61,7 +61,7 @@ def test_a_finding_round_trips_and_never_invents_a_severity():
 def test_the_viewer_puts_a_findings_fix_on_its_own_line():
     """The page shows the remedy apart from the message (they read as one run-on sentence before); the sentence
     in the JSON and the text keeps the fix inline."""
-    from agentcad.templating import Page
+    from maceff_agentcad.templating import Page
     f = Finding(key="min_wall", severity="warning", source="qc", found=0.3, intended=0.45, why="", rule="min_wall",
                 message="The wall is 0.3 mm (or joined to another).", fix="join the bodies, or thicken the wall")
     assert f.sentence() == "The wall is 0.3 mm (or joined to another). Fix: join the bodies, or thicken the wall"

@@ -5,19 +5,19 @@ this needs OpenSCAD: the lines below are what 2021.01 printed for the echoes in 
 
 import pytest
 
-from agentcad import annotate, qc, scadecho
-from agentcad.scadecho import EchoError
+from maceff_agentcad import annotate, qc, scadecho
+from maceff_agentcad.scadecho import EchoError
 
-# echo("AGENTCAD_QC", "feature", name="pin \"hole\"", box=[-6, -6, 0, 6, 6, 12.5], kind="hole",
+# echo("MACEFF_AGENTCAD_QC", "feature", name="pin \"hole\"", box=[-6, -6, 0, 6, 6, 12.5], kind="hole",
 #      why="a, b; [c]", min_wall_mm=0.5, knobs=["wall=0.2", "r"]);
-FEATURE = ('ECHO: "AGENTCAD_QC", "feature", name = "pin "hole"", box = [-6, -6, 0, 6, 6, 12.5], kind = "hole", '
+FEATURE = ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "pin "hole"", box = [-6, -6, 0, 6, 6, 12.5], kind = "hole", '
            'why = "a, b; [c]", min_wall_mm = 0.5, knobs = ["wall=0.2", "r"]')
-# echo("AGENTCAD_QC", "suppress", rule="max_overhang", why="planned supports", box=undef);
-SUPPRESS = 'ECHO: "AGENTCAD_QC", "suppress", rule = "max_overhang", why = "planned supports", box = undef'
-# echo("AGENTCAD_QC", "pose", up=[0, -1, 0], spin_deg=90, flag=true, tiny=1e-7, big=123456789);
-POSE = 'ECHO: "AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90, flag = true, tiny = 1e-7, big = 1.23457e+8'
-# echo("AGENTCAD_QC", "feature", name="rib 0", box=[0, 0, 0, 1, 1, 1]);
-RIB = 'ECHO: "AGENTCAD_QC", "feature", name = "rib 0", box = [0, 0, 0, 1, 1, 1]'
+# echo("MACEFF_AGENTCAD_QC", "suppress", rule="max_overhang", why="planned supports", box=undef);
+SUPPRESS = 'ECHO: "MACEFF_AGENTCAD_QC", "suppress", rule = "max_overhang", why = "planned supports", box = undef'
+# echo("MACEFF_AGENTCAD_QC", "pose", up=[0, -1, 0], spin_deg=90, flag=true, tiny=1e-7, big=123456789);
+POSE = 'ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90, flag = true, tiny = 1e-7, big = 1.23457e+8'
+# echo("MACEFF_AGENTCAD_QC", "feature", name="rib 0", box=[0, 0, 0, 1, 1, 1]);
+RIB = 'ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "rib 0", box = [0, 0, 0, 1, 1, 1]'
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +31,7 @@ def _clean_registry():
 
 def test_the_lines_openscad_2021_prints_are_read_value_by_value():
     positional, named = scadecho.items(FEATURE)
-    assert positional == ["AGENTCAD_QC", "feature"]
+    assert positional == ["MACEFF_AGENTCAD_QC", "feature"]
     assert named["name"] == 'pin "hole"'                       # the quote OpenSCAD 2021.01 did not escape
     assert named["why"] == "a, b; [c]"                          # a comma, a semicolon and brackets inside a string
     assert named["box"] == [-6, -6, 0, 6, 6, 12.5] and named["knobs"] == ["wall=0.2", "r"]
@@ -43,7 +43,7 @@ def test_the_lines_openscad_2021_prints_are_read_value_by_value():
 
 
 def test_escaped_quotes_backslashes_nested_vectors_and_odd_numbers_are_read():
-    line = ('ECHO: "AGENTCAD_QC", "feature", name = "say \\"hi\\", then go", why = "a\\\\b", '
+    line = ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "say \\"hi\\", then go", why = "a\\\\b", '
             'box = [-1.5e-3, +2, 1E3, inf, -inf, 0.5], matrix = [[1, 0, 0], [0, 0, -1], [0, 1, 0]], '
             'off = false, none = undef, empty = []')
     _, named = scadecho.items(line)
@@ -55,14 +55,14 @@ def test_escaped_quotes_backslashes_nested_vectors_and_odd_numbers_are_read():
 
 
 @pytest.mark.parametrize("line,why", [
-    ('ECHO: "AGENTCAD_QC", "feature", name = "no end', "unterminated string"),
-    ('ECHO: "AGENTCAD_QC", "feature", box = [1, 2', "unterminated vector"),
-    ('ECHO: "AGENTCAD_QC", "feature", box = [1 2]', "expected , or ]"),
-    ('ECHO: "AGENTCAD_QC", "feature", box = [0 : 1 : 10]', "expected , or ]"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = ', "a value"),
-    ('ECHO: "AGENTCAD_QC", "feature", wall = 5 6', "expected a comma"),
-    ('ECHO: "AGENTCAD_QC", "feature", wall = 0.5.5', "not a value"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = function(x) x', "not a value"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "no end', "unterminated string"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", box = [1, 2', "unterminated vector"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", box = [1 2]', "expected , or ]"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", box = [0 : 1 : 10]', "expected , or ]"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = ', "a value"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", wall = 5 6', "expected a comma"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", wall = 0.5.5', "not a value"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = function(x) x', "not a value"),
 ])
 def test_a_line_that_is_not_a_declaration_is_an_error_naming_the_line(line, why):
     with pytest.raises(EchoError) as e:
@@ -77,21 +77,21 @@ def test_a_declaration_is_its_type_and_its_named_arguments_and_undef_is_not_pass
         "name": 'pin "hole"', "box": [-6, -6, 0, 6, 6, 12.5], "kind": "hole", "why": "a, b; [c]",
         "min_wall_mm": 0.5, "knobs": ["wall=0.2", "r"]})
     assert scadecho.parse(SUPPRESS) == ("suppress", {"rule": "max_overhang", "why": "planned supports"})
-    assert scadecho.parse('ECHO: "AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90')[0] == "pose"
+    assert scadecho.parse('ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90')[0] == "pose"
 
 
 @pytest.mark.parametrize("line,message", [
-    ('ECHO: "AGENTCAD_QC", "feeture", name = "a", box = [0, 0, 0, 1, 1, 1]', "unknown declaration 'feeture'"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], colour = "red"', "unknown argument 'colour'"),
-    ('ECHO: "AGENTCAD_QC", "suppress", rule = "max_overhang", why = "x", min_wall_mm = 1', "unknown argument 'min_wall_mm'"),
-    ('ECHO: "AGENTCAD_QC", "pose", up = [0, 0, 1], flag = true', "unknown argument 'flag'"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = "a"', "needs box"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = "a", box = undef', "needs box"),
-    ('ECHO: "AGENTCAD_QC", "suppress", rule = "max_overhang"', "needs why"),
-    ('ECHO: "AGENTCAD_QC", "feature", "a name", box = [0, 0, 0, 1, 1, 1]', "name its arguments"),
-    ('ECHO: "AGENTCAD_QC", "feature", name = "a", name = "b", box = [0, 0, 0, 1, 1, 1]', "given twice"),
-    ('ECHO: "AGENTCAD_QC"', "needs a type"),
-    ('ECHO: "AGENTCAD_QC", 5', "type"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feeture", name = "a", box = [0, 0, 0, 1, 1, 1]', "unknown declaration 'feeture'"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], colour = "red"', "unknown argument 'colour'"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "suppress", rule = "max_overhang", why = "x", min_wall_mm = 1', "unknown argument 'min_wall_mm'"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [0, 0, 1], flag = true', "unknown argument 'flag'"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a"', "needs box"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = undef', "needs box"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "suppress", rule = "max_overhang"', "needs why"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", "a name", box = [0, 0, 0, 1, 1, 1]', "name its arguments"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", name = "b", box = [0, 0, 0, 1, 1, 1]', "given twice"),
+    ('ECHO: "MACEFF_AGENTCAD_QC"', "needs a type"),
+    ('ECHO: "MACEFF_AGENTCAD_QC", 5', "type"),
 ])
 def test_an_unknown_type_or_argument_or_a_missing_one_is_an_error_naming_the_line(line, message):
     with pytest.raises(EchoError) as e:
@@ -111,18 +111,18 @@ def test_the_arguments_a_declaration_takes_are_the_ones_the_python_calls_take():
 
 def test_declaration_lines_are_found_among_the_rest_and_each_taken_once_in_order():
     other = ['ECHO: "hello", 5', "WARNING: something", 'ECHO: "NOT_AGENTCAD_QC", "feature"',
-             'ECHO: "AGENTCAD_QCX", "feature"', 'note ECHO: "AGENTCAD_QC", "feature"', "Facets: 6", ""]
+             'ECHO: "MACEFF_AGENTCAD_QCX", "feature"', 'note ECHO: "MACEFF_AGENTCAD_QC", "feature"', "Facets: 6", ""]
     view_a = "\n".join([other[0], FEATURE, other[1], SUPPRESS, other[2], other[3], other[4]])
     view_b = "\r\n".join([FEATURE, RIB, other[5], SUPPRESS, other[6]])         # another process: the lines repeat
     assert scadecho.declaration_lines(view_a, view_b) == [FEATURE, SUPPRESS, RIB]
     assert scadecho.declaration_lines("") == [] and scadecho.declaration_lines() == []
-    assert scadecho.declaration_lines('ECHO: "AGENTCAD_QC"') == ['ECHO: "AGENTCAD_QC"']     # a typo is not silence
+    assert scadecho.declaration_lines('ECHO: "MACEFF_AGENTCAD_QC"') == ['ECHO: "MACEFF_AGENTCAD_QC"']     # a typo is not silence
 
 
 # --- the records ---------------------------------------------------------------------------------------
 
 def test_records_are_validated_by_the_same_code_as_the_python_calls_and_name_the_file_alone():
-    lines = [FEATURE, SUPPRESS, 'ECHO: "AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90', RIB]
+    lines = [FEATURE, SUPPRESS, 'ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [0, -1, 0], spin_deg = 90', RIB]
     recs = scadecho.records(lines, "designs/part.scad")
     assert [r["type"] for r in recs] == ["feature", "suppress", "pose", "feature"]
     feature = recs[0]
@@ -134,15 +134,15 @@ def test_records_are_validated_by_the_same_code_as_the_python_calls_and_name_the
 
 
 @pytest.mark.parametrize("lines,message", [
-    (['ECHO: "AGENTCAD_QC", "suppress", rule = "max_overhang", why = ""'], "needs its reason"),
-    (['ECHO: "AGENTCAD_QC", "suppress", rule = "nonesuch", why = "x"'], "unknown rule"),
-    (['ECHO: "AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1]'], "six"),
-    (['ECHO: "AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], min_wall_mm = -1'], "positive"),
-    (['ECHO: "AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, inf]'], "finite"),
-    (['ECHO: "AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], knobs = 5'], "knobs"),
-    (['ECHO: "AGENTCAD_QC", "pose", matrix = [[1, 0, 0], [0, 1, 0], [0, 0, -1]]'], "reflection"),
-    (['ECHO: "AGENTCAD_QC", "pose", up = [0, 0, 1]', 'ECHO: "AGENTCAD_QC", "pose", up = [1, 0, 0]'], "twice"),
-    ([RIB, 'ECHO: "AGENTCAD_QC", "feature", name = "rib 0", box = [0, 0, 0, 2, 2, 2]'], "declared twice"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "suppress", rule = "max_overhang", why = ""'], "needs its reason"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "suppress", rule = "nonesuch", why = "x"'], "unknown rule"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1]'], "six"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], min_wall_mm = -1'], "positive"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, inf]'], "finite"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "a", box = [0, 0, 0, 1, 1, 1], knobs = 5'], "knobs"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "pose", matrix = [[1, 0, 0], [0, 1, 0], [0, 0, -1]]'], "reflection"),
+    (['ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [0, 0, 1]', 'ECHO: "MACEFF_AGENTCAD_QC", "pose", up = [1, 0, 0]'], "twice"),
+    ([RIB, 'ECHO: "MACEFF_AGENTCAD_QC", "feature", name = "rib 0", box = [0, 0, 0, 2, 2, 2]'], "declared twice"),
 ])
 def test_a_declaration_the_validator_refuses_is_an_error_naming_its_line(lines, message):
     with pytest.raises(EchoError) as e:
