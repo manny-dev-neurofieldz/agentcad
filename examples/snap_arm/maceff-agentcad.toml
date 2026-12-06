@@ -1,0 +1,9 @@
+[project]
+name = "snap_arm"
+engine = "build123d"
+description = "A snap arm with a stop post under its tip: a part whose job is to bend, read by the flex probe"
+[output]
+base_dir = ".."
+sub_dir = "."
+image_size = 512
+default_views = ["iso", "front", "top", "right"]

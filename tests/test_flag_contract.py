@@ -149,6 +149,17 @@ MATES_KEY = ('[mates.key_in_slot]\ncounterpart = "slot"\n'
 MATES_KEY_AWAY = MATES_KEY.replace("point = [0, 0, -2]", "point = [0, 0, -1]")
 
 
+FLEX = (
+    '[section]\nplane = "XY"\ngrid = 1.0\nthickness = 20\n'
+    '[[held]]\nbox = [-21, -16, -15, 16]\n'
+    '[[load]]\nname = "push"\nat = {{box = [15, -16, 21, 16]}}\nforce = [0, {force}]\n'
+    '[[load]]\nname = "pull"\nat = {{box = [15, -16, 21, 16]}}\nforce = [10, 0]\n'
+    '[[material]]\nname = "PLA"\nE = 3500\nyield = 60\n'
+    '[[case]]\nname = "push"\nloads = ["push"]\n'
+    '[[case]]\nname = "pull"\nloads = ["pull"]\n')
+"""A flex spec for the block's mid-plane: its left end held, its right end pushed or pulled."""
+
+
 def _write_geometry(root: Path):
     from build123d import export_step, export_stl
     from maceff_agentcad import probe
@@ -164,6 +175,8 @@ def _write_geometry(root: Path):
             export_stl(shape, str(path.with_suffix(".stl")), tolerance=0.01, angular_tolerance=0.2)
 
     program("block.py", BLOCK, stl=True)
+    (root / "block.flex.toml").write_text(FLEX.format(force=-10))
+    (root / "block2.flex.toml").write_text(FLEX.format(force=-40))
     program("fillets.py", FILLETS, step=True)
     program("plate.py", PLATE)
     program("slot/source/slot.py", SLOT, stl=True)
@@ -572,6 +585,13 @@ COMMANDS = (
             refused=(("stl", ("{D}/block.stl",), "STL"),), cells=(
         Cell("--with", ("--with", "{D}/block.py@500,0,0"), CHANGES),
         Cell("--near", ("--near", "1000"), CHANGES, needs=("--with", "{D}/block.py@500,0,0")),
+        Cell("--json", ("--json",), CHANGES),
+        Cell("--define", ("-D", "bore=6"), {"program": CHANGES, "step": SAYS}),
+    )),
+    Command(("probe", "flex"), EXACT, geometry=True, base=("--spec", "{D}/block.flex.toml"),
+            refused=(("stl", ("{D}/block.stl",), "STL"),), cells=(
+        Cell("--case", ("--case", "pull"), CHANGES),
+        Cell("--png", ("--png", "{D}/flexpng"), CHANGES),
         Cell("--json", ("--json",), CHANGES),
         Cell("--define", ("-D", "bore=6"), {"program": CHANGES, "step": SAYS}),
     )),

@@ -42,7 +42,7 @@ jobs:
           python -m pip install -e "$RUNNER_TEMP/voxelcad[viz]"
           (cd "$RUNNER_TEMP/voxelcad" && python setup.py build_ext --inplace)
           python -c "import voxelcad._kernels._fused_parallel"
-          python -m pip install -e ".[dev,build123d]"
+          python -m pip install -e ".[dev,build123d,flex]"
 
       - name: Engine inventory
         run: maceff_agentcad info
