@@ -628,6 +628,12 @@ COMMANDS = (
         Cell("--output", ("-o", "{D}/knobs.json"), CHANGES),
         Cell("--define", ("-D", "length=50"), CHANGES),
     )),
+    Command(("variants",), {"program": ("{D}/block.py",)}, geometry=True, base=("--sweep", "bore=6,8"),
+            refused=(("step", ("{D}/block.step",), "program"), ("stl", ("{D}/block.stl",), "program")), cells=(
+        Cell("--measure", ("--measure", "volume"), CHANGES),
+        Cell("--output", ("-o", "{D}/variants.json"), CHANGES),
+        Cell("--define", ("-D", "length=50"), CHANGES),
+    )),
     Command(("probe", "sketches"), {"dump": ("{D}/dump.json",)}, geometry=True, cells=(
         Cell("--sketch", ("--sketch", "side"), CHANGES),
         Cell("--against", ("--against", "{D}/plate.py"), CHANGES, shows="APPLIED"),

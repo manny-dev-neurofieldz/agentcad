@@ -3,7 +3,7 @@
 **Type**: Capability Policy (inspection probes)
 **Scope**: Any agent or person measuring what a part is made of: walls, voids, parameters, face types
 **Status**: ACTIVE
-**Commands**: maceff_agentcad probe rays, maceff_agentcad probe knobs, maceff_agentcad probe inventory
+**Commands**: maceff_agentcad probe rays, maceff_agentcad probe knobs, maceff_agentcad probe inventory, maceff_agentcad variants
 
 ## Purpose
 
@@ -14,6 +14,7 @@ A render shows a silhouette; it does not show how thick a wall is, how deep a bo
 - How thick a wall is, how wide a slot, where a cavity narrows: `maceff_agentcad probe rays`, along a line or a fan of lines.
 - How a part was made, and where its axes are: `maceff_agentcad probe inventory` (the face census and every cylinder's and cone's axis).
 - Which parameters of a program matter, and which are dead: `maceff_agentcad probe knobs`.
+- How one parameter moves the part across a range, before variants are exported or printed: `maceff_agentcad variants` (then `maceff_agentcad export --variants` writes them).
 - A part's sections as loops, arcs and lines: `maceff_agentcad probe section` (`maceff-agentcad-probe-recover`); why a fillet fails, or a face's draft: `maceff-agentcad-probe-construction`.
 - A part judged against an original: `maceff_agentcad compare` (`maceff-agentcad-compare`).
 
@@ -71,6 +72,9 @@ A render shows a silhouette; it does not show how thick a wall is, how deep a bo
 **5.1 Reading the Verdicts**
 - What do live, saturated, dead, partial and refused mean?
 - What does a dead verdict not prove?
+
+**5.2 Variants: How a Parameter Moves the Part**
+- What does a sweep build and measure, and when is it refused?
 
 **6 Recipes**
 - What do a width, an axis and a knob look like when measured, as commands?
@@ -167,16 +171,22 @@ Every mesh loop, and each plane over all its loops (including any a cap dropped)
 
 `maceff_agentcad probe knobs SOURCE --knob NAME=DELTA` runs a build123d program that defines `build(**params)` at its base values and, for each knob, at the base plus DELTA and minus DELTA: two builds per knob and one for the base, never more, and the count is printed. `--knob` is repeatable, and a delta may be a percentage of the base, `--knob width=10%`. `-D VAR=VAL` (`--define`, repeatable) moves the base before the sweep, for a part that is worth tuning around a value other than its default. `-o FILE` (`--output`) writes the record (schema `maceff_agentcad.probe.knobs/1`).
 
-Each run is measured four ways: volume, area, bounding-box size and solid count, and each side reports its change against the base. A knob is a number: an integer's delta must be a whole number, and a boolean or a string is refused with a message. A run that does not build is recorded with its error, not hidden; a base that does not build stops the sweep.
+Each run is measured six ways: volume, area, bounding-box size, solid count, the centroid, and the moments of inertia about the centroid (unit density), and each side reports its change against the base. The centroid sees a feature moved one way; the moments of inertia see features spread apart or drawn together symmetrically, which leave every other measure as it was. A knob is a number: an integer's delta must be a whole number, and a boolean or a string is refused with a message. A run that does not build is recorded with its error, not hidden; a base that does not build stops the sweep.
 
 ### 5.1 Reading the Verdicts
 
 - `live`: both sides change the part.
 - `saturated`: one side changes the part and the other does nothing, so the knob is at a limit in that direction (a clamp, a minimum, a branch not taken). The record names the side that does nothing.
-- `dead`: neither side changes anything the four measures can see. The parameter may be unused, shadowed, or overwritten before it is read.
+- `dead`: neither side changes anything the six measures can see. The parameter may be unused, shadowed, or overwritten before it is read.
 - `partial`: one side does not build (a negative size, a fillet larger than its edge) and the error says why; `refused` means neither side builds.
 
-A dead verdict names the measures, not a certainty. A knob that only moves a feature of equal volume along a wall, or only a label, reads as dead, and a delta that stays inside a clamp or below a feature's resolution reads as no change. Sweep again with a larger delta, and read the program, before removing a knob.
+A dead verdict names the measures, not a certainty. A knob that swaps a feature for its mirror image across the centroid, or changes a label that is not built, reads as dead, and a delta that stays inside a clamp or below a feature's resolution reads as no change. Sweep again with a larger delta, and read the program, before removing a knob.
+
+### 5.2 Variants: How a Parameter Moves the Part
+
+`maceff_agentcad variants SOURCE --sweep NAME=V1,V2,...` builds a build123d program at each value of one parameter (two or more, none repeated; `-D VAR=VAL`, `--define`, sets the others) and measures each build the six ways knobs does. It prints one row per value and, for each measure, how it moves along the sweep: `does not move`, `rises` or `falls` (every component one way as the parameter grows), or `moves, not one way`. `--measure NAME` (repeatable: `volume`, `area`, `size`, `solids`, `centroid`, `inertia`) narrows the measures; `-o FILE` (`--output`) writes the record (schema `maceff_agentcad.variants/1`).
+
+A value that does not build, or builds an empty solid, is shown with its reason and left out of the comparison. Two values that build the same part by every measure are named (`SAME PART`): a clamp or a branch swallows part of the range. A sweep in which no measure moves is refused (`DOES NOT MOVE`, exit 1): every value builds the same part, so exporting the variants would make copies; fewer than two values that build is refused the same way. A sweep that cannot run (a parameter the program lacks, a value that is not a number, the swept parameter also set with `-D`) is refused with exit 2.
 
 ## 6 Recipes
 
@@ -200,13 +210,14 @@ material 7.5000 in 1 run(s)
 
 Each ray leaves the axis through the hole's void (2.5 mm, its radius) into material: towards the next hole along x the 12 mm ray ends still in material, and across the plate the wall to the long edge is 7.5 mm. Next: `--line` across the thinnest place to read it exactly.
 
-Which knobs of a program move the part: a verdict of dead is read against what the knob does, because knobs judges by volume, area, box and solid count.
+Which knobs of a program move the part, and where a live knob moves it:
 
 ```console
 # recipe: examples
 $ maceff_agentcad probe knobs examples/peg_plate/source/peg_plate.py -D part=plate --knob pitch=2 --knob hole_d=0.5
 knob pitch: base 15, delta 2
-DEAD: no change in volume, area, bounding box or solid count either way
++2 -> 17: volume +0 (+0%), area +0 (+0%), bbox +0 +0 +0, solids +0, inertia +0 -1.508e+04 -1.508e+04
+live: both sides change the part
 knob hole_d: base 5, delta 0.5
 live: both sides change the part
 $ maceff_agentcad probe rays examples/peg_plate/source/peg_plate.py -D part=plate --line 10,0,0:1,0,0:12
@@ -215,14 +226,28 @@ $ maceff_agentcad probe rays examples/peg_plate/source/peg_plate.py -D part=plat
 void     t    4.5000 ->    9.5000  length    5.0000  (14.500, 0.000, 0.000) -> (19.500, 0.000, 0.000)  [enclosed]
 ```
 
-`pitch` spreads the three holes apart; the same holes in other places leave every aggregate unchanged, so knobs calls it dead. One ray along the row at both values finds the outer hole's 5 mm of void moved 2 mm out, from 12.5..17.5 to 14.5..19.5: the knob is live. A dead verdict on a knob that only moves a feature is checked with a ray or a section before the knob is called dead.
+`pitch` spreads the three holes apart: volume, area, box and centroid stay as they were, and only the moments of inertia change, so it is live by them alone. Knobs says that it moves the part, not where; one ray along the row at both values finds the outer hole's 5 mm of void moved 2 mm out, from 12.5..17.5 to 14.5..19.5.
+
+A peg's clearance swept before three test pegs are printed, read by the measures that say the peg got thinner:
+
+```console
+# recipe: examples
+$ maceff_agentcad variants examples/peg_plate/source/peg_plate.py -D part=peg --sweep clearance=0.05,0.1,0.15 --measure volume --measure size
+0.05: volume 267.606, size 4.95 4.95 14
+0.15: volume 256.87, size 4.85 4.85 14
+volume: falls
+size: falls
+```
+
+Each step of 0.05 in clearance takes 0.05 off the peg's diameter, as the source says; the variants are different parts, so `maceff_agentcad export ... --variants clearance=0.05,0.1,0.15` is worth running. A sweep that read `DOES NOT MOVE` would mean the clearance never reached the peg.
 
 ## 7 Constraints to Probe
 
 - An exact source gives exact crossings; a mesh gives its tessellation's: `maceff_agentcad probe rays SOURCE` says which on its first line (`brep` or `mesh`).
 - A ray that starts inside material, or a line too short, reports a clipped stretch: `maceff_agentcad probe rays` marks it `[clipped at the start]` or `[clipped at the end]`.
 - A census of mostly BSpline faces hides analytic types: `maceff_agentcad probe inventory` counts them, and a session warns when nine faces in ten are BSplines (section 3.1).
-- A knob that only moves a feature reads dead: `maceff_agentcad probe knobs` judges volume, area, box and solid count, so check such a knob with `maceff_agentcad probe rays` or `maceff_agentcad probe section` at two of its values.
+- Knobs says whether a knob moves the part, not where: a live verdict by centroid or inertia alone is read with `maceff_agentcad probe rays` or `maceff_agentcad probe section` at two of its values.
+- A sweep is judged by the measures asked for: `maceff_agentcad variants SOURCE --sweep NAME=...` with every measure (no `--measure`) before a narrowed sweep's `DOES NOT MOVE` is believed.
 - A knob's verdict holds only for the deltas tried: `maceff_agentcad probe knobs SOURCE --knob NAME=DELTA` at a second, larger delta shows whether a knob dead at a small step is dead.
 
 ## 8 Integration with Other Policies

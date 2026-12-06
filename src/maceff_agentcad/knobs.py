@@ -5,8 +5,8 @@ reaches the geometry: one is clamped before it is used, one is read by a branch
 that never runs, one was left over from an earlier design. A sweep finds out by
 building: the program runs at its base values and, for each knob, at the base
 plus and minus a delta, which is two builds per knob and one for the base and
-never more. Each run is measured (volume, area, bounding-box size, solid count)
-and each side is compared with the base:
+never more. Each run is measured (volume, area, bounding-box size, solid count, centroid and the
+moments of inertia about it) and each side is compared with the base:
 
 ``live``       both sides change the part.
 ``saturated``  one side changes it and the other does nothing: the knob is at a
@@ -15,10 +15,12 @@ and each side is compared with the base:
 ``partial``    one side would not build (its error is recorded) and the other
                built; ``refused`` is both sides.
 
-"Nothing measurable" is exactly that: a knob that only moves a feature the four
-measures cannot see (the colour of an engraving, a hole of equal volume moved
-along a wall) reads as dead, so a dead verdict names a measure and not a
-certainty. The record is schema ``maceff_agentcad.probe.knobs/1``.
+"Nothing measurable" is exactly that: a knob that changes nothing the measures
+can see (the depth of an engraving that is not built, a feature swapped for its
+mirror image across the centroid) reads as dead, so a dead verdict names the
+measures and not a certainty. The centroid sees a feature moved one way; the
+moments of inertia see features spread or gathered symmetrically, which leave
+every aggregate and the centroid as they were. The record is schema ``maceff_agentcad.probe.knobs/1``.
 """
 
 import inspect
@@ -73,9 +75,18 @@ def _base_values(build, names: Sequence[str], defines: Dict[str, str]) -> Dict[s
 
 
 def _measure(shape) -> Dict[str, Any]:
+    """Volume, area, box size, solid count, the centroid, and the principal-axis moments of inertia about it
+    (unit density, mm^5): the last two see a feature that moves without changing any aggregate."""
     bb = shape.bounding_box()
+    c = shape.center()
+    try:
+        m = shape.matrix_of_inertia
+        inertia = [float(m[0][0]), float(m[1][1]), float(m[2][2])]
+    except Exception:  # noqa: BLE001 - a shape without mass properties keeps the other measures
+        inertia = None
     return {"volume": float(shape.volume), "area": float(shape.area),
-            "bbox_size": [float(bb.size.X), float(bb.size.Y), float(bb.size.Z)], "solids": len(shape.solids())}
+            "bbox_size": [float(bb.size.X), float(bb.size.Y), float(bb.size.Z)], "solids": len(shape.solids()),
+            "centroid": [float(c.X), float(c.Y), float(c.Z)], "inertia": inertia}
 
 
 def _build(source: Path, defines: Dict[str, str]) -> Dict[str, Any]:
@@ -83,7 +94,10 @@ def _build(source: Path, defines: Dict[str, str]) -> Dict[str, Any]:
     from maceff_agentcad.probe import load_shape
 
     try:
-        return {"ok": True, **_measure(load_shape(source, defines))}
+        measured = _measure(load_shape(source, defines))
+        if not measured["volume"] > 1e-12:                  # a solid with no volume is not a part
+            return {"ok": False, "error": "builds an empty solid (volume 0)"}
+        return {"ok": True, **measured}
     except Exception as e:  # noqa: BLE001 - a knob value can break the program in any way; the error is the finding
         message = str(e).splitlines()[0][:160] if str(e) else ""
         return {"ok": False, "error": f"{type(e).__name__}: {message}" if message else type(e).__name__}
@@ -97,11 +111,19 @@ def _side(base: Dict[str, Any], run: Dict[str, Any], value: float) -> Dict[str, 
     dbox = [r - b for r, b in zip(run["bbox_size"], base["bbox_size"])]
     dsolids = run["solids"] - base["solids"]
     scale = lambda x: _SAME * max(1.0, abs(x))
+    size = max(base["bbox_size"]) or 1.0
+    dc = [r - b for r, b in zip(run.get("centroid") or [0, 0, 0], base.get("centroid") or [0, 0, 0])]
+    di = ([r - b for r, b in zip(run["inertia"], base["inertia"])]
+          if run.get("inertia") and base.get("inertia") else [0.0, 0.0, 0.0])
+    dc = [d if abs(d) > 1e-6 * size else 0.0 for d in dc]                    # below these, numerical noise
+    di = [d if abs(d) > 1e-6 * max(1.0, abs(b)) else 0.0 for d, b in zip(di, base.get("inertia") or [0, 0, 0])]
+    moved, spread = any(dc), any(di)
     changed = (abs(dv) > scale(base["volume"]) or abs(da) > scale(base["area"]) or dsolids != 0
-               or any(abs(d) > scale(b) for d, b in zip(dbox, base["bbox_size"])))
+               or any(abs(d) > scale(b) for d, b in zip(dbox, base["bbox_size"])) or moved or spread)
     return {"value": value, "status": "changed" if changed else "unchanged", "volume": dv,
             "volume_pct": (100.0 * dv / base["volume"]) if base["volume"] else None, "area": da,
-            "area_pct": (100.0 * da / base["area"]) if base["area"] else None, "bbox_size": dbox, "solids": dsolids}
+            "area_pct": (100.0 * da / base["area"]) if base["area"] else None, "bbox_size": dbox, "solids": dsolids,
+            "centroid": dc, "inertia": di}
 
 
 def _verdict(plus: Dict[str, Any], minus: Dict[str, Any]) -> Tuple[str, Optional[str]]:
@@ -181,8 +203,13 @@ def _side_text(side: Dict[str, Any], sign: str, delta: Any) -> str:
         return head + f"REFUSED, the program does not build ({side['error']})"
     pct = lambda p: f" ({_signed(p)}%)" if p is not None else ""
     box = " ".join(_signed(d) for d in side["bbox_size"])
+    extra = ""
+    if any(abs(d) > 0 for d in side.get("centroid", ())):
+        extra += ", centroid " + " ".join(_signed(d) for d in side["centroid"])
+    if any(abs(d) > 0 for d in side.get("inertia", ())):
+        extra += ", inertia " + " ".join(_signed(d) for d in side["inertia"])
     return (head + f"volume {_signed(side['volume'])}{pct(side['volume_pct'])}, area {_signed(side['area'])}{pct(side['area_pct'])}, "
-            f"bbox {box}, solids {side['solids']:+d}" + ("" if side["status"] == "changed" else "  (no change)"))
+            f"bbox {box}, solids {side['solids']:+d}{extra}" + ("" if side["status"] == "changed" else "  (no change)"))
 
 
 def render_knobs(res: Dict[str, Any]) -> List[str]:
@@ -192,7 +219,7 @@ def render_knobs(res: Dict[str, Any]) -> List[str]:
            f"{' x '.join(f'{x:.4g}' for x in b['bbox_size'])}, {b['solids']} solid(s); "
            f"{res['runs']} builds (1 base + 2 per knob)"]
     words = {"live": "live: both sides change the part",
-             "dead": "DEAD: no change in volume, area, bounding box or solid count either way",
+             "dead": "DEAD: no change in volume, area, bounding box, solid count, centroid or inertia either way",
              "partial": "partial: one side does not build, so the knob has a limit there",
              "refused": "REFUSED: neither side builds"}
     for k in res["knobs"]:
