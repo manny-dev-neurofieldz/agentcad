@@ -22,6 +22,18 @@ except ImportError:
 
 MACEFF_AGENTCAD_VERSION = "0.2.0"
 CONFIG_FILENAME = "maceff-agentcad.toml"
+#: The project file's name before the rename. It is not read; finding one where a project was looked
+#: for prints one hint per file on stderr, so a renamed tool does not lose a project in silence.
+OLD_CONFIG_FILENAME = "agentcad.toml"
+_HINTED: set = set()
+
+
+def _hint_old_file(path: Path) -> None:
+    if path in _HINTED:
+        return
+    _HINTED.add(path)
+    print(f"maceff_agentcad: {path} is not read: projects are now {CONFIG_FILENAME}; rename the file "
+          f"(and its [agentcad] table to [maceff-agentcad])", file=sys.stderr)
 _DEFAULT_DROPBOX = "/shared_workspace/Dropbox_NEUro_DataScienceTeam_MannyMacEff"
 
 
@@ -161,10 +173,15 @@ class ProjectConfig:
     def discover(cls, start_path: Optional[Path] = None) -> Optional["ProjectConfig"]:
         """Walk up from start_path looking for maceff-agentcad.toml."""
         path = Path(start_path or Path.cwd())
+        old = None
         for parent in [path] + list(path.parents):
             config_file = parent / CONFIG_FILENAME
             if config_file.exists():
                 return cls.load(config_file)
+            if old is None and (parent / OLD_CONFIG_FILENAME).exists():
+                old = parent / OLD_CONFIG_FILENAME
+        if old is not None:
+            _hint_old_file(old)
         return None
 
     @classmethod
@@ -188,6 +205,9 @@ class ProjectConfig:
             data = tomllib.load(f)
 
         # maceff-agentcad section (version)
+        if "agentcad" in data and "maceff-agentcad" not in data:
+            print(f"maceff_agentcad warning: the [agentcad] table in {path} is ignored; it is now [maceff-agentcad]",
+                  file=sys.stderr)
         ac = data.get("maceff-agentcad", {})
         if "version" in ac:
             config.version = ac["version"]
@@ -326,6 +346,8 @@ def find_project(project_path: Path) -> Optional[ProjectConfig]:
     config_file = Path(project_path) / CONFIG_FILENAME
     if config_file.exists():
         return ProjectConfig.load(config_file)
+    if (Path(project_path) / OLD_CONFIG_FILENAME).exists():
+        _hint_old_file(Path(project_path) / OLD_CONFIG_FILENAME)
     return None
 
 
