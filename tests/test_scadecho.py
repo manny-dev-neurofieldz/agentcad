@@ -206,3 +206,12 @@ def test_a_record_with_no_line_names_the_file_alone():
     ann = qc.Annotated.from_records(records, {"copy/part.scad": "/work/part.scad"})
     assert ann.features[0]["source"] == "/work/part.scad"
     assert ann.suppressions[0]["source"] == "/work/part.scad:5"
+
+
+def test_a_declaration_under_the_old_marker_is_found_but_not_read():
+    old = 'ECHO: "AGENTCAD_QC", "feature", name = "boss", box = [0, 0, 0, 1, 1, 1]'
+    new = old.replace('"AGENTCAD_QC"', '"MACEFF_AGENTCAD_QC"')
+    assert not scadecho.is_declaration(old) and scadecho.is_declaration(new)
+    text = "\n".join([old, 'ECHO: "other"', old, new])
+    assert scadecho.old_marker_lines(text) == [old]           # each distinct line once
+    assert scadecho.old_marker_lines('ECHO: "MACEFF_AGENTCAD_QC", "pose"') == []

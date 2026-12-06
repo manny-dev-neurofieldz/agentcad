@@ -242,11 +242,16 @@ class OpenSCADEngine(CADEngine):
                 warnings.append(stripped)
 
     @staticmethod
-    def _declared(runs: List[str], source_path: Path, metadata: Dict[str, Any], errors: List[str]) -> None:
+    def _declared(runs: List[str], source_path: Path, metadata: Dict[str, Any], errors: List[str],
+                  warnings: List[str]) -> None:
         """Read the QC declarations in the standard error of OpenSCAD's runs of ``source_path`` into
         ``metadata["qc_annotations"]``, each distinct line once. A line that cannot be read, or that the
         validator refuses, is an error of this render or export. The records name the file alone: an
-        echo carries no line."""
+        echo carries no line. Declarations under the old marker are not read, and one warning says so."""
+        old = scadecho.old_marker_lines(*runs)
+        if old:
+            warnings.append(f'{source_path.name}: {len(old)} QC declaration(s) use the old marker '
+                            f'"{scadecho.OLD_MARKER}" and are not read; rename it to "{scadecho.MARKER}"')
         try:
             records = scadecho.read(runs, source_path)
         except scadecho.EchoError as e:
@@ -301,7 +306,7 @@ class OpenSCADEngine(CADEngine):
             elif result.returncode != 0:
                 errors.append(f"{view_name}: render failed (exit {result.returncode})")
 
-        self._declared(runs, source_path, metadata, errors)
+        self._declared(runs, source_path, metadata, errors, warnings)
         return RenderResult(
             images=images,
             success=len(images) > 0 and len(errors) == 0,
@@ -353,7 +358,7 @@ class OpenSCADEngine(CADEngine):
         if not produced:
             errors.append(f"OpenSCAD produced no {fmt} file")
         metadata: Dict[str, Any] = {"facet_count": facets} if facets else {}
-        self._declared([result.stderr], source_path, metadata, errors)
+        self._declared([result.stderr], source_path, metadata, errors, warnings)
         if produced and fmt == "stl":
             # OpenSCAD exposes no geometry through its CLI; the mesh it wrote
             # carries the bounding box, the volume and the body count.
