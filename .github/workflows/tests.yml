@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends openscad xvfb libgl1 libxrender1 libxcursor1 libxft2 libxinerama1
           openscad --version
 
-      - name: Install agentcad with test dependencies and all three engines
+      - name: Install maceff-agentcad with test dependencies and all three engines
         run: |
           python -m pip install --upgrade pip
           python -m pip install setuptools wheel cython numpy scipy psutil
@@ -45,12 +45,12 @@ jobs:
           python -m pip install -e ".[dev,build123d]"
 
       - name: Engine inventory
-        run: agentcad info
+        run: maceff_agentcad info
 
       - name: Run the test suite with coverage
         run: |
           xvfb-run -a python -m pytest --tb=short -q -rs \
-            --cov=agentcad --cov-report=term-missing --cov-report=xml \
+            --cov=maceff_agentcad --cov-report=term-missing --cov-report=xml \
             --cov-fail-under=60
 
       - name: Upload the coverage report

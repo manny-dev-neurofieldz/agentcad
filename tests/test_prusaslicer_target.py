@@ -13,14 +13,14 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import cli, printers, targets
-from agentcad.gcode import check
-from agentcad.gcode.bgcode import BGCodeError
-from agentcad.targets import Job, JobPart, TargetError
-from agentcad.targets import prusaslicer as ps
-from agentcad.targets import prusaslicer_3mf as p3mf
-from agentcad.targets import prusaslicer_config as pconfig
-from agentcad.targets.generic import from_3mf, instances, read_plate, to_3mf
+from maceff_agentcad import cli, printers, targets
+from maceff_agentcad.gcode import check
+from maceff_agentcad.gcode.bgcode import BGCodeError
+from maceff_agentcad.targets import Job, JobPart, TargetError
+from maceff_agentcad.targets import prusaslicer as ps
+from maceff_agentcad.targets import prusaslicer_3mf as p3mf
+from maceff_agentcad.targets import prusaslicer_config as pconfig
+from maceff_agentcad.targets.generic import from_3mf, instances, read_plate, to_3mf
 from tests import targetfixtures as tf
 from tests.gcode_fixtures import run_cli
 from tests.test_qc import FakeBoxEngine
@@ -33,7 +33,7 @@ PRUSA = "prusaslicer"
 def private_config_folder(tmp_path, monkeypatch):
     """The user config folder is the test's own: a developer's real targets.toml never reaches a test."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    return tmp_path / "xdg" / "agentcad"
+    return tmp_path / "xdg" / "maceff-agentcad"
 
 
 @pytest.fixture
@@ -367,7 +367,7 @@ def test_the_same_job_writes_the_same_bytes_and_the_sidecar_is_placement_2(tmp_p
     changed, _ = write(job_for(stl, base, native={"perimeters": 5}), tmp_path / "c")
     assert changed.read_bytes() != one.read_bytes(), "equal bytes are not the result of ignoring the job"
     sidecar = json.loads(side_one.read_text())
-    assert sidecar["schema"] == "agentcad.placement/2" and "row vector" in sidecar["convention"]
+    assert sidecar["schema"] == "maceff_agentcad.placement/2" and "row vector" in sidecar["convention"]
     inst = sidecar["instances"][0]
     assert inst["target"] == PRUSA and inst["part"] == "bar" and len(inst["sha256"]) == 64
     assert inst["transform"][0][3] == pytest.approx(100.0)
@@ -432,7 +432,7 @@ def test_a_job_that_cannot_be_written_is_refused_in_a_sentence(tmp_path, stl, ba
         target.write_job(job_for(stl, base), in_the_way)
     private_config_folder.mkdir(parents=True)
     (private_config_folder / "targets.toml").write_text('[prusaslicer]\nbase_config = "x.ini"\n')
-    monkeypatch.setattr("agentcad.config.tomllib", None)
+    monkeypatch.setattr("maceff_agentcad.config.tomllib", None)
     with pytest.raises(TargetError, match="no TOML reader"):
         ps.user_base_config()
 
@@ -494,7 +494,7 @@ def staged_project(tmp_path, monkeypatch, capsys, extra=""):
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
     proj = tmp_path / "designs" / "bar"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "bar"\nengine = "fake"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n'
         'default_views = ["iso"]\n' + SMALL_PRINTER + '[qc]\nprinter = "synth"\npose = { up = [1, 0, 0] }\n' + extra)
     (proj / "bar.fake").write_text("volume = 10\nsize = 20, 10, 40\n")
@@ -535,13 +535,13 @@ def staged_assembly(tmp_path, monkeypatch, capsys, parts):
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
     parent = tmp_path / "designs" / "asm"
     parent.mkdir(parents=True)
-    (parent / "agentcad.toml").write_text(
+    (parent / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n[output]\nbase_dir = "{tmp_path}"\n'
         'sub_dir = "designs"\n' + SMALL_PRINTER + '[qc]\nprinter = "synth"\n[print]\nlayer_height = 0.15\n')
     for part, size, quantity in parts:
         folder = parent / "parts" / part
         folder.mkdir(parents=True)
-        (folder / "agentcad.toml").write_text(
+        (folder / "maceff-agentcad.toml").write_text(
             f'[project]\nname = "{part}"\nengine = "fake"\nquantity = {quantity}\n'
             f'[output]\nbase_dir = "{parent}"\nsub_dir = "parts"\ndefault_views = ["iso"]\n')
         (folder / f"{part}.fake").write_text(f"volume = 10\nsize = {size}\n")
@@ -553,7 +553,7 @@ def staged_assembly(tmp_path, monkeypatch, capsys, parts):
 
 
 def test_stage_writes_an_assembly_as_named_objects_with_their_quantities(tmp_path, monkeypatch, capsys, base):
-    from agentcad.gcode import supports
+    from maceff_agentcad.gcode import supports
     parent = staged_assembly(tmp_path, monkeypatch, capsys, (("lid", "30, 20, 5", 1), ("peg", "8, 8, 20", 3)))
     rc, out, err = run_cli(capsys, "stage", parent, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged")
     assert rc == 0 and "2 part(s), 4 instance(s)" in out, err
@@ -600,12 +600,12 @@ def test_stage_refuses_in_one_line_and_exit_status_2(tmp_path, monkeypatch, caps
         (["--target", PRUSA, "--base-config", tmp_path / "missing.ini", "-o", out_dir], "cannot read"),
         (["--target", "generic", "--base-config", base, "-o", out_dir], "takes no base configuration"),
     ]
-    typo_fixed = (proj / "agentcad.toml").read_text().replace("perimeterz", "perimeters")
+    typo_fixed = (proj / "maceff-agentcad.toml").read_text().replace("perimeterz", "perimeters")
     for fix, argv, said in [(False,) + r for r in refusals] + [
             (True, ["--target", PRUSA, "--base-config", base, "--copies", "30", "-o", out_dir],
              "does not fit the bed of SYNTHPRINTER")]:
         if fix:
-            (proj / "agentcad.toml").write_text(typo_fixed)
+            (proj / "maceff-agentcad.toml").write_text(typo_fixed)
         rc, out, err = run_cli(capsys, "stage", proj, *argv)
         assert rc == 2 and out == "", argv
         assert err.startswith("Error: ") and said in err and len(err.strip().splitlines()) == 1, err
@@ -632,7 +632,7 @@ def test_stage_refuses_an_unknown_target_one_that_writes_no_job_and_an_unusable_
         targets.unregister_target("reader")
     fresh = tmp_path / "designs" / "fresh"
     fresh.mkdir(parents=True)
-    (fresh / "agentcad.toml").write_text(
+    (fresh / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "fresh"\nengine = "fake"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n')
     cli.main(["session", "start", str(fresh)])
     capsys.readouterr()
@@ -686,7 +686,7 @@ def test_stage_asks_for_finalized_parts_before_the_targets_configuration(tmp_pat
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
     fresh = tmp_path / "designs" / "fresh"
     fresh.mkdir(parents=True)
-    (fresh / "agentcad.toml").write_text(
+    (fresh / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "fresh"\nengine = "fake"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n')
     cli.main(["session", "start", str(fresh)])
     capsys.readouterr()
@@ -714,7 +714,7 @@ def test_stage_on_a_target_without_a_printer_of_its_own_centres_on_the_qc_printe
 # --- slicing in the loop ------------------------------------------------------------------------------------
 
 def fake_slicer(tmp_path, monkeypatch, writes=b"; generated by PrusaSlicer\nG1 X1 E1\n", exit_code=0, said=""):
-    """A stand-in for prusa-slicer, named by AGENTCAD_PRUSASLICER: it writes `writes` to its --output and exits
+    """A stand-in for prusa-slicer, named by MACEFF_AGENTCAD_PRUSASLICER: it writes `writes` to its --output and exits
     with `exit_code`, printing `said` on stderr; each call's arguments are kept in calls.txt beside it."""
     script = tmp_path / "fake-prusa-slicer"
     data = tmp_path / "fake-output.bin"
@@ -728,7 +728,7 @@ def fake_slicer(tmp_path, monkeypatch, writes=b"; generated by PrusaSlicer\nG1 X
         f'[ -n "{said}" ] && echo "{said}" >&2\n'
         f"exit {exit_code}\n")
     script.chmod(0o755)
-    monkeypatch.setenv("AGENTCAD_PRUSASLICER", str(script))
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSASLICER", str(script))
     return script
 
 
@@ -759,10 +759,10 @@ def test_a_slicer_that_fails_or_writes_nothing_is_refused_in_a_sentence(tmp_path
 
 def test_with_no_slicer_found_the_target_is_unavailable_and_says_how_to_name_one(tmp_path, stl, base, monkeypatch):
     project, _ = write(job_for(stl, base), tmp_path / "out")
-    monkeypatch.setenv("AGENTCAD_PRUSASLICER", str(tmp_path / "no-such-slicer"))
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSASLICER", str(tmp_path / "no-such-slicer"))
     target = targets.get_target(PRUSA)
     assert not target.available()
-    with pytest.raises(TargetError, match="AGENTCAD_PRUSASLICER"):
+    with pytest.raises(TargetError, match="MACEFF_AGENTCAD_PRUSASLICER"):
         target.slice(project, tmp_path / "sliced")
 
 
@@ -808,7 +808,7 @@ def test_stage_slice_on_a_target_that_cannot_slice_says_so_and_writes_nothing(tm
                          ids=["os", "value", "bgcode"])
 def test_stage_slice_says_so_in_a_sentence_when_the_support_map_cannot_be_read(tmp_path, monkeypatch, capsys, base,
                                                                               step, failure):
-    from agentcad.gcode import bgcode, supports
+    from maceff_agentcad.gcode import bgcode, supports
     proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0.25\n')
     fake_slicer(tmp_path, monkeypatch, writes=tf.write_gcode(tmp_path / "made.gcode", tf.synthetic_config()).read_bytes())
 
@@ -836,7 +836,7 @@ def test_stage_slice_reads_the_contact_distance_with_the_file_and_names_a_malfor
 
 def test_stage_slice_lets_a_failure_in_the_support_analysis_surface_rather_than_call_the_file_unreadable(
         tmp_path, monkeypatch, capsys, base):
-    from agentcad.gcode import supports
+    from maceff_agentcad.gcode import supports
     proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0.25\n')
     fake_slicer(tmp_path, monkeypatch, writes=tf.write_gcode(tmp_path / "made.gcode", tf.synthetic_config()).read_bytes())
 
@@ -851,17 +851,17 @@ def test_stage_slice_lets_a_failure_in_the_support_analysis_surface_rather_than_
 def test_stage_slice_with_no_slicer_installed_is_refused_before_anything_is_written(tmp_path, monkeypatch, capsys,
                                                                                     base):
     proj = staged_project(tmp_path, monkeypatch, capsys)
-    monkeypatch.setenv("AGENTCAD_PRUSASLICER", str(tmp_path / "no-such-slicer"))
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSASLICER", str(tmp_path / "no-such-slicer"))
     monkeypatch.setattr(ps.shutil, "which", lambda name: None)
     rc, out, err = run_cli(capsys, "stage", proj, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged",
                            "--slice")
-    assert rc == 2 and "no PrusaSlicer to slice with" in err and "AGENTCAD_PRUSASLICER" in err
+    assert rc == 2 and "no PrusaSlicer to slice with" in err and "MACEFF_AGENTCAD_PRUSASLICER" in err
     assert not (tmp_path / "staged").exists()
 
 
 @pytest.mark.skipif(not targets.get_target(PRUSA).available(), reason="no PrusaSlicer installed here")
 def test_stage_slice_with_the_real_slicer_writes_a_file_the_check_and_the_supports_read(tmp_path, monkeypatch, capsys, base):
-    monkeypatch.delenv("AGENTCAD_PRUSASLICER", raising=False)
+    monkeypatch.delenv("MACEFF_AGENTCAD_PRUSASLICER", raising=False)
     proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0.25\n')
     rc, out, err = run_cli(capsys, "stage", proj, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged",
                            "--slice")

@@ -8,9 +8,9 @@
 //   coordinates, so the mesh states their angle exactly and QC passes them.
 teardrop = false;
 
-// OpenSCAD cannot import agentcad, so the feature is declared with echo; the engine reads the line
+// OpenSCAD cannot import maceff_agentcad, so the feature is declared with echo; the engine reads the line
 // back from the output. The box is in the part's own frame (x0, y0, z0, x1, y1, z1).
-echo("AGENTCAD_QC", "feature", name="pin hole", box=[9, -1, 6, 21, 9, 19], kind="hole",
+echo("MACEFF_AGENTCAD_QC", "feature", name="pin hole", box=[9, -1, 6, 21, 9, 19], kind="hole",
      why="a pin runs through it");
 
 difference() {

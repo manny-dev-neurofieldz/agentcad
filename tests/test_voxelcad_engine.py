@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("voxelcad" not in list_engines(), reason="voxelcad engine not registered")
 
@@ -136,7 +136,7 @@ def test_module_level_model_is_harvested_and_overrides_are_reported(engine, tmp_
 def test_surface_pipeline_settings_reach_export_and_are_recorded(cube_source, tmp_path):
     """The export records which surface pipeline ran; the stride setting changes the triangle count;
     a render carries the same record, so the picture and the file come from one pipeline."""
-    from agentcad.engines.voxelcad import VoxelCADEngine
+    from maceff_agentcad.engines.voxelcad import VoxelCADEngine
     fine = VoxelCADEngine(settings={"grid": 64, "mc_stride": 1}).export(cube_source, tmp_path / "s1.stl")
     coarse = VoxelCADEngine(settings={"grid": 64, "mc_stride": 2}).export(cube_source, tmp_path / "s2.stl")
     assert fine.success and coarse.success, (fine.errors, coarse.errors)

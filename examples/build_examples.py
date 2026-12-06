@@ -1,6 +1,6 @@
 """Run every example project through a design session, from scratch.
 
-For each ``examples/<name>/agentcad.toml``: archive any previous session,
+For each ``examples/<name>/maceff-agentcad.toml``: archive any previous session,
 start one, iterate the source once, and finalize (exports, print manifest,
 viewer). A project that declares parts starts each part's session with
 ``-D part=<part>`` and iterates and finalizes them with ``--all``. A failure
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def run(*args: str) -> None:
-    cmd = ["agentcad", *args]
+    cmd = ["maceff_agentcad", *args]
     print("+", " ".join(str(a) for a in cmd), flush=True)
     result = subprocess.run(cmd, text=True)
     if result.returncode != 0:
@@ -28,11 +28,11 @@ def run(*args: str) -> None:
 
 
 def build(example: Path, keep: bool) -> None:
-    from agentcad.config import find_project
+    from maceff_agentcad.config import find_project
 
     project = find_project(example)
     if project is None:
-        raise SystemExit(f"{example}: no agentcad.toml")
+        raise SystemExit(f"{example}: no maceff-agentcad.toml")
     cfg = {"project": {"name": project.name, "parts": project.parts}}
     name = cfg["project"]["name"]
     parts = cfg["project"].get("parts") or []
@@ -47,7 +47,7 @@ def build(example: Path, keep: bool) -> None:
     run(*start)
     part_folders = []
     for pattern in ([parts] if isinstance(parts, str) else parts):
-        part_folders += sorted(p for p in example.glob(pattern) if (p / "agentcad.toml").exists())
+        part_folders += sorted(p for p in example.glob(pattern) if (p / "maceff-agentcad.toml").exists())
     for folder in part_folders:
         run("session", "start", str(folder), "-D", f"part={folder.name}", *([] if keep else ["-f"]))
     run("session", "iterate", str(example), str(source), *(["--all"] if part_folders else []))
@@ -61,7 +61,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only", nargs="*", default=None, help="example names to build (default: all)")
     ap.add_argument("--keep", action="store_true", help="re-run in place without archiving")
     args = ap.parse_args(argv)
-    examples = sorted(p.parent for p in ROOT.glob("*/agentcad.toml"))
+    examples = sorted(p.parent for p in ROOT.glob("*/maceff-agentcad.toml"))
     if args.only:
         examples = [e for e in examples if e.name in args.only]
     if not examples:

@@ -3,7 +3,7 @@ import base64
 
 import numpy as np
 
-from agentcad.gcode import model as gm, toolpaths as tp
+from maceff_agentcad.gcode import model as gm, toolpaths as tp
 
 TEXT = "M83\n" + "".join(f";LAYER_CHANGE\n;Z:{0.2 * (i + 1):.1f}\n;HEIGHT:0.2\n;TYPE:Perimeter\nG1 X0 Y0\nG1 X10 Y0 E1\n"
                          for i in range(10))
@@ -26,13 +26,13 @@ def test_over_budget_keeps_every_nth_layer_and_the_first_and_last():
 
 
 def test_stride_note_uses_english_ordinals():
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     assert [view.ordinal(n) for n in (2, 3, 4, 11, 12, 13, 21, 22, 103)] == [
         "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "103rd"]
 
 
 def test_page_embeds_the_layers_and_says_when_layers_were_dropped(tmp_path):
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     p = view.write_page(gm.parse(TEXT), tmp_path / "t.html", title="ten layers")
     html = p.read_text()
     assert "<title>ten layers</title>" in html and '"stride": 1' in html and "every" not in html.split("<script>")[0]
@@ -41,13 +41,13 @@ def test_page_embeds_the_layers_and_says_when_layers_were_dropped(tmp_path):
 
 
 def test_page_carries_contact_cells_when_given(tmp_path):
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     p = view.write_page(gm.parse(TEXT), tmp_path / "c.html", contacts=[(1.0, 2.0, 0.2, "cavity")])
     assert '"contacts": [[1.0, 2.0, 0.2, "cavity"]]' in p.read_text()
 
 
 def test_page_embeds_a_placed_mesh(tmp_path):
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     tri = ([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
     html = view.write_page(gm.parse(TEXT), tmp_path / "m.html", meshes=[tri]).read_text()
     assert '"meshes": [{"p": "' in html
@@ -80,13 +80,13 @@ def test_page_script_runs_in_node_with_contacts_and_a_mesh(tmp_path):
 
 
 def tp_page(tmp_path, **kw):
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     return view.write_page(gm.parse(TEXT), tmp_path / "p.html", **kw)
 
 
 def test_artifact_fragment_has_no_document_shell(tmp_path):
     import json
-    from agentcad.gcode import view
+    from maceff_agentcad.gcode import view
     page = view.write_page(gm.parse(TEXT), tmp_path / "art" / "index.html", title="ten layers", fragment=True)
     html = page.read_text()
     for tag in ("<!doctype", "<html", "<head>", "</head>", "<body>", "</body>", "</html>"):

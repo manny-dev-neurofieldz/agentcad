@@ -12,8 +12,8 @@ from math import cos, radians
 from build123d import *
 
 try:
-    from agentcad.annotate import print_pose
-except ImportError:                       # without agentcad the pose is only a comment
+    from maceff_agentcad.annotate import print_pose
+except ImportError:                       # without maceff-agentcad the pose is only a comment
     def print_pose(*args, **kwargs):
         pass
 

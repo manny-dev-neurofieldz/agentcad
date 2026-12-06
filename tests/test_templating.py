@@ -2,7 +2,7 @@
 
 import re
 
-from agentcad.templating import Page
+from maceff_agentcad.templating import Page
 
 
 def _ids(html):

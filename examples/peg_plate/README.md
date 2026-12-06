@@ -18,7 +18,7 @@ from those datums, measures the gap against the nominal, reports where the
 parts touch, and records the fit in the plate's, the peg's and the
 assembly's print manifests. By hand:
 
-    agentcad fit source/peg_plate.py source/peg_plate.py \
+    maceff_agentcad fit source/peg_plate.py source/peg_plate.py \
         --a-define part=plate --b-define part=peg \
         --mate middle_peg --a-mates parts/plate --b-mates parts/peg --record
 

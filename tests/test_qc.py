@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import printers, qc
-from agentcad.config import OutputConfig, ProjectConfig
-from agentcad.engine import ExportResult
-from agentcad.session import DesignSession
+from maceff_agentcad import printers, qc
+from maceff_agentcad.config import OutputConfig, ProjectConfig
+from maceff_agentcad.engine import ExportResult
+from maceff_agentcad.session import DesignSession
 from tests.test_session import FakeEngine
 
 
@@ -54,17 +54,17 @@ def test_the_registry_names_each_printers_process_volume_and_defaults(tmp_path, 
     assert (form3.process, form3.build_volume) == ("resin", (145.0, 145.0, 185.0))
     assert mk4.defaults()["min_wall_mm"] == pytest.approx(0.9) and form3.defaults()["min_wall_mm"] == 0.4
     # a user file adds a printer, and a project's table replaces one by name
-    (tmp_path / "cfg" / "agentcad").mkdir(parents=True)
-    (tmp_path / "cfg" / "agentcad" / "printers.toml").write_text(
+    (tmp_path / "cfg" / "maceff-agentcad").mkdir(parents=True)
+    (tmp_path / "cfg" / "maceff-agentcad" / "printers.toml").write_text(
         '[printers.xl]\nlabel = "Large FDM"\nprocess = "fdm"\nbuild_volume = [360, 360, 360]\nnozzle_mm = 0.6\n')
-    (tmp_path / "agentcad.toml").write_text(
+    (tmp_path / "maceff-agentcad.toml").write_text(
         '[project]\nname = "p"\n[printers.mk4]\nlabel = "MK4, short Z"\nprocess = "fdm"\n'
         'build_volume = [250, 210, 180]\nnozzle_mm = 0.4\n')
-    reg = printers.registry(ProjectConfig.load(tmp_path / "agentcad.toml"))
+    reg = printers.registry(ProjectConfig.load(tmp_path / "maceff-agentcad.toml"))
     assert reg["xl"].source.endswith("printers.toml") and reg["xl"].defaults()["min_feature_mm"] == pytest.approx(0.675)
-    assert reg["mk4"].build_volume[2] == 180 and reg["mk4"].source.endswith("agentcad.toml")
+    assert reg["mk4"].build_volume[2] == 180 and reg["mk4"].source.endswith("maceff-agentcad.toml")
     with pytest.raises(KeyError, match="form3"):
-        printers.get("nope", ProjectConfig.load(tmp_path / "agentcad.toml"))
+        printers.get("nope", ProjectConfig.load(tmp_path / "maceff-agentcad.toml"))
 
 
 def test_a_slicer_configuration_describes_its_printer():
@@ -124,10 +124,10 @@ def test_the_gate_holds_back_the_manifest_and_marks_the_viewer(tmp_path):
 
 
 def test_qc_and_printers_commands(tmp_path, monkeypatch, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     proj = tmp_path / "designs" / "tall"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(f'[project]\nname = "tall"\nengine = "fake"\n'
+    (proj / "maceff-agentcad.toml").write_text(f'[project]\nname = "tall"\nengine = "fake"\n'
                                         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\ndefault_views = ["iso"]\n'
                                         '[qc]\nprinter = "mk4"\n')
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
@@ -148,17 +148,17 @@ def test_qc_and_printers_commands(tmp_path, monkeypatch, capsys):
 
 
 def test_finalize_all_exits_non_zero_when_a_part_is_held(tmp_path, monkeypatch, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
     asm = tmp_path / "designs" / "asm"
     (asm / "parts").mkdir(parents=True)
     out = 'default_views = ["iso"]\n'
-    (asm / "agentcad.toml").write_text(f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n'
+    (asm / "maceff-agentcad.toml").write_text(f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n'
                                        f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n{out}')
     for name, size in (("short", "20, 20, 20"), ("tall", "20, 20, 230")):
         d = asm / "parts" / name
         d.mkdir()
-        (d / "agentcad.toml").write_text(f'[project]\nname = "{name}"\nengine = "fake"\n'
+        (d / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\nengine = "fake"\n'
                                          f'[output]\nbase_dir = "{asm}"\nsub_dir = "parts"\n{out}[qc]\ngate = true\n')
         (d / f"{name}.fake").write_text(f"volume = 10\nsize = {size}\n")
         cli.main(["session", "start", str(d)])
@@ -175,7 +175,7 @@ def test_finalize_all_exits_non_zero_when_a_part_is_held(tmp_path, monkeypatch, 
 
 
 def test_a_viewer_rebuilt_from_disk_keeps_the_gate_banner_until_a_finalize_passes(tmp_path):
-    from agentcad.viewer import regenerate_from_project_dir
+    from maceff_agentcad.viewer import regenerate_from_project_dir
     held = _session(tmp_path, {"gate": True}, "20, 20, 230")
     held.finalize()
     held.save_state()

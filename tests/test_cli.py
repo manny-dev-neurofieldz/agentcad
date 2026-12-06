@@ -4,14 +4,14 @@ import sys
 
 import pytest
 
-from agentcad.cli import main
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.cli import main
+from maceff_agentcad.engines import get_engine, list_engines
 
 from .conftest import SOURCES
 
 
 def _run(monkeypatch, argv):
-    monkeypatch.setattr(sys, "argv", ["agentcad"] + argv)
+    monkeypatch.setattr(sys, "argv", ["maceff_agentcad"] + argv)
     main()
 
 
@@ -58,7 +58,7 @@ def test_session_lifecycle_through_the_cli(monkeypatch, capsys, tmp_path):
     designs = tmp_path / "designs"
     project = designs / "cube"
     project.mkdir(parents=True)
-    (project / "agentcad.toml").write_text(
+    (project / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "cube"\nengine = "openscad"\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\nimage_size = 64\ndefault_views = ["iso"]\n'
     )
@@ -142,11 +142,22 @@ def test_an_output_named_without_an_extension_gets_the_formats(monkeypatch, caps
 
 
 def test_a_session_at_its_cap_names_the_commands_that_go_on(tmp_path):
-    from agentcad.session import DesignSession
+    from maceff_agentcad.session import DesignSession
 
     session = DesignSession.__new__(DesignSession)
     session.max_iterations, session.iterations, session._finalized, session.defines = 0, [], False, {}
     with pytest.raises(RuntimeError) as e:
         session.iterate(str(tmp_path / "x.scad"))
     said = str(e.value)
-    assert "agentcad session finalize" in said and "--max-iter" in said and "session.finalize()" not in said
+    assert "maceff_agentcad session finalize" in said and "--max-iter" in said and "session.finalize()" not in said
+
+
+def test_the_old_name_says_the_new_one_on_stderr_and_runs(capsys):
+    from maceff_agentcad.cli import old_name_main
+
+    with pytest.raises(SystemExit) as e:
+        old_name_main(["--version"])
+    assert e.value.code == 0
+    out, err = capsys.readouterr()
+    assert "maceff_agentcad" in out and "agentcad is now maceff_agentcad" in err
+    assert "now maceff_agentcad" not in out, "a caller reading stdout sees the same output as the new name gives"

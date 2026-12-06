@@ -1,12 +1,12 @@
-# agentcad reference
+# maceff-agentcad reference
 
-The commands, engines and conventions in full. The [README](../README.md) is the way in; the [walkthroughs](../README.md#walkthroughs) show the work; the policies (`agentcad policy list`) are the authority on each command.
+The commands, engines and conventions in full. The [README](../README.md) is the way in; the [walkthroughs](../README.md#walkthroughs) show the work; the policies (`maceff_agentcad policy list`) are the authority on each command.
 
 ## Engines
 
 Every engine implements the same `CADEngine` contract, so `render`, `export`,
 `session` and the viewer behave the same way whichever one a project uses.
-`agentcad info` lists what is registered, whether its backend is installed,
+`maceff_agentcad info` lists what is registered, whether its backend is installed,
 and which export formats it supports.
 
 ### OpenSCAD
@@ -15,9 +15,9 @@ and which export formats it supports.
 - Manifold backend for fast CSG operations (dropped automatically when the binary lacks it)
 - Native EGL headless rendering (no display server needed)
 - Exports STL, 3MF, OFF, AMF; `-D name=value` overrides go straight to OpenSCAD
-- `[engine.openscad] binary` (or `AGENTCAD_OPENSCAD`) names the executable when the first
+- `[engine.openscad] binary` (or `MACEFF_AGENTCAD_OPENSCAD`) names the executable when the first
   `openscad` on PATH is not the one to use; a binary that will not run reports the engine as
-  unavailable in `agentcad info` rather than failing mid-render
+  unavailable in `maceff_agentcad info` rather than failing mid-render
 
 ### VoxelCAD
 - Python-native voxel-based solid modeling
@@ -59,13 +59,13 @@ and which export formats it supports.
 `examples/` holds one project per design across the three engines: a
 gyroid electrode support plug (VoxelCAD), a pegboard J-hook, a printed M6
 thread pair and a peg-and-plate assembly with part subprojects (build123d), and a
-BOSL2 L-bracket and a hex pocket tray (OpenSCAD). Each is a plain agentcad
-project (`agentcad.toml`, `source/`, a README saying what it exercises).
+BOSL2 L-bracket and a hex pocket tray (OpenSCAD). Each is a plain maceff-agentcad
+project (`maceff-agentcad.toml`, `source/`, a README saying what it exercises).
 
 ```bash
 python examples/build_examples.py          # every example through a session, from scratch
-agentcad gallery build -o site --projects "examples/*"
-agentcad gallery check site                # every link and thumbnail resolves
+maceff_agentcad gallery build -o site --projects "examples/*"
+maceff_agentcad gallery check site                # every link and thumbnail resolves
 ```
 
 The `gallery` workflow does exactly that on every pull request from a
@@ -76,14 +76,14 @@ the check: the gallery is a test of the tool on every engine.
 ## Probe and compare
 
 ```bash
-agentcad probe section part.py --planes y=3.2 z=mid -o loops.json   # closed loops of exact edges per plane
-agentcad probe section part.step --planes z=mid --arcs               # ... and the lines and arcs in each loop, every joint judged
-agentcad probe section part.step --planes y=3.2 --chain 2 > outline.py   # loop 2 as a literal a build123d program pastes
-agentcad probe sketches design.dump.json --against part.step        # what was drawn, and what the part still carries
-agentcad probe inventory part.step --planes z=mid                    # bbox, volume, census, cylinder AXES, loops
-agentcad probe rays part.py --line -30,0,0:1,0,0 --fan 5,0,0:0,0,1:45   # material and void along lines and a radial fan
-agentcad probe knobs part.py --knob width=2 --knob wall=10%          # which parameters move the part, which do nothing
-agentcad compare original.step candidate.py --planes y=3.2 -o cmp/   # loop-count gate, deviation both ways, overlays
+maceff_agentcad probe section part.py --planes y=3.2 z=mid -o loops.json   # closed loops of exact edges per plane
+maceff_agentcad probe section part.step --planes z=mid --arcs               # ... and the lines and arcs in each loop, every joint judged
+maceff_agentcad probe section part.step --planes y=3.2 --chain 2 > outline.py   # loop 2 as a literal a build123d program pastes
+maceff_agentcad probe sketches design.dump.json --against part.step        # what was drawn, and what the part still carries
+maceff_agentcad probe inventory part.step --planes z=mid                    # bbox, volume, census, cylinder AXES, loops
+maceff_agentcad probe rays part.py --line -30,0,0:1,0,0 --fan 5,0,0:0,0,1:45   # material and void along lines and a radial fan
+maceff_agentcad probe knobs part.py --knob width=2 --knob wall=10%          # which parameters move the part, which do nothing
+maceff_agentcad compare original.step candidate.py --planes y=3.2 -o cmp/   # loop-count gate, deviation both ways, overlays
 ```
 
 `loops.json` (loops of typed edges per plane) and `points.json` (sampled
@@ -108,7 +108,7 @@ a quarter of the way along it, because the end points cannot say which way a sem
 with, and sends the listing to stderr so the output can be redirected into a program. Segments shorter
 than `--min-len` (0.02 mm) are removed, the joint moving to where their neighbours meet; an edge that is
 neither a line nor an arc is left as a commented gap, reported, and makes the exit status 1. It is never
-turned into a line. `agentcad policy read probe-recover` says how far to trust each number.
+turned into a line. `maceff_agentcad policy read probe-recover` says how far to trust each number.
 
 `probe sketches` reads a design dump (the JSON of a parametric-CAD design: sketches, parameters and a
 timeline, geometry in centimetres) and prints its sketches in millimetres with a flag on construction
@@ -116,7 +116,7 @@ curves. Every dimension is labelled `DRAWN`. With `--against PART` (a STEP file 
 a dimension is also `APPLIED` when the part's section on the sketch's plane carries it within `--tol`
 (0.01 mm), and printed `absent from the section` when it does not: it was drawn and the part lacks it.
 Reading the dump needs no CAD backend; `--against` needs build123d and says so when it is missing. The
-dump format is `agentcad policy read probe-recover --section 5.1`.
+dump format is `maceff_agentcad policy read probe-recover --section 5.1`.
 
 ### Compare detail
 
@@ -132,7 +132,7 @@ the mean of its points, its size, its worst distance and its box (the five worst
 other.
 
 ```bash
-agentcad compare orig.step cand.py --planes z=mid --window hole=-14,-4,-4,4 -o cmp/
+maceff_agentcad compare orig.step cand.py --planes z=mid --window hole=-14,-4,-4,4 -o cmp/
 ```
 
 ### Rays
@@ -149,8 +149,8 @@ build123d program or STEP file is read exactly (face crossings found exactly,
 midpoints classified against the solid, so a tangent opens no gap and a line in a
 face counts as material); an STL is read to its tessellation, with a fixed tie
 rule so a line through a vertex or along an edge is counted once. The record
-(`-o`, schema `agentcad.probe.rays/1`) says which kind it was. For checks built on rays,
-`agentcad.rays.ray_intervals(target, origin, direction)` is the library entry
+(`-o`, schema `maceff_agentcad.probe.rays/1`) says which kind it was. For checks built on rays,
+`maceff_agentcad.rays.ray_intervals(target, origin, direction)` is the library entry
 point (`load_target` builds the target from a program, STEP or STL).
 
 ### Sections of a mesh
@@ -166,7 +166,7 @@ extent (lowest and highest position along it). `--axis x|y|z` names the axis
 (default the middle of the bounding box):
 
 ```bash
-agentcad probe section turned.stl --planes y=0 --axis z    # a profile through the axis: radii and height
+maceff_agentcad probe section turned.stl --planes y=0 --axis z    # a profile through the axis: radii and height
 ```
 
 A plane through vertices reads as moved a hair toward lower coordinates, and at
@@ -196,10 +196,10 @@ none.
 ## Fit and mates
 
 ```bash
-agentcad fit bar.py chute.py --mates-from job/ --record project/   # interference, clearance, windows, renders
+maceff_agentcad fit bar.py chute.py --mates-from job/ --record project/   # interference, clearance, windows, renders
 ```
 
-A `[mates]` table in `agentcad.toml`, `job.toml` or `part.toml` declares each
+A `[mates]` table in `maceff-agentcad.toml`, `job.toml` or `part.toml` declares each
 mate's window (`[x0, y0, z0, x1, y1, z1]`), its `parts = [a, b]` (or a
 `counterpart` in a part's own toml) and a `nominal_mm`. Windows are sampled on
 both surfaces with a lattice, so a window in the middle of a flat face still
@@ -208,24 +208,24 @@ in the project's print manifest keyed by the two parts' defines.
 
 ## Staging for a slicer
 
-`agentcad stage` writes a finalized project's parts, posed for printing and placed on the bed, for an output
-target, and `agentcad targets` lists the targets and what each can do. `generic` writes a plain 3MF plate any
+`maceff_agentcad stage` writes a finalized project's parts, posed for printing and placed on the bed, for an output
+target, and `maceff_agentcad targets` lists the targets and what each can do. `generic` writes a plain 3MF plate any
 slicer opens, with a placement sidecar. `prusaslicer` writes a PrusaSlicer project: the plate with a complete
 configuration, the project's `[print]` intent mapped onto it, and its `[slice.prusaslicer]` overrides over that.
 
 ```bash
-agentcad stage my_part --target prusaslicer --base-config my_printer.ini
+maceff_agentcad stage my_part --target prusaslicer --base-config my_printer.ini
 ```
 
 The configuration a PrusaSlicer project starts from is yours to supply, since any copy shipped here would be
 somebody's printer: a flat `.ini` exported from PrusaSlicer, a project 3MF, or a `.gcode` or `.bgcode` it sliced.
-Pass it with `--base-config`, or name it once under `[prusaslicer]` in `targets.toml` in the agentcad user config
+Pass it with `--base-config`, or name it once under `[prusaslicer]` in `targets.toml` in the maceff-agentcad user config
 folder. It stays out of projects, and the credentials and `post_process` it holds are never written. From
 `[print]`, `layer_height`, `walls`, `infill_percent` and `supports` map to `layer_height`, `perimeters`,
 `fill_density` and the support switches; `stage` lists every other key as not mapped, with the reason, and
 reports each place a native value disagrees with the intent. A key the base configuration does not carry is
 refused by name, and so is a placement that leaves the bed, before a file is written. The written 3MF reads
-back through `agentcad gcode check`. `agentcad policy read prusaslicer` has the rest.
+back through `maceff_agentcad gcode check`. `maceff_agentcad policy read prusaslicer` has the rest.
 
 ## Reading sliced files
 
@@ -234,11 +234,11 @@ apply and how each layer is printed, and Prusa printers receive that as binary G
 The `gcode` commands read it, in pure Python, with no slicer installed:
 
 ```bash
-agentcad gcode info part.bgcode           # header, block table, printer and print metadata, thumbnails
-agentcad gcode decode part.bgcode -o part.gcode   # plain G-code (a plain .gcode passes through)
-agentcad gcode thumbnails part.bgcode -o thumbs/
-agentcad gcode summary part.bgcode [--json]       # layers, filament, extrusion by object and feature, supports
-agentcad gcode compare a.bgcode b.gcode [--json]  # two slices side by side, and the settings that differ
+maceff_agentcad gcode info part.bgcode           # header, block table, printer and print metadata, thumbnails
+maceff_agentcad gcode decode part.bgcode -o part.gcode   # plain G-code (a plain .gcode passes through)
+maceff_agentcad gcode thumbnails part.bgcode -o thumbs/
+maceff_agentcad gcode summary part.bgcode [--json]       # layers, filament, extrusion by object and feature, supports
+maceff_agentcad gcode compare a.bgcode b.gcode [--json]  # two slices side by side, and the settings that differ
 ```
 
 `gcode summary` models the sliced file by layer (`;LAYER_CHANGE`/`;Z:`/`;HEIGHT:`), object (`M486` labels)
@@ -248,7 +248,7 @@ is never primed again) and is printed beside the total the file states, so the t
 without feature comments still gives layers by Z and totals, and says the features are unknown; feature
 types the model does not recognise are counted, never dropped.
 
-`--json` prints a record with schema `agentcad.gcode.summary/1`: `layers`, `top_z`, `filament_used`
+`--json` prints a record with schema `maceff_agentcad.gcode.summary/1`: `layers`, `top_z`, `filament_used`
 (`filament_mm`, `volume_cm3`, `mass_g` when the density is known), `filament_used_stated_mm` (the total
 the file states: a binary file's print metadata, a plain file's statistics comments), `features_known`, `unknown_features`, `objects` (id to name), `by_object` (filament,
 per-feature amounts, `support_share`), `by_feature`, `support` (`share`, first and last layer and Z),
@@ -256,7 +256,7 @@ per-feature amounts, `support_share`), `by_feature`, `support` (`share`, first a
 `text`, or null; it is read from the file's metadata or its estimate comment, never computed).
 
 `gcode check` compares the slicer settings the file carries with what the project intended, declared as a
-`[slice]` table in `agentcad.toml` (or any TOML file, such as a print job's `job.toml`), keyed by the
+`[slice]` table in `maceff-agentcad.toml` (or any TOML file, such as a print job's `job.toml`), keyed by the
 slicer's own setting names:
 
 ```toml
@@ -267,7 +267,7 @@ support_material_buildplate_only = { value = 1, why = "supports must not grow in
 ```
 
 ```bash
-agentcad gcode check part.bgcode --project my_part/      # or --intent job.toml; --json for the findings
+maceff_agentcad gcode check part.bgcode --project my_part/      # or --intent job.toml; --json for the findings
 ```
 
 The file may also be a PrusaSlicer project (3MF): `gcode check` compares the configuration the project carries.
@@ -284,12 +284,12 @@ feature labels alone miss organic supports, which end in tips with no interface 
 into bands, each with its object, height range, area and bed position:
 
 ```bash
-agentcad gcode supports plate.bgcode                                   # bands in the bed frame
-agentcad gcode supports plate.bgcode --placement plate.placement.json  # also in each STL's frame, and
+maceff_agentcad gcode supports plate.bgcode                                   # bands in the bed frame
+maceff_agentcad gcode supports plate.bgcode --placement plate.placement.json  # also in each STL's frame, and
                                                                        # outside / inside a cavity
 ```
 
-A placement sidecar (schema `agentcad.placement/1`) records, per slicer label, the STL and its offset on the
+A placement sidecar (schema `maceff_agentcad.placement/1`) records, per slicer label, the STL and its offset on the
 bed. With it, each band is located in its object's own frame and checked against the mesh: on an outer surface,
 or walled in on every side (a bore or pocket), which is an error (exit status 1): such supports are hard to
 remove and foul the fit.
@@ -303,7 +303,7 @@ With `--placement` (and `--stl-root` when the STLs are elsewhere) the placed par
 under the paths, and support contacts as dots: green on an outer surface, red walled in a cavity.
 
 ```bash
-agentcad gcode view plate.bgcode -o plate.toolpaths.html --placement plate.placement.json
+maceff_agentcad gcode view plate.bgcode -o plate.toolpaths.html --placement plate.placement.json
 ```
 
 `--artifact DIR` writes the same page as `DIR/index.html` without its document shell, plus an empty
@@ -316,7 +316,7 @@ finds (count and area; bands under `--min-area`, 1 mm2 by default, are counted a
 extrusion of each object, where an object in only one file gets a row of its own. Under the table it lists the
 settings that differ between the two embedded configurations (the first 20, with a count of the rest;
 `--all-settings` lists every one). Credentials and local paths in a configuration are never compared or shown.
-`--json` prints the record, schema `agentcad.gcode.compare/1`: `a`, `b`, `delta` (B minus A) and `settings`.
+`--json` prints the record, schema `maceff_agentcad.gcode.compare/1`: `a`, `b`, `delta` (B minus A) and `settings`.
 A comparison gives no verdict: it exits 0 when both files were read, 1 when one could not be.
 
 `session finalize` writes a toolpath page beside every `.bgcode` or `.gcode` file in the project's exports
@@ -331,22 +331,22 @@ libbgcode and the descriptions of heatshrink and MeatPack; it does not contain l
 
 ## Printer hosts
 
-A printer host is where a printer can be asked what it holds and what it is doing. agentcad reads from
+A printer host is where a printer can be asked what it holds and what it is doing. maceff-agentcad reads from
 one and never writes to it: the host contract allows GET and HEAD only, in one function per host that the
 tests check on the wire and in the source. PrusaLink (HTTP Digest) is the first host.
 
 ```
-agentcad printer list                       # the printers the host knows, with their state
-agentcad printer files [folder] [--limit 5] # newest first, each file by its display name and its short name
-agentcad printer get NAME -o fixtures/      # NAME is either name; the file is checked for length before it is kept
-agentcad printer status                     # state, temperatures, the running job
+maceff_agentcad printer list                       # the printers the host knows, with their state
+maceff_agentcad printer files [folder] [--limit 5] # newest first, each file by its display name and its short name
+maceff_agentcad printer get NAME -o fixtures/      # NAME is either name; the file is checked for length before it is kept
+maceff_agentcad printer status                     # state, temperatures, the running job
 ```
 
-The address and credentials come from `AGENTCAD_PRUSALINK_URL`, `AGENTCAD_PRUSALINK_USER` (default `maker`)
-and `AGENTCAD_PRUSALINK_PASSWORD`, or from a `[prusalink]` table in `hosts.toml` in the agentcad user config
-folder (`$XDG_CONFIG_HOME/agentcad` or `~/.config/agentcad`). A `hosts.toml` that group or others can reach is
+The address and credentials come from `MACEFF_AGENTCAD_PRUSALINK_URL`, `MACEFF_AGENTCAD_PRUSALINK_USER` (default `maker`)
+and `MACEFF_AGENTCAD_PRUSALINK_PASSWORD`, or from a `[prusalink]` table in `hosts.toml` in the maceff-agentcad user config
+folder (`$XDG_CONFIG_HOME/maceff-agentcad` or `~/.config/maceff-agentcad`). A `hosts.toml` that group or others can reach is
 refused with the `chmod 600` that fixes it. A credential is never printed, logged, put in JSON or written to a
-project. `agentcad policy read printer-hosts` has the rest.
+project. `maceff_agentcad policy read printer-hosts` has the rest.
 
 ## Records
 
@@ -357,26 +357,26 @@ printed, the verdict on a print, and when a fit was measured, against which part
 which sources (each with its SHA-256).
 
 ```
-agentcad records check LIBRARY/             # every record under a folder: types, dates, verdicts, references
-agentcad records check parts/x/part.toml    # one record, its own fields only
-agentcad records check LIBRARY/ --json      # the whole reading (schema agentcad.records/1)
-agentcad duties LIBRARY/                    # the work the records say is owed, with its evidence
-agentcad duties LIBRARY/ --as-of 2026-03-11 --json
+maceff_agentcad records check LIBRARY/             # every record under a folder: types, dates, verdicts, references
+maceff_agentcad records check parts/x/part.toml    # one record, its own fields only
+maceff_agentcad records check LIBRARY/ --json      # the whole reading (schema maceff_agentcad.records/1)
+maceff_agentcad duties LIBRARY/                    # the work the records say is owed, with its evidence
+maceff_agentcad duties LIBRARY/ --as-of 2026-03-11 --json
 ```
 
 The check exits 1 on an error (a missing or malformed structured field, a verdict that contradicts the print
 date) and reports warnings (a part the library does not know, a fit recorded on one side only) without
-failing. It never edits a record. `agentcad duties` lists the work those fields say is owed: a printed job
+failing. It never edits a record. `maceff_agentcad duties` lists the work those fields say is owed: a printed job
 with no verdict (or a pending one), a job past its planned day that has not printed, and a fit whose
 sources have changed since it was recorded (or that recorded none). Each duty has a stable key, so a tool
-that files duties elsewhere can match one it filed before. `agentcad policy read records` has the contract.
+that files duties elsewhere can match one it filed before. `maceff_agentcad policy read records` has the contract.
 
 ## Program-side helpers (build123d)
 
 ```python
-from agentcad.helpers import soften
+from maceff_agentcad.helpers import soften
 part, report = soften(part, fillet_r=1.0, chamfer_c=0.4, exclude=[[x0, y0, z0, x1, y1, z1]])
-print("\n".join(agentcad.report.render_lines(report)))
+print("\n".join(maceff_agentcad.report.render_lines(report)))
 ```
 
 `soften` fillets the concave joints and chamfers the convex edges of a
@@ -388,7 +388,7 @@ equals the candidates. `exclude` keeps a coin path or a thread sharp.
 
 ## Configuration
 
-Each project folder carries an `agentcad.toml`. Engine tuning lives in a
+Each project folder carries an `maceff-agentcad.toml`. Engine tuning lives in a
 `[engine.<name>]` table; only the project's engine reads its table, and keys
 the engine does not know are reported on stderr rather than silently ignored.
 
@@ -423,7 +423,7 @@ same view on every engine.
 ## Python API
 
 ```python
-from agentcad.engines import get_engine
+from maceff_agentcad.engines import get_engine
 from pathlib import Path
 
 engine = get_engine("openscad", settings={"fa": 2.0})
@@ -443,7 +443,7 @@ if not mesh.success:
 Implement the `CADEngine` abstract interface:
 
 ```python
-from agentcad.engine import CADEngine, RenderResult, ExportResult, ValidationResult
+from maceff_agentcad.engine import CADEngine, RenderResult, ExportResult, ValidationResult
 
 class MyEngine(CADEngine):
     known_settings = ("tolerance",)     # keys accepted from [engine.mycad]
@@ -470,16 +470,16 @@ for formats outside `EXPORT_FORMATS`.
 Every capability ships with a policy: a document in the package that says what the capability is for, how to use it well and how it fails, read through the CLI so the guidance always matches the installed version.
 
 ```
-agentcad policy list                      # installed policies and the commands each governs
-agentcad policy navigate session          # a policy's numbered topics and their questions
-agentcad policy read session --section 2  # one section, with its subsections
+maceff_agentcad policy list                      # installed policies and the commands each governs
+maceff_agentcad policy navigate session          # a policy's numbered topics and their questions
+maceff_agentcad policy read session --section 2  # one section, with its subsections
 ```
 
 The set covers every command and the practice around them:
 
 | Policy | Governs |
 |---|---|
-| `projects` | `new-project`, `projects`, `status`, `open`, `config-init`, `config-show`; the `agentcad.toml` tables |
+| `projects` | `new-project`, `projects`, `status`, `open`, `config-init`, `config-show`; the `maceff-agentcad.toml` tables |
 | `engines` | `info`; the engine contract, the program contract, OpenSCAD, build123d and VoxelCAD settings |
 | `session` | `session start`, `iterate`, `reopen`, `tag`, `note`, `finalize`, `status`; the tray and the render gate |
 | `render-export` | `render`, `export`, variant plates |
@@ -493,25 +493,25 @@ The set covers every command and the practice around them:
 | `records` | `records check`, `duties`; the part and print-job records |
 | `plugin` | `plugin export`, `plugin hook`; the plugin, the policy root, AGENTS.md, tool definitions |
 | `policies` | `policy list`, `navigate`, `read`; the format and the enabling pattern |
-| `start` | practice: agentcad by goal, the map an arriving agent reads first |
+| `start` | practice: maceff-agentcad by goal, the map an arriving agent reads first |
 | `design-practice`, `build123d`, `reverse-engineering`, `design-review` | practice: posture and evidence, construction pitfalls, recovering intent, the review rubric |
 
 Policies follow a fixed format (a header, a navigation guide of numbered questions, one boundary line, numbered sections), so another tool that reads the same format can mount them unchanged. `tests/test_policy.py` checks the reader against reference outputs committed under `tests/data/policy_golden/`, holds every command to exactly one governing policy and every flag to a mention in that policy's text (a command or flag added without its policy text fails the suite), and lints each policy (plain ASCII, no absolute paths, fences at column 0, the navigation guide numbered like the content). `docs/policy_ledger.md` records where the guidance came from.
 
 ## Skills and the Reviewer
 
-The package also ships workflow skills in `src/agentcad/skills/`: `start`, `design-session`, `render-gate`, `reverse-engineer`, `fit-check`, `print-prep` and `review`. It also ships a `design-reviewer` agent in `src/agentcad/agents/`. Each skill is a short workflow, the questions to ask at each step, and the policies that answer them. The answers come from `agentcad policy` when the skill is used, so a skill does not go stale when a policy changes. `tests/test_skills.py` fails if a skill or the agent names a policy or a command that this version does not have, and `tests/test_packaging.py` fails if one is missing from the wheel.
+The package also ships workflow skills in `src/maceff_agentcad/skills/`: `start`, `design-session`, `render-gate`, `reverse-engineer`, `fit-check`, `print-prep` and `review`. It also ships a `design-reviewer` agent in `src/maceff_agentcad/agents/`. Each skill is a short workflow, the questions to ask at each step, and the policies that answer them. The answers come from `maceff_agentcad policy` when the skill is used, so a skill does not go stale when a policy changes. `tests/test_skills.py` fails if a skill or the agent names a policy or a command that this version does not have, and `tests/test_packaging.py` fails if one is missing from the wheel.
 
 ## Adding a Command
 
-A command module in `src/agentcad/commands/` adds commands without editing `cli.py`. The module defines `register(subparsers, groups)`: `subparsers` is the top-level subparsers action, and `groups` maps a command group's name (`probe`, `gcode`, `gallery`, `session`, and any group a module adds) to that group's subparsers action, so a module can also add a subcommand under an existing group. Every argument carries help text; `tests/test_cli_tree.py` walks the whole tree (`agentcad.cli.build_parser()`) and fails on a command without a handler or an argument without help. A module that fails to import is reported on stderr and skipped, and the other commands keep working.
+A command module in `src/maceff_agentcad/commands/` adds commands without editing `cli.py`. The module defines `register(subparsers, groups)`: `subparsers` is the top-level subparsers action, and `groups` maps a command group's name (`probe`, `gcode`, `gallery`, `session`, and any group a module adds) to that group's subparsers action, so a module can also add a subcommand under an existing group. Every argument carries help text; `tests/test_cli_tree.py` walks the whole tree (`maceff_agentcad.cli.build_parser()`) and fails on a command without a handler or an argument without help. A module that fails to import is reported on stderr and skipped, and the other commands keep working.
 
 ## Testing
 
 ```bash
 pip install -e ".[dev]"
 pytest                          # summary; add --tb=short for failures
-pytest --cov=agentcad           # with coverage (workers included; see pyproject)
+pytest --cov=maceff-agentcad           # with coverage (workers included; see pyproject)
 ```
 
 Engine tests skip when a backend is not installed, so the suite is green on a

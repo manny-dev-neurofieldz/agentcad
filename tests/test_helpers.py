@@ -3,7 +3,7 @@ refusals halved and counted, never swallowed."""
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
                                 reason="build123d backend not available")
@@ -19,8 +19,8 @@ def _census(part):
 
 def test_a_box_gains_twelve_chamfered_edges():
     from build123d import Box
-    from agentcad.helpers import soften
-    from agentcad.report import render_lines
+    from maceff_agentcad.helpers import soften
+    from maceff_agentcad.report import render_lines
     box = Box(20, 20, 20)
     out, rep = soften(box, fillet_r=1.0, chamfer_c=0.5)
     assert rep.deltas["fillets"]["candidates"] == 0            # a box has no inside corner
@@ -33,7 +33,7 @@ def test_a_box_gains_twelve_chamfered_edges():
 
 def test_an_l_bracket_gets_one_concave_fillet_and_convex_chamfers():
     from build123d import Box, Pos
-    from agentcad.helpers import edge_sides, soften
+    from maceff_agentcad.helpers import edge_sides, soften
     bracket = Box(30, 10, 4) + Pos(-13, 0, 10) * Box(4, 10, 16)   # a plate and an upright: one inside corner
     sides = edge_sides(bracket)
     assert sum(1 for s in sides if not s.convex) == 1
@@ -46,7 +46,7 @@ def test_an_l_bracket_gets_one_concave_fillet_and_convex_chamfers():
 
 def test_an_excluded_edge_stays_sharp():
     from build123d import Box
-    from agentcad.helpers import soften
+    from maceff_agentcad.helpers import soften
     box = Box(20, 20, 20)
     keep = [[-11, -11, 9, 11, 11, 11]]                             # the top face's four edges
     out, rep = soften(box, fillet_r=0, chamfer_c=0.5, exclude=keep)
@@ -61,7 +61,7 @@ def test_an_excluded_edge_stays_sharp():
 
 def test_a_refused_radius_is_halved_then_counted():
     from build123d import Box, Pos
-    from agentcad.helpers import soften
+    from maceff_agentcad.helpers import soften
     # a 0.8 mm step on a plate: a 1.0 mm chamfer cannot build on the step's 0.8 mm tall outer
     # edges but a 0.5 mm one can; a 3 mm one refuses at both sizes on the step's edges
     part = Box(20, 20, 4) + Pos(0, 0, 2.4) * Box(16, 16, 0.8)

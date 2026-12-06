@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import printers, targets
-from agentcad.targets import CAPABILITIES, Job, JobPart, NotSupported, OutputTarget
+from maceff_agentcad import printers, targets
+from maceff_agentcad.targets import CAPABILITIES, Job, JobPart, NotSupported, OutputTarget
 from tests import targetfixtures
 
 
@@ -167,12 +167,12 @@ def test_a_stub_with_no_capabilities_registers_and_says_so(tmp_path):
 
 
 def test_the_generic_plate_keeps_an_asymmetric_placement(job, tmp_path):
-    from agentcad.targets.generic import read_plate
+    from maceff_agentcad.targets.generic import read_plate
     target = targets.get_target("generic")
     written = target.write_job(job, tmp_path / "out")
     plate = next(p for p in written if str(p).endswith(".3mf"))
     sidecar = json.loads(next(p for p in written if str(p).endswith(".placement.json")).read_text())
-    assert sidecar["schema"] == "agentcad.placement/2" and "row vector" in sidecar["convention"]
+    assert sidecar["schema"] == "maceff_agentcad.placement/2" and "row vector" in sidecar["convention"]
     want = job.parts[0].transform
     (got,) = [item["transform"] for item in read_plate(plate)]
     for r in range(3):
@@ -188,7 +188,7 @@ def test_the_generic_plate_keeps_an_asymmetric_placement(job, tmp_path):
 def test_copies_of_a_turned_part_are_spaced_by_the_width_it_has_on_the_bed(tmp_path):
     """Copies sit one posed width and a gap apart along the bed's x: a part turned a quarter is 4 mm wide
     there, not the 10 mm its mesh is long, and straight it is 10."""
-    from agentcad.targets.generic import instances
+    from maceff_agentcad.targets.generic import instances
     stl = _box_stl(tmp_path / "bar.stl")                          # 10 x 4 x 2
     turned = instances(Job("p", [JobPart("bar", stl, copies=2, transform=_turn_z(90.0, (50.0, 50.0, 0.0)))]))
     straight = instances(Job("p", [JobPart("bar", stl, copies=2, transform=_turn_z(0.0, (50.0, 50.0, 0.0)))]))
@@ -212,16 +212,16 @@ def test_the_same_job_writes_the_same_bytes(job, tmp_path):
 def test_the_print_intent_reaches_the_manifest(tmp_path):
     """[print] states the neutral intent; finalize carries it into the manifest, typed fields filled
     from what it states, every key kept verbatim (the manifest used to carry the class defaults)."""
-    from agentcad.config import ProjectConfig
-    from agentcad.manifest import PrintManifest
-    from agentcad.session import DesignSession
+    from maceff_agentcad.config import ProjectConfig
+    from maceff_agentcad.manifest import PrintManifest
+    from maceff_agentcad.session import DesignSession
     from tests.test_session import FakeEngine
     proj = tmp_path / "designs" / "bracket"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "bracket"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\ndefault_views = ["iso"]\n'
         '[print]\nmaterial = "PETG"\nlayer_height = 0.15\nwalls = 4\ntarget = "generic"\n')
-    session = DesignSession("bracket", FakeEngine(), config=ProjectConfig.load(proj / "agentcad.toml"))
+    session = DesignSession("bracket", FakeEngine(), config=ProjectConfig.load(proj / "maceff-agentcad.toml"))
     session.iterate("volume = 10\n")
     session.finalize()
     m = PrintManifest.load(proj / "exports" / "bracket.print.json")
@@ -231,12 +231,12 @@ def test_the_print_intent_reaches_the_manifest(tmp_path):
 
 
 def test_native_tables_override_the_mapped_intent_and_report_conflicts(tmp_path):
-    from agentcad.config import ProjectConfig
-    (tmp_path / "agentcad.toml").write_text(
+    from maceff_agentcad.config import ProjectConfig
+    (tmp_path / "maceff-agentcad.toml").write_text(
         '[project]\nname = "p"\n[print]\ntarget = "prusaslicer"\n'
         '[slice]\nlayer_height = 0.2\ntemperature = { min = 270, max = 275, why = "layer bond" }\n'
         '[slice.generic]\nnote = "plain plate"\n')
-    cfg = ProjectConfig.load(tmp_path / "agentcad.toml")
+    cfg = ProjectConfig.load(tmp_path / "maceff-agentcad.toml")
     assert set(cfg.slice_intent) == {"layer_height", "temperature"}       # a setting's table is not a target's
     assert cfg.slice_targets == {"generic": {"note": "plain plate"}}
     settings, conflicts = targets.native_settings(cfg, "prusaslicer", mapped={"layer_height": 0.15, "perimeters": 3})
@@ -248,27 +248,27 @@ def test_native_tables_override_the_mapped_intent_and_report_conflicts(tmp_path)
 def test_support_bands_are_placed_through_a_placement_2_turn(job, tmp_path):
     """gcode supports reads placement/2: a band on the bed comes back in the part's own frame through
     the full transform, not just an offset (a /1 sidecar still reads as before)."""
-    from agentcad.gcode import supports
+    from maceff_agentcad.gcode import supports
     written = targets.get_target("generic").write_job(job, tmp_path / "out")
     placed = supports.load_placement(next(p for p in written if str(p).endswith(".placement.json")))
     entry = placed["bar"]
     corner_on_bed = [100 + 10 * math.cos(math.radians(30)), 60 + 10 * math.sin(math.radians(30)), 0.0]
     back = supports.to_part(entry, corner_on_bed)
     assert back == pytest.approx([10.0, 0.0, 0.0], abs=1e-6)
-    (tmp_path / "old.json").write_text(json.dumps({"schema": "agentcad.placement/1", "objects": [
+    (tmp_path / "old.json").write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": [
         {"stl": "a.stl", "instances": [{"label": "a", "bed_offset": [5, 6, 0]}]}]}))
     old = supports.load_placement(tmp_path / "old.json")["a"]
     assert supports.to_part(old, [6, 8, 1]) == pytest.approx([1, 2, 1])
 
 
 def test_stage_writes_a_posed_part_centred_on_the_bed(tmp_path, monkeypatch, capsys):
-    from agentcad import cli
-    from agentcad.targets.generic import read_plate
+    from maceff_agentcad import cli
+    from maceff_agentcad.targets.generic import read_plate
     from tests.test_qc import FakeBoxEngine
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
     proj = tmp_path / "designs" / "bar"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "bar"\nengine = "fake"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n'
         'default_views = ["iso"]\n[print]\nmaterial = "PETG"\n[qc]\nprinter = "mk4"\npose = { up = [1, 0, 0] }\n')
     (proj / "bar.fake").write_text("volume = 10\nsize = 20, 10, 40\n")

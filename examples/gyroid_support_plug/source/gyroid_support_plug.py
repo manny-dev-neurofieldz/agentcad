@@ -3,7 +3,7 @@ plug and a stem between them, as one voxel union.
 
 Source: VoxelCAD's examples/gyroid_electrode_support_plug_conn.py (Craig Wm.
 Versek, p-v-o-s / mechanical-CAD, MIT), a real part from the NeuroVEP
-electrode work, re-authored to the agentcad build(**params) contract. The
+electrode work, re-authored to the maceff-agentcad build(**params) contract. The
 original chose its own voxel size from a fixed 1024-cell resolution and
 exported through the older distance-transform mesh; here the engine sizes the
 grid from the model (``[engine.voxelcad] grid``) and both the renders and the

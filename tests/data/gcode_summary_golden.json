@@ -1,7 +1,7 @@
 {
   "json": {
     "plain_a": {
-      "schema": "agentcad.gcode.summary/1",
+      "schema": "maceff_agentcad.gcode.summary/1",
       "layers": 5,
       "top_z": 1.0,
       "filament_used": {
@@ -106,7 +106,7 @@
       "brim_area_mm2": 5.2
     },
     "plain_b": {
-      "schema": "agentcad.gcode.summary/1",
+      "schema": "maceff_agentcad.gcode.summary/1",
       "layers": 3,
       "top_z": 0.9,
       "filament_used": {
@@ -201,7 +201,7 @@
       "brim_area_mm2": 5.2
     },
     "bgcode_b": {
-      "schema": "agentcad.gcode.summary/1",
+      "schema": "maceff_agentcad.gcode.summary/1",
       "layers": 3,
       "top_z": 0.9,
       "filament_used": {

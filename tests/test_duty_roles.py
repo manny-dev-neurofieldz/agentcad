@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import duties, duty_roles, records
-from agentcad.cli import main
+from maceff_agentcad import duties, duty_roles, records
+from maceff_agentcad.cli import main
 
 LIBRARY = Path(__file__).parent / "data" / "records_library"
 AS_OF = json.loads((LIBRARY / "expected_duties.json").read_text())["as_of"]
@@ -78,11 +78,11 @@ def _owed(root):
 def test_a_duty_body_ends_with_its_key_and_only_such_a_body_has_one(library):
     duty = _owed(library)[0]
     text = duty_roles.body(duty)
-    assert text.split("\n")[-1] == "agentcad-duty: " + duty.key and duty.why.strip() in text
+    assert text.split("\n")[-1] == "maceff-agentcad-duty: " + duty.key and duty.why.strip() in text
     assert all(("Read from: " + e) in text for e in duty.evidence)
     assert duty_roles.key_of(text) == duty.key
     assert duty_roles.key_of("written by hand") is None and duty_roles.key_of("") is None
-    assert duty_roles.key_of("agentcad-duty: \n") is None
+    assert duty_roles.key_of("maceff-agentcad-duty: \n") is None
 
 
 def test_a_dry_run_shows_what_is_missing_and_changes_nothing(library, role, capsys):

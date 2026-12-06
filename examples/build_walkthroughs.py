@@ -1,7 +1,7 @@
 """Run the walkthroughs and keep their pictures true.
 
 A walkthrough is ``examples/<name>/WALKTHROUGH.md``: prose plus fenced ``console`` blocks in the recipe format the
-policies use (first line ``# recipe: examples|fixtures|empty``, ``$ agentcad ...`` steps, the output lines each must
+policies use (first line ``# recipe: examples|fixtures|empty``, ``$ maceff-agentcad ...`` steps, the output lines each must
 show, ``# exit N``). One line more is understood here: inside a block,
 
     # image: SRC -> DEST
@@ -20,7 +20,7 @@ Usage: python examples/build_walkthroughs.py [--only NAME ...] [--verify] [--roo
   --images  the folder the pictures live in, <images>/<name>/DEST (default: <repo>/docs/images)
 
 A walkthrough whose engine is not installed (or, for build123d and VoxelCAD, cannot render because PyVista is
-missing) is skipped with the reason, except under --verify with AGENTCAD_DOCS_STRICT=1, where that is an
+missing) is skipped with the reason, except under --verify with MACEFF_AGENTCAD_DOCS_STRICT=1, where that is an
 error; tests/test_repo_docs.py sets it on GitHub Actions. Exit status: 0 all good, 1 a problem, 2 a usage error.
 """
 
@@ -90,7 +90,7 @@ class Walkthrough:
 
 
 def _import_policy():
-    from agentcad import policy
+    from maceff_agentcad import policy
     return policy
 
 
@@ -124,7 +124,7 @@ def parse(name: str, path: Path) -> Walkthrough:
                 image = _image(shown, name, n, line[len(IMAGE_MARK):])
                 if current is None:
                     raise WalkthroughError(f"{shown}:{n}: an image line must come under a step "
-                                           f"(a '$ agentcad ...' line), not before the first")
+                                           f"(a '$ maceff-agentcad ...' line), not before the first")
                 current.images.append(image)
     return Walkthrough(name, path, blocks)
 
@@ -148,7 +148,7 @@ def _image(shown: str, name: str, n: int, spec: str) -> Image:
 
 
 def _engines_named(wt: Walkthrough) -> List[str]:
-    from agentcad.config import find_project
+    from maceff_agentcad.config import find_project
 
     names = set()
     for item in wt.items:
@@ -161,7 +161,7 @@ def _engines_named(wt: Walkthrough) -> List[str]:
 
 
 def missing_engines(wt: Walkthrough) -> List[str]:
-    from agentcad.engines import get_engine
+    from maceff_agentcad.engines import get_engine
 
     return [n for n in _engines_named(wt) if not get_engine(n).available()]
 
@@ -203,8 +203,8 @@ def _in(scratch: Path):
 
 
 def run_cli(argv: List[str]) -> Tuple[int, str, str]:
-    """(exit status, stdout, stderr) of agentcad.cli.main(argv), run in this process."""
-    from agentcad import cli
+    """(exit status, stdout, stderr) of maceff_agentcad.cli.main(argv), run in this process."""
+    from maceff_agentcad import cli
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -223,7 +223,7 @@ def run_steps(wt: Walkthrough, block: Block, scratch: Path) -> List[Tuple[Image,
     produced: List[Tuple[Image, Path]] = []
     with _in(scratch):
         for item in block.items:
-            said = f"{wt.path}:{item.line}: step 'agentcad {' '.join(shlex.quote(a) for a in item.argv)}'"
+            said = f"{wt.path}:{item.line}: step 'maceff_agentcad {' '.join(shlex.quote(a) for a in item.argv)}'"
             rc, out, err = run_cli(item.argv)
             if rc != item.exit:
                 raise WalkthroughError(f"{said} ended with {rc}, the walkthrough says {item.exit}:\n{out}\n{err}")
@@ -266,7 +266,7 @@ def process(wt: Walkthrough, images_root: Path, verify: bool, strict: bool) -> L
         reason = (f"engine {', '.join(absent)} is not installed here" if absent else
                   f"engine {', '.join(unrendered)} renders with PyVista, which is not installed here")
         if verify and strict:
-            return [f"{wt.path}: {reason} (AGENTCAD_DOCS_STRICT=1)"]
+            return [f"{wt.path}: {reason} (MACEFF_AGENTCAD_DOCS_STRICT=1)"]
         print(f"skip {wt.name}: {reason}")
         return []
     problems: List[str] = []
@@ -323,7 +323,7 @@ def main(argv=None) -> int:
     global EXAMPLES
     if args.examples is not None:
         EXAMPLES = args.examples.resolve()
-    strict = os.environ.get("AGENTCAD_DOCS_STRICT") == "1"
+    strict = os.environ.get("MACEFF_AGENTCAD_DOCS_STRICT") == "1"
 
     problems: List[str] = []
     walkthroughs = find(args.root, args.only)

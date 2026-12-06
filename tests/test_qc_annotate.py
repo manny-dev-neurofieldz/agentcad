@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import annotate, cli, qc
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad import annotate, cli, qc
+from maceff_agentcad.engines import get_engine, list_engines
 
 needs_b3d = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
                                 reason="build123d backend not available")
 
 FALLBACK = '''try:
-    from agentcad.annotate import feature, suppress, print_pose
-except ImportError:                       # without agentcad the annotations do nothing
+    from maceff_agentcad.annotate import feature, suppress, print_pose
+except ImportError:                       # without maceff-agentcad the annotations do nothing
     def feature(*args, **kwargs):
         pass
     suppress = print_pose = feature
@@ -69,8 +69,8 @@ def test_a_feature_or_a_pose_is_declared_once():
         annotate.print_pose(up=(1, 0, 0))
 
 
-def test_a_program_runs_unchanged_without_agentcad(monkeypatch):
-    monkeypatch.setitem(sys.modules, "agentcad.annotate", None)        # the import fails, as without agentcad
+def test_a_program_runs_unchanged_without_maceff_agentcad(monkeypatch):
+    monkeypatch.setitem(sys.modules, "maceff_agentcad.annotate", None)        # the import fails, as without maceff-agentcad
     namespace = {}
     exec(compile(FALLBACK + "feature('x', box=(0, 0, 0, 1, 1, 1), kind='wall')\nsuppress('max_wall', why='')\n"
                  "print_pose(up=(1, 0, 0))\nok = True\n", "program.py", "exec"), namespace)
@@ -97,7 +97,7 @@ def test_the_smallest_box_claims_and_suppressions_name_their_reason():
     listed, warned = qc._loosened(ann, lim)
     assert listed[0]["feature"] == "rib" and listed[0]["below"] == 0.9
     assert warned and "without a reason" in warned[0].message
-    from agentcad.findings import Finding
+    from maceff_agentcad.findings import Finding
     overhang = Finding("overhang", "warning", "x", "y", "z", "[qc]", rule="max_overhang")
     wall = Finding("wall", "warning", "x", "y", "z", "[qc]", rule="min_wall")
     kept, suppressed = qc._apply_suppressions([(overhang, [1, 1, 1]), (wall, [1, 1, 1])], ann, 0.05)
@@ -115,7 +115,7 @@ def test_a_pose_matrix_is_a_rotation():
 # --- measurement: bridges and floors ------------------------------------------------------------------
 
 def _b3d():
-    from agentcad.fit import _b3d as load
+    from maceff_agentcad.fit import _b3d as load
     return load()
 
 
@@ -198,7 +198,7 @@ def build(wall=0.4, r=5.0, h=10.0, annotated=True, loosen=False):
 def _project(tmp_path):
     proj = tmp_path / "designs" / "tube"
     proj.mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         '[project]\nname = "tube"\nengine = "build123d"\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\nimage_size = 64\ndefault_views = ["iso"]\n'
         '[qc]\nprinter = "mk4"\n')
@@ -245,7 +245,7 @@ def test_an_annotated_thin_wall_is_an_error_at_its_line_in_the_users_file(tmp_pa
 
 @needs_b3d
 def test_a_build_declares_only_its_own_annotations(tmp_path):
-    from agentcad.engines import build123d_worker
+    from maceff_agentcad.engines import build123d_worker
     annotate.feature("stale", box=(0, 0, 0, 1, 1, 1))                  # left over from an earlier build
     src = tmp_path / "tube.py"
     src.write_text(TUBE)
@@ -379,7 +379,7 @@ def test_a_fix_that_leaves_thin_material_across_the_place_says_look():
 
 @needs_b3d
 def test_an_annotated_program_builds_again_in_process(tmp_path):
-    from agentcad.probe import load_shape
+    from maceff_agentcad.probe import load_shape
     src = tmp_path / "tube.py"
     src.write_text(KNOBBED)
     first, second = load_shape(src), load_shape(src, {"wall": "0.5"})      # a second build declares afresh

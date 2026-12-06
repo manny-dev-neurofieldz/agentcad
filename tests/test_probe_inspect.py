@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
                                 reason="build123d backend not available")
@@ -37,7 +37,7 @@ def bore_block(tmp_path_factory) -> Path:
 @pytest.fixture(scope="module")
 def bore_stl(bore_block, tmp_path_factory) -> Path:
     from build123d import export_stl
-    from agentcad import probe
+    from maceff_agentcad import probe
     path = tmp_path_factory.mktemp("inspect_stl") / "bore_block.stl"
     export_stl(probe.load_shape(bore_block), str(path), tolerance=0.01, angular_tolerance=0.2)
     return path
@@ -49,7 +49,7 @@ def spline_step(bore_block, tmp_path_factory) -> Path:
     mesh-to-solid or a spline export hands over, whose faces no longer say what they were."""
     from build123d import Solid, export_step
     from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
-    from agentcad import probe
+    from maceff_agentcad import probe
     converted = Solid(BRepBuilderAPI_NurbsConvert(probe.load_shape(bore_block).wrapped, True).Shape())
     path = tmp_path_factory.mktemp("inspect_spline") / "bore_block_spline.step"
     export_step(converted, str(path))
@@ -71,7 +71,7 @@ def _write_stl(path, tri):
 # --- census honesty ---------------------------------------------------------------------------
 
 def test_census_note_fires_at_ninety_percent_and_not_below():
-    from agentcad.report import census_hides_analytic
+    from maceff_agentcad.report import census_hides_analytic
     census = {"plane": 0, "cylinder": 0, "cone": 0, "sphere": 0, "torus": 0, "bspline": 9, "other": 1}
     note = census_hides_analytic(census)
     assert note and "9 of 10 faces (90%)" in note and "hides analytic types" in note
@@ -84,7 +84,7 @@ def test_census_note_fires_at_ninety_percent_and_not_below():
 
 
 def test_inventory_says_the_representation_hides_analytic_types(bore_block, spline_step):
-    from agentcad import probe
+    from maceff_agentcad import probe
     original = probe.inventory(probe.load_shape(bore_block))
     assert original["face_census"]["cylinder"] == 1 and original["census_notes"] == []
     converted = probe.inventory(probe.load_shape(spline_step))
@@ -96,7 +96,7 @@ def test_inventory_says_the_representation_hides_analytic_types(bore_block, spli
 def test_inventory_checks_each_solid_of_a_compound(bore_block, spline_step):
     """One analytic solid beside one BSpline solid: 7 of 14 faces overall, 7 of 7 in the second."""
     from build123d import Compound, Location
-    from agentcad import probe
+    from maceff_agentcad import probe
     pair = Compound(children=[probe.load_shape(bore_block),
                               probe.load_shape(spline_step).moved(Location((100, 0, 0)))])
     inv = probe.inventory(pair)
@@ -105,7 +105,7 @@ def test_inventory_checks_each_solid_of_a_compound(bore_block, spline_step):
 
 
 def test_inventory_cli_prints_the_warning_beside_the_zero(spline_step, bore_block, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     cli.main(["probe", "inventory", str(spline_step)])
     out = capsys.readouterr().out
     assert "warning:" in out and "hides analytic types" in out
@@ -117,9 +117,9 @@ def test_inventory_cli_prints_the_warning_beside_the_zero(spline_step, bore_bloc
 
 def test_the_tray_reads_the_engines_own_census(bore_block, spline_step):
     """The metadata the build123d engine measures, not a hand-written one: the converted body warns, the original does not."""
-    from agentcad import probe
-    from agentcad.engines.build123d_worker import _bootstrap, _measure
-    from agentcad.report import feature_effect, render_lines
+    from maceff_agentcad import probe
+    from maceff_agentcad.engines.build123d_worker import _bootstrap, _measure
+    from maceff_agentcad.report import feature_effect, render_lines
     b3d = _bootstrap()
     original = feature_effect(None, _measure(b3d, probe.load_shape(bore_block)))
     converted = feature_effect(None, _measure(b3d, probe.load_shape(spline_step)))
@@ -128,14 +128,14 @@ def test_the_tray_reads_the_engines_own_census(bore_block, spline_step):
 
 
 def test_inventory_refuses_a_mesh_by_name(bore_stl, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     with pytest.raises(SystemExit) as exc:
         cli.main(["probe", "inventory", str(bore_stl)])
     assert exc.value.code == 1 and "probe section and probe rays also read an STL" in capsys.readouterr().err
 
 
 def test_the_tray_warns_when_the_census_hides_analytic_types():
-    from agentcad.report import feature_effect
+    from maceff_agentcad.report import feature_effect
     md = {"volume": 1.0, "counts": {"solids": 1, "faces": 20},
           "face_census": {"plane": 1, "cylinder": 0, "cone": 0, "sphere": 0, "torus": 0, "bspline": 19, "other": 0}}
     rep = feature_effect(None, md)
@@ -147,7 +147,7 @@ def test_the_tray_warns_when_the_census_hides_analytic_types():
 # --- rays -------------------------------------------------------------------------------------
 
 def test_a_line_through_the_bore_is_exact_on_the_brep(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     res = rays.probe_rays(bore_block, [rays.parse_line("-30,0,0:1,0,0")])
     assert res["kind"] == "brep" and res["schema"] == rays.SCHEMA
     line = res["lines"][0]
@@ -161,7 +161,7 @@ def test_a_line_through_the_bore_is_exact_on_the_brep(bore_block):
 
 
 def test_lines_along_the_other_axes_read_the_walls(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     res = rays.probe_rays(bore_block, [rays.parse_line("-10,0,-30:0,0,1"), rays.parse_line("5,-40,0:0,1,0")])
     wall, across = res["lines"]
     assert [(i["kind"], i["length"]) for i in wall["intervals"]] == [("material", pytest.approx(20.0, abs=1e-3))]
@@ -171,20 +171,20 @@ def test_lines_along_the_other_axes_read_the_walls(bore_block):
 
 def test_a_tangent_touch_does_not_open_a_gap(bore_block):
     """The line y=5 only touches the bore at x=5: the part is unbroken along it."""
-    from agentcad import rays
+    from maceff_agentcad import rays
     line = rays.probe_rays(bore_block, [rays.parse_line("-30,5,0:1,0,0")])["lines"][0]
     assert [(i["kind"], i["length"]) for i in line["intervals"]] == [("material", pytest.approx(40.0, abs=1e-3))]
 
 
 def test_a_line_through_a_corner_vertex_is_one_run(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     line = rays.probe_rays(bore_block, [rays.parse_line("-30,-25,-20:1,1,1")])["lines"][0]
     assert [i["kind"] for i in line["intervals"]] == ["material"]
     assert line["intervals"][0]["length"] == pytest.approx(20 * math.sqrt(3), abs=1e-3)
 
 
 def test_a_fan_about_the_bore_axis_reads_the_wall_in_every_direction(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     lines = rays.parse_fan("5,0,0:0,0,1:90", label="F1")
     assert [l["label"] for l in lines] == ["F1@0", "F1@90", "F1@180", "F1@270"]
     res = rays.probe_rays(bore_block, lines)
@@ -199,7 +199,7 @@ def test_a_fan_about_the_bore_axis_reads_the_wall_in_every_direction(bore_block)
 
 
 def test_fan_angles_follow_the_right_hand_rule_and_can_be_partial():
-    from agentcad import rays
+    from maceff_agentcad import rays
     e1, e2 = rays.fan_basis([0, 0, 1])
     assert e1 == pytest.approx([1, 0, 0]) and e2 == pytest.approx([0, 1, 0])
     e1, e2 = rays.fan_basis([1, 0, 0])
@@ -211,7 +211,7 @@ def test_fan_angles_follow_the_right_hand_rule_and_can_be_partial():
 
 
 def test_the_range_is_recorded_and_a_cut_interval_says_so(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     short = rays.probe_rays(bore_block, [rays.parse_line("-30,0,0:1,0,0:15")])["lines"][0]
     assert short["range"] == [0.0, 15.0] and short["range_from"] == "length"
     assert [(i["kind"], round(i["length"], 3)) for i in short["intervals"]] == [("void", 10.0), ("material", 5.0)]
@@ -223,7 +223,7 @@ def test_the_range_is_recorded_and_a_cut_interval_says_so(bore_block):
 
 
 def test_a_line_beyond_the_part_is_one_open_void_and_a_tiny_range_says_so(bore_block, bore_stl):
-    from agentcad import rays
+    from maceff_agentcad import rays
     for source in (bore_block, bore_stl):
         far, tiny = rays.probe_rays(source, [rays.parse_line("-30,50,0:1,0,0:100"), rays.parse_line("-30,0,0:1,0,0:1e-9")])["lines"]
         assert [(i["kind"], i["length"], i["clipped_start"], i["clipped_end"], i["enclosed"]) for i in far["intervals"]] \
@@ -232,7 +232,7 @@ def test_a_line_beyond_the_part_is_one_open_void_and_a_tiny_range_says_so(bore_b
 
 
 def test_a_malformed_line_or_fan_is_a_named_error():
-    from agentcad import rays
+    from maceff_agentcad import rays
     for bad in ("1,2:0,0,1", "1,2,3", "0,0,0:0,0,0", "0,0,0:1,0,0:-3", "0,0,0:1,0,0:x", "a,b,c:1,0,0"):
         with pytest.raises(ValueError, match="line spec"):
             rays.parse_line(bad)
@@ -244,7 +244,7 @@ def test_a_malformed_line_or_fan_is_a_named_error():
 
 
 def test_a_shape_without_a_solid_has_no_inside(tmp_path):
-    from agentcad import rays
+    from maceff_agentcad import rays
     plate = tmp_path / "face.py"
     plate.write_text("from build123d import *\npart = Rectangle(10, 10).face()\n")
     with pytest.raises(ValueError, match="need a solid"):
@@ -255,7 +255,7 @@ def test_rays_read_a_step_file_and_a_spline_body_as_the_program_reads_them(bore_
     """A STEP file is read as a program is, and a body whose every face is a BSpline (where the census cannot
     say what its faces were) still shows its bore to a fan of rays: constant radius, every direction."""
     from build123d import export_step
-    from agentcad import probe, rays
+    from maceff_agentcad import probe, rays
     step = tmp_path / "bore_block.step"
     export_step(probe.load_shape(bore_block), str(step))
     fan = rays.parse_fan("5,0,0:0,0,1:45", label="F")
@@ -273,7 +273,7 @@ def test_the_stl_agrees_with_the_brep_within_the_tessellation(bore_block, bore_s
     """Lines through mesh vertices and along triangle edges (the bore's seam, the rectangle diagonals
     of the end faces at their centre) are where a careless crossing count double-counts, and lines
     lying in a face are on the boundary, which both readings count as material."""
-    from agentcad import rays
+    from maceff_agentcad import rays
     specs = ["-30,0,0:1,0,0", "-10,0,-30:0,0,1", "5,-40,0:0,1,0", "-30,5,0:1,0,0", "-30,-25,-20:1,1,1",
              "-30,-15,-10:1,0,0",     # along an edge of the block
              "-30,-8,10:1,0,0",       # in the top face
@@ -288,8 +288,8 @@ def test_the_stl_agrees_with_the_brep_within_the_tessellation(bore_block, bore_s
 
 
 def test_a_fan_on_the_stl_matches_and_a_flipped_mesh_reads_the_same(bore_block, bore_stl, tmp_path):
-    from agentcad import rays
-    from agentcad.meshmeasure import read_stl
+    from maceff_agentcad import rays
+    from maceff_agentcad.meshmeasure import read_stl
     V, _ = read_stl(bore_stl)
     flipped = _write_stl(tmp_path / "flipped.stl", V.reshape(-1, 3, 3)[:, ::-1, :])   # every triangle wound the other way
     fan = rays.parse_fan("5,0,0:0,0,1:45", label="F")
@@ -306,8 +306,8 @@ def test_a_fan_on_the_stl_matches_and_a_flipped_mesh_reads_the_same(bore_block, 
 def test_an_open_mesh_warns_instead_of_guessing(bore_stl, tmp_path):
     """Remove the top face's triangles: a line down through the hole sees an odd number of crossings."""
     import numpy as np
-    from agentcad import rays
-    from agentcad.meshmeasure import read_stl
+    from maceff_agentcad import rays
+    from maceff_agentcad.meshmeasure import read_stl
     V, _ = read_stl(bore_stl)
     tri = V.reshape(-1, 3, 3)
     keep = ~np.all(np.abs(tri[:, :, 2] - 10.0) < 1e-6, axis=1)               # drop every triangle lying on z=+10
@@ -317,7 +317,7 @@ def test_an_open_mesh_warns_instead_of_guessing(bore_stl, tmp_path):
 
 
 def test_rays_text_names_the_range_and_caps_what_it_prints(bore_block):
-    from agentcad import rays
+    from maceff_agentcad import rays
     res = rays.probe_rays(bore_block, [rays.parse_line("-30,0,0:1,0,0")])
     text = "\n".join(rays.render_rays(res))
     assert "L1: from (-30.000, 0.000, 0.000)" in text and "(bounding box)" in text
@@ -329,19 +329,19 @@ def test_rays_text_names_the_range_and_caps_what_it_prints(bore_block):
 
 
 def test_probe_rays_through_the_cli(bore_block, tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     out = tmp_path / "rays.json"
     cli.main(["probe", "rays", str(bore_block), "--line", "-30,0,0:1,0,0", "--fan", "5,0,0:0,0,1:90", "-o", str(out)])
     text = capsys.readouterr().out
     assert "L1: from" in text and "F1@0: from" in text and "F1@270: from" in text and f"rays.json: {out}" in text
     data = json.loads(out.read_text())
-    assert data["schema"] == "agentcad.probe.rays/1" and [l["label"] for l in data["lines"]] == ["L1", "F1@0", "F1@90", "F1@180", "F1@270"]
+    assert data["schema"] == "maceff_agentcad.probe.rays/1" and [l["label"] for l in data["lines"]] == ["L1", "F1@0", "F1@90", "F1@180", "F1@270"]
     assert data["lines"][0]["intervals"][1]["length"] == pytest.approx(10.0, abs=1e-3)
 
 
 def test_a_coordinate_list_may_begin_with_a_minus_sign_either_way(bore_block, cylinder_stl, capsys):
     """argparse reads a bare -30,0,0:1,0,0 as an option unless the parser says a leading minus is a number."""
-    from agentcad import cli
+    from maceff_agentcad import cli
     outs = []
     for argv in (["--line", "-30,0,0:1,0,0"], ["--line=-30,0,0:1,0,0"]):
         cli.main(["probe", "rays", str(bore_block)] + argv)
@@ -356,7 +356,7 @@ def test_a_coordinate_list_may_begin_with_a_minus_sign_either_way(bore_block, cy
 
 
 def test_probe_rays_reads_a_parameter_override_and_an_stl(bore_block, bore_stl, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     cli.main(["probe", "rays", str(bore_block), "--line=-30,0,0:1,0,0", "-D", "bore=4"])
     assert "void     t   33.0000 ->   37.0000  length    4.0000" in capsys.readouterr().out      # the bore is 4 wide
     cli.main(["probe", "rays", str(bore_stl), "--line=-30,0,0:1,0,0", "-D", "bore=4"])
@@ -365,7 +365,7 @@ def test_probe_rays_reads_a_parameter_override_and_an_stl(bore_block, bore_stl, 
 
 
 def test_probe_rays_names_what_is_missing_or_wrong(bore_block, tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     for argv, code, words in ((["probe", "rays", str(bore_block)], 2, "at least one --line or --fan"),
                               (["probe", "rays", str(bore_block), "--line", "1,2:3"], 2, "line spec"),
                               (["probe", "rays", str(bore_block), "--fan", "0,0,0:0,0,1:0"], 2, "fan spec"),
@@ -378,7 +378,7 @@ def test_probe_rays_names_what_is_missing_or_wrong(bore_block, tmp_path, capsys)
 
 def test_an_empty_mesh_and_a_zero_direction_are_named_errors(tmp_path):
     import numpy as np
-    from agentcad import meshprobe
+    from maceff_agentcad import meshprobe
     empty = _write_stl(tmp_path / "empty.stl", np.empty((0, 3, 3)))
     with pytest.raises(ValueError, match="no triangles"):
         meshprobe.load_mesh(empty)
@@ -398,7 +398,7 @@ def cylinder_stl(tmp_path_factory) -> Path:
 
 
 def test_a_meshed_cylinder_section_is_one_polylined_circle(cylinder_stl):
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     mesh = meshprobe.load_mesh(cylinder_stl)
     rec = probe.mesh_section_plane(mesh, "z=mid")
     assert rec["plane"] == "z=mid" and rec["coordinate"] == pytest.approx(0.0, abs=1e-6) and rec["n_loops"] == 1
@@ -416,7 +416,7 @@ def test_a_mesh_section_through_the_axis_reads_the_profile(cylinder_stl):
     """The plane y=0 contains the cylinder's axis: a rectangle, 10 wide and 20 tall, whose radial extent runs
     from the axis to the wall and whose axial extent is the height. Flat faces cut by many triangles give
     one straight edge each, not a segment per triangle."""
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     mesh = meshprobe.load_mesh(cylinder_stl)
     rec = probe.mesh_section_plane(mesh, "y=0", axis="z")
     loop = rec["loops"][0]
@@ -431,7 +431,7 @@ def test_a_mesh_section_through_the_axis_reads_the_profile(cylinder_stl):
 def test_a_plane_in_the_lowest_and_highest_face_gives_that_face_s_outline(cylinder_stl):
     """A part standing on z=0 and cut at z=0 is cut in its bottom face; the exact kernel gives the outline
     there, and so does the mesh, at either end."""
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     mesh = meshprobe.load_mesh(cylinder_stl)
     for spec in ("z=-10", "z=10"):
         rec = probe.mesh_section_plane(mesh, spec)
@@ -440,7 +440,7 @@ def test_a_plane_in_the_lowest_and_highest_face_gives_that_face_s_outline(cylind
 
 
 def test_mesh_loops_carry_the_keys_of_exact_loops(bore_block, cylinder_stl):
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     exact_plane, _ = probe.parse_plane("z=mid", probe.load_shape(bore_block))
     exact = probe.section_loops(probe.load_shape(bore_block), exact_plane)[0]
     mesh = probe.mesh_section_plane(meshprobe.load_mesh(cylinder_stl), "z=mid")["loops"][0]
@@ -449,7 +449,7 @@ def test_mesh_loops_carry_the_keys_of_exact_loops(bore_block, cylinder_stl):
 
 def test_the_axis_defaults_to_the_middle_of_the_mesh_and_can_be_named(tmp_path):
     from build123d import Cylinder, Pos, export_stl
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     off = tmp_path / "off.stl"
     export_stl(Pos(30, 0, 0) * Cylinder(5, 20), str(off), tolerance=0.01, angular_tolerance=0.2)
     mesh = meshprobe.load_mesh(off)
@@ -461,8 +461,8 @@ def test_the_axis_defaults_to_the_middle_of_the_mesh_and_can_be_named(tmp_path):
 
 def test_a_mesh_with_a_hole_gives_open_chains_and_the_cap_is_printed(cylinder_stl, bore_stl, tmp_path, capsys):
     import numpy as np
-    from agentcad import meshprobe, probe
-    from agentcad.meshmeasure import read_stl
+    from maceff_agentcad import meshprobe, probe
+    from maceff_agentcad.meshmeasure import read_stl
     V, _ = read_stl(cylinder_stl)
     tri = V.reshape(-1, 3, 3)
     keep = ~np.all(np.abs(tri[:, :, 2] - 10.0) < 1e-6, axis=1)                  # no top cap
@@ -477,7 +477,7 @@ def test_a_mesh_with_a_hole_gives_open_chains_and_the_cap_is_printed(cylinder_st
 
 def test_probe_section_of_a_program_prints_what_it_always_did(bore_block, tmp_path, capsys):
     """The exact path is unchanged: the same lines, and a record that is not a mesh record."""
-    from agentcad import cli
+    from maceff_agentcad import cli
     out = tmp_path / "loops.json"
     cli.main(["probe", "section", str(bore_block), "--planes", "z=mid", "y=0", "-o", str(out)])
     lines = capsys.readouterr().out.splitlines()
@@ -488,7 +488,7 @@ def test_probe_section_of_a_program_prints_what_it_always_did(bore_block, tmp_pa
 
 
 def test_probe_section_takes_an_stl_through_the_cli(cylinder_stl, tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     out = tmp_path / "loops.json"
     cli.main(["probe", "section", str(cylinder_stl), "--planes", "z=mid", "y=0", "--axis", "z", "--axis-center", "0,0",
               "-o", str(out)])
@@ -510,7 +510,7 @@ def test_probe_section_takes_an_stl_through_the_cli(cylinder_stl, tmp_path, caps
 
 def test_plane_specs_name_what_is_wrong_and_degenerate_polylines_survive():
     import numpy as np
-    from agentcad import meshprobe, probe
+    from maceff_agentcad import meshprobe, probe
     assert probe.plane_spec("z=mid", (1.0, 2.0, 3.0)) == ("z", 3.0) and probe.plane_spec("X=-4") == ("x", -4.0)
     with pytest.raises(ValueError, match="expected x=|y=|z="):
         probe.plane_spec("q=3")
@@ -542,7 +542,7 @@ def shifted_plate(tmp_path_factory) -> Path:
 
 def test_the_deviation_of_a_known_offset_reads_as_that_offset(shifted_plate):
     """The whole plate 0.5 higher: every sampled point is 0.5 from its twin, so p50, rms and max are all 0.5."""
-    from agentcad import probe
+    from maceff_agentcad import probe
     res = probe.compare(shifted_plate, shifted_plate, defines={"dz": "0.5"})
     for way in ("candidate_to_original", "original_to_candidate"):
         dev = res["deviation"][way]
@@ -553,7 +553,7 @@ def test_the_deviation_of_a_known_offset_reads_as_that_offset(shifted_plate):
 
 def test_rms_agrees_with_an_independent_nearest_neighbour_computation(shifted_plate):
     from scipy.spatial import cKDTree
-    from agentcad import probe
+    from maceff_agentcad import probe
     a = probe.sample_points(shifted_plate)["points"]
     b = probe.sample_points(shifted_plate, defines={"dx": "2.0"})["points"]
     d = cKDTree(a).query(b)[0]
@@ -562,7 +562,7 @@ def test_rms_agrees_with_an_independent_nearest_neighbour_computation(shifted_pl
 
 
 def test_the_worst_five_percent_lie_where_the_hole_moved(shifted_plate):
-    from agentcad import probe
+    from maceff_agentcad import probe
     res = probe.compare(shifted_plate, shifted_plate, defines={"dx": "2.0"})
     for way in ("candidate_to_original", "original_to_candidate"):
         dev = res["deviation"][way]
@@ -579,7 +579,7 @@ def test_the_worst_five_percent_lie_where_the_hole_moved(shifted_plate):
 
 
 def test_identical_parts_have_no_worst_region(shifted_plate):
-    from agentcad import probe
+    from maceff_agentcad import probe
     dev = probe.compare(shifted_plate, shifted_plate)["deviation"]["candidate_to_original"]
     assert dev["rms"] == pytest.approx(0.0, abs=1e-12)
     assert dev["worst5"]["n"] == 0 and "no deviation above zero" in dev["worst5"]["note"]
@@ -587,7 +587,7 @@ def test_identical_parts_have_no_worst_region(shifted_plate):
 
 def test_each_window_gets_a_zoomed_overlay(shifted_plate, tmp_path, monkeypatch):
     import matplotlib.figure as mf
-    from agentcad import probe
+    from maceff_agentcad import probe
     limits = []
     real = mf.Figure.savefig
 
@@ -616,7 +616,7 @@ def test_each_window_gets_a_zoomed_overlay(shifted_plate, tmp_path, monkeypatch)
 
 
 def test_compare_prints_the_detail_and_writes_it(shifted_plate, tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     out = tmp_path / "cmp"
     cli.main(["compare", str(shifted_plate), str(shifted_plate), "--planes", "z=mid", "--window", "hole=-14,-4,-4,4",
               "-D", "dx=2.0", "-o", str(out)])
@@ -634,7 +634,7 @@ def test_compare_prints_the_detail_and_writes_it(shifted_plate, tmp_path, capsys
 def test_overlays_draw_whole_circles_and_the_right_half_of_a_half_circle(tmp_path):
     """The curve points behind the overlays and the window distances: a full circle whose start sits a hair
     below its end must still be drawn round, and an arc must run the way the part is, whichever way its edge points."""
-    from agentcad import probe
+    from maceff_agentcad import probe
     program = tmp_path / "shapes.py"
     program.write_text(
         "from build123d import *\n"
@@ -696,7 +696,7 @@ def knob_part(tmp_path_factory) -> Path:
 
 
 def test_a_sweep_flags_the_dead_and_the_saturated_knob(knob_part):
-    from agentcad import knobs
+    from maceff_agentcad import knobs
     res = knobs.knob_sweep(knob_part, ["width=2", "height=1", "label=1", "lip=1"])
     assert res["schema"] == knobs.SCHEMA and res["runs"] == 9                        # one base and two per knob
     by = {k["name"]: k for k in res["knobs"]}
@@ -713,7 +713,7 @@ def test_a_sweep_flags_the_dead_and_the_saturated_knob(knob_part):
 
 
 def test_a_sweep_is_bounded_and_reads_overrides_and_percentages(knob_part):
-    from agentcad import knobs
+    from maceff_agentcad import knobs
     res = knobs.knob_sweep(knob_part, ["width=10%", "count=2"], defines={"width": "30"})
     assert res["runs"] == 5 and res["defines"] == {"width": "30"}
     width, count = res["knobs"]
@@ -723,7 +723,7 @@ def test_a_sweep_is_bounded_and_reads_overrides_and_percentages(knob_part):
 
 
 def test_a_side_that_does_not_build_is_named_not_hidden(tmp_path):
-    from agentcad import knobs
+    from maceff_agentcad import knobs
     program = tmp_path / "limit.py"
     program.write_text("from build123d import *\n\ndef build(r=5.0):\n    if r <= 0:\n        raise ValueError('radius must be positive')\n"
                        "    return Cylinder(r, 10)\n")
@@ -739,7 +739,7 @@ def test_a_side_that_does_not_build_is_named_not_hidden(tmp_path):
 
 
 def test_a_sweep_names_what_it_cannot_run(knob_part, tmp_path):
-    from agentcad import knobs
+    from maceff_agentcad import knobs
     for knob_args, words in ((["nope=1"], "no parameter 'nope'"), (["width"], "knob spec"), (["width=0"], "above 0"), (["=3"], "knob spec"),
                              (["width=x"], "not a number"), ([], "at least one"), (["width=1", "width=2"], "given twice"),
                              (["count=0.5"], "whole number")):
@@ -767,7 +767,7 @@ def test_a_sweep_names_what_it_cannot_run(knob_part, tmp_path):
 
 
 def test_probe_knobs_through_the_cli(knob_part, tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     out = tmp_path / "knobs.json"
     cli.main(["probe", "knobs", str(knob_part), "--knob", "width=2", "--knob", "label=1", "--knob", "lip=1", "-o", str(out)])
     text = capsys.readouterr().out
@@ -795,7 +795,7 @@ def test_equal_deviations_are_never_split_by_sort_order():
     """Three holes that each moved 0.2 are three clusters, even when 5% of the points is fewer than
     the points at 0.2 (the cut once fell inside the tie and dropped a hole)."""
     import numpy as np
-    from agentcad.probe import worst_region
+    from maceff_agentcad.probe import worst_region
     rng = np.random.default_rng(1)
     flat = rng.uniform([-30, -10, -3], [30, 10, 3], size=(900, 3))
     holes = np.concatenate([np.c_[np.full(40, x), rng.uniform(-2, 2, 40), rng.uniform(-3, 3, 40)] for x in (-15, 0, 15)])

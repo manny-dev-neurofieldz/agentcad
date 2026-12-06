@@ -1,6 +1,6 @@
 """Policies ship with each capability: the reader, the contract and the lints.
 
-Parity: agentcad's reader extracts exactly what a reference reader of the same
+Parity: maceff-agentcad's reader extracts exactly what a reference reader of the same
 format extracts from the same files (goldens and frozen copies of the texts they
 were generated from, in ``tests/data/policy_golden/``).
 Contract: every leaf command is governed by exactly one policy, and a policy
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import cli, policy as pol
+from maceff_agentcad import cli, policy as pol
 
 DATA = Path(__file__).resolve().parent / "data"
 GOLDENS = json.loads((DATA / "policy_golden" / "goldens.json").read_text())
@@ -101,7 +101,7 @@ def test_every_command_is_governed_by_a_policy():
 
 def test_a_practice_policy_governs_no_command():
     assert pol.Policy("x", "", {"Commands": "none"}).commands == []
-    assert pol.Policy("x", "", {"Commands": "agentcad fit, agentcad gcode view"}).commands == [("fit",), ("gcode", "view")]
+    assert pol.Policy("x", "", {"Commands": "maceff_agentcad fit, maceff_agentcad gcode view"}).commands == [("fit",), ("gcode", "view")]
     practice = [p.name for p in pol.all_policies() if p.header.get("Commands", "").strip().lower() == "none"]
     assert practice, "the practice policies ship too"
 
@@ -159,7 +159,7 @@ POLICIES = [p.name for p in pol.all_policies()]
 
 
 def test_the_package_ships_policies():
-    assert {"agentcad-policies", "agentcad-session", "agentcad-gcode"} <= set(POLICIES)
+    assert {"maceff-agentcad-policies", "maceff-agentcad-session", "maceff-agentcad-gcode"} <= set(POLICIES)
 
 
 @pytest.mark.parametrize("name", POLICIES)
@@ -188,7 +188,7 @@ def test_policy_lints(name):
 
 # --- the enabling pattern --------------------------------------------------------------
 
-#: Policies not yet written in the enabling pattern (agentcad-policies, section 2.2). This list only shrinks: a
+#: Policies not yet written in the enabling pattern (maceff-agentcad-policies, section 2.2). This list only shrinks: a
 #: policy upgraded while still listed fails below, so the list cannot hide a policy that is done.
 NOT_YET_UPGRADED = set()
 UPGRADED = [n for n in POLICIES if n not in NOT_YET_UPGRADED]
@@ -204,7 +204,7 @@ def test_the_not_yet_upgraded_list_names_only_policies_that_exist_and_are_not_up
     assert NOT_YET_UPGRADED <= set(POLICIES), f"no such policy: {sorted(NOT_YET_UPGRADED - set(POLICIES))}"
     done = [n for n in NOT_YET_UPGRADED if f"## {pol.REACHING}" in pol.get_policy(n).text]
     assert not done, f"upgraded, so remove them from NOT_YET_UPGRADED: {sorted(done)}"
-    assert {"agentcad-policies", "agentcad-engines", "agentcad-start"} <= set(UPGRADED)
+    assert {"maceff-agentcad-policies", "maceff-agentcad-engines", "maceff-agentcad-start"} <= set(UPGRADED)
 
 
 @pytest.mark.parametrize("name", UPGRADED)
@@ -224,7 +224,7 @@ def test_an_upgraded_policy_says_when_to_reach_for_it_then_recipes_then_constrai
     _, lines = pol.section(p.text, headings[at + 1][0])
     items = [line for line in lines if line.startswith("- ")]
     assert items, "the constraints are a list"
-    unprobed = [line for line in items if "`agentcad " not in line and "tests/" not in line]
+    unprobed = [line for line in items if "`maceff_agentcad " not in line and "tests/" not in line]
     assert not unprobed, f"each constraint names the command or test that probes it: {unprobed}"
 
 
@@ -240,12 +240,12 @@ def test_a_diagram_in_a_policy_is_a_mermaid_kind_a_code_host_renders(name):
 def test_policy_list_names_each_policy_with_the_map_by_goal_first(capsys):
     cli.main(["policy", "list"])
     out = capsys.readouterr().out
-    for name in ("agentcad-policies", "agentcad-session", "agentcad-gcode"):
+    for name in ("maceff-agentcad-policies", "maceff-agentcad-session", "maceff-agentcad-gcode"):
         assert name in out
-    assert out.split()[0] == "agentcad-start", "an arriving agent reads the map by goal first"
+    assert out.split()[0] == "maceff-agentcad-start", "an arriving agent reads the map by goal first"
     cli.main(["policy", "list", "--json"])
     records = json.loads(capsys.readouterr().out)
-    assert any("agentcad session iterate" in r["commands"] for r in records)
+    assert any("maceff_agentcad session iterate" in r["commands"] for r in records)
 
 
 def test_policy_navigate_and_read(capsys):

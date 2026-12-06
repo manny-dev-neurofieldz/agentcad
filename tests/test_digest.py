@@ -10,7 +10,7 @@ import re
 
 import pytest
 
-from agentcad.hosts import digest
+from maceff_agentcad.hosts import digest
 
 RFC2617 = dict(user="Mufasa", password="Circle Of Life", realm="testrealm@host.com",
                nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", uri="/dir/index.html", cnonce="0a4f113b",

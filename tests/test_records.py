@@ -1,4 +1,4 @@
-"""Part, job and fit records: the structured fields, read and checked (``agentcad records check``)."""
+"""Part, job and fit records: the structured fields, read and checked (``maceff_agentcad records check``)."""
 
 import json
 import shutil
@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import records
-from agentcad.cli import main
+from maceff_agentcad import records
+from maceff_agentcad.cli import main
 
 LIBRARY = Path(__file__).parent / "data" / "records_library"
 
@@ -27,7 +27,7 @@ def _edit(path: Path, old: str, new: str) -> None:
 
 
 def _cli(argv):
-    """The exit status of an agentcad command line (main exits only on a failure)."""
+    """The exit status of an maceff-agentcad command line (main exits only on a failure)."""
     try:
         return main(argv) or 0
     except SystemExit as e:
@@ -220,7 +220,7 @@ def test_check_exits_zero_with_warnings_only(library, capsys):
 def test_check_json_is_the_whole_reading(capsys):
     assert _cli(["records", "check", str(LIBRARY), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["schema"] == "agentcad.records/1"
+    assert data["schema"] == "maceff_agentcad.records/1"
     assert data["counts"] == {"parts": 2, "jobs": 5, "fits": 3, "catalog_only": 1, "errors": 0, "warnings": 0}
     assert data["references_checked"] is True
     assert {j["slug"] for j in data["jobs"] if j["verdict"] == "pending"} == {"2026-02-01_mk4_pla_clip"}

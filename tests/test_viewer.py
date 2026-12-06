@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-import agentcad
-from agentcad.config import ProjectConfig
-from agentcad.engines import list_engines
-from agentcad.output import DesignProject
-from agentcad.viewer import _scan_versioned_files, regenerate_from_project_dir, version_pattern
+import maceff_agentcad
+from maceff_agentcad.config import ProjectConfig
+from maceff_agentcad.engines import list_engines
+from maceff_agentcad.output import DesignProject
+from maceff_agentcad.viewer import _scan_versioned_files, regenerate_from_project_dir, version_pattern
 
 
 def test_version_pattern_is_built_from_given_extensions():
@@ -31,7 +31,7 @@ def test_scan_only_matches_requested_extension(tmp_path):
 
 
 def test_save_source_requires_an_extension(tmp_path):
-    from agentcad.config import OutputConfig
+    from maceff_agentcad.config import OutputConfig
     project = DesignProject("p", OutputConfig(base_dir=str(tmp_path), sub_dir="d"))
     variant = project.add_variant("v1")
     with pytest.raises(ValueError):
@@ -49,7 +49,7 @@ def test_regenerate_uses_the_project_engine_for_sources(tmp_path):
     (proj / "source").mkdir(parents=True)
     (proj / "renders").mkdir()
     (proj / "exports").mkdir()
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "regen"\nengine = "voxelcad"\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n'
     )
@@ -58,7 +58,7 @@ def test_regenerate_uses_the_project_engine_for_sources(tmp_path):
     (proj / "renders" / "regen_v1_iso.png").write_bytes(b"\x89PNG")
     (proj / "exports" / "regen_v1.stl").write_bytes(b"\0" * 84)
 
-    html_path = regenerate_from_project_dir(proj, cfg=ProjectConfig.load(proj / "agentcad.toml"))
+    html_path = regenerate_from_project_dir(proj, cfg=ProjectConfig.load(proj / "maceff-agentcad.toml"))
     html = html_path.read_text()
     assert "v1 (latest)" in html
     assert "language-python" in html
@@ -68,7 +68,7 @@ def test_regenerate_uses_the_project_engine_for_sources(tmp_path):
 
 def test_no_scad_literal_outside_the_openscad_engine():
     """The only module allowed to know about `.scad` is the OpenSCAD engine."""
-    root = Path(agentcad.__file__).parent
+    root = Path(maceff_agentcad.__file__).parent
     offenders = []
     for path in root.rglob("*.py"):
         if path.name == "openscad.py" and path.parent.name == "engines":
@@ -82,8 +82,8 @@ def test_no_scad_literal_outside_the_openscad_engine():
 # --- assembly meshes, the embed cap, the artifact fragment, camera presets ---
 
 def _project_with_meshes(tmp_path, sizes):
-    from agentcad.config import OutputConfig
-    from agentcad.output import DesignProject
+    from maceff_agentcad.config import OutputConfig
+    from maceff_agentcad.output import DesignProject
     proj = DesignProject("asm", OutputConfig(base_dir=tmp_path, sub_dir="designs"))
     proj.setup()
     v = proj.add_variant("v1 (latest)")
@@ -97,7 +97,7 @@ def _project_with_meshes(tmp_path, sizes):
 
 
 def test_a_variant_with_several_meshes_gets_one_block_per_part(tmp_path):
-    from agentcad.viewer import generate_html
+    from maceff_agentcad.viewer import generate_html
     html = generate_html(_project_with_meshes(tmp_path, [50, 50, 50]))
     assert html.count('class="mesh-data"') == 3
     assert 'data-name="part1"' in html and "Download part2 x3" in html
@@ -106,7 +106,7 @@ def test_a_variant_with_several_meshes_gets_one_block_per_part(tmp_path):
 
 
 def test_meshes_over_the_embed_cap_are_linked_with_a_badge(tmp_path):
-    from agentcad.viewer import generate_html
+    from maceff_agentcad.viewer import generate_html
     proj = _project_with_meshes(tmp_path, [4000, 4000])
     small = generate_html(proj, embed_mb=1.0)
     assert 'class="mesh-badge"' not in small and small.count("data-src=") == 0
@@ -117,7 +117,7 @@ def test_meshes_over_the_embed_cap_are_linked_with_a_badge(tmp_path):
 
 
 def test_artifact_fragment_has_no_document_shell_and_inlines_every_mesh(tmp_path):
-    from agentcad.viewer import write_artifact
+    from maceff_agentcad.viewer import write_artifact
     proj = _project_with_meshes(tmp_path, [50])
     older = proj.add_variant("v0")
     older.add_mesh("old", proj.exports_dir / "part0_v1.stl")
@@ -135,8 +135,8 @@ def test_artifact_fragment_has_no_document_shell_and_inlines_every_mesh(tmp_path
 
 
 def test_bottom_and_left_presets_look_where_they_say():
-    from agentcad.camera import MULTI_VIEW_DEFAULT, STANDARD_PRESETS
-    from agentcad.config import OutputConfig
+    from maceff_agentcad.camera import MULTI_VIEW_DEFAULT, STANDARD_PRESETS
+    from maceff_agentcad.config import OutputConfig
     assert STANDARD_PRESETS["bottom"].eye[2] < -0.99 and STANDARD_PRESETS["bottom"].orthographic
     assert STANDARD_PRESETS["left"].eye[0] < -0.99
     assert STANDARD_PRESETS["top"].eye[2] > 0.99
@@ -149,7 +149,7 @@ def _example_project(root: Path, name: str, engine: str = "openscad", with_rende
     d = root / name
     (d / "renders").mkdir(parents=True)
     (d / "_work").mkdir()
-    (d / "agentcad.toml").write_text(f'[project]\nname = "{name}"\nengine = "{engine}"\ndescription = "a {name}"\n')
+    (d / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\nengine = "{engine}"\ndescription = "a {name}"\n')
     (d / "index.html").write_text(f'<html><body><img src="renders/{name}_v1_iso.png"></body></html>')
     if with_render:
         (d / "renders" / f"{name}_v1_iso.png").write_bytes(b"\x89PNG")
@@ -160,7 +160,7 @@ def _example_project(root: Path, name: str, engine: str = "openscad", with_rende
 
 
 def test_gallery_build_copies_viewers_and_check_passes(tmp_path):
-    from agentcad.gallery import build, check
+    from maceff_agentcad.gallery import build, check
     a = _example_project(tmp_path / "ex", "alpha")
     b = _example_project(tmp_path / "ex", "beta", engine="build123d")
     page = build([a, b], tmp_path / "site", title="test gallery")
@@ -172,7 +172,7 @@ def test_gallery_build_copies_viewers_and_check_passes(tmp_path):
 
 
 def test_gallery_check_names_a_missing_thumbnail_and_an_absolute_link(tmp_path):
-    from agentcad.gallery import build, check
+    from maceff_agentcad.gallery import build, check
     a = _example_project(tmp_path / "ex", "alpha")
     build([a], tmp_path / "site")
     (tmp_path / "site" / "alpha" / "renders" / "alpha_v1_iso.png").unlink()
@@ -184,7 +184,7 @@ def test_gallery_check_names_a_missing_thumbnail_and_an_absolute_link(tmp_path):
 
 
 def test_gallery_budget_skips_a_project_that_does_not_fit(tmp_path):
-    from agentcad.gallery import build
+    from maceff_agentcad.gallery import build
     big = _example_project(tmp_path / "ex", "big")
     (big / "renders" / "big_v1_iso.png").write_bytes(b"\x00" * 3_000_000)
     small = _example_project(tmp_path / "ex", "small")
@@ -196,11 +196,11 @@ def test_gallery_budget_skips_a_project_that_does_not_fit(tmp_path):
 
 @pytest.mark.parametrize("setting,expect_warning", [("", True), ("[engine.build123d]\nexpected_solids = 3\n", False)])
 def test_a_regenerated_viewer_judges_the_stored_measurements_by_the_project_rules(tmp_path, setting, expect_warning):
-    """agentcad viewer re-judges what session.json measured against the project's settings now."""
+    """maceff_agentcad viewer re-judges what session.json measured against the project's settings now."""
     proj = tmp_path / "designs" / "regen"
     for sub in ("source", "renders", "_work"):
         (proj / sub).mkdir(parents=True)
-    (proj / "agentcad.toml").write_text(
+    (proj / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "regen"\nengine = "build123d"\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n{setting}')
     (proj / "source" / "regen_v1.py").write_text("part = None\n")
@@ -208,7 +208,7 @@ def test_a_regenerated_viewer_judges_the_stored_measurements_by_the_project_rule
     (proj / "_work" / "session.json").write_text(json.dumps({"schema": 2, "iterations": [
         {"number": 1, "timestamp": "t", "metadata": {"volume": 1.0, "counts": {"solids": 3}}, "source_hash": "h",
          "report": {"lines": [], "warnings": ["stale words from an older rule"], "deltas": {}, "changed": None}}]}))
-    html = regenerate_from_project_dir(proj, cfg=ProjectConfig.load(proj / "agentcad.toml")).read_text()
+    html = regenerate_from_project_dir(proj, cfg=ProjectConfig.load(proj / "maceff-agentcad.toml")).read_text()
     assert "stale words from an older rule" not in html
     assert ("solids 3 != expected 1" in html) is expect_warning
     assert ("Tray: no warnings" in html) is not expect_warning

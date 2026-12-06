@@ -1,6 +1,6 @@
 """Support contact from the toolpaths: a part printed over a support block, three thin layers up."""
 import pytest
-from agentcad.gcode import model as gm, supports as sp
+from maceff_agentcad.gcode import model as gm, supports as sp
 
 
 def _layer(z, body):
@@ -42,7 +42,7 @@ def test_cli_reads_the_contact_distance_from_the_file(tmp_path):
     f = tmp_path / "ledge.gcode"
     f.write_text(TEXT + "; prusaslicer_config = begin\n; support_material_contact_distance = 0.25\n"
                         "; prusaslicer_config = end\n")
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "supports", str(f), "--min-area", "0", "--json"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert [b["object"] for b in json.loads(r.stdout)] == ["ledge.stl"]
@@ -54,7 +54,7 @@ def test_cli_reads_the_contact_distance_from_the_file(tmp_path):
 def test_bands_map_into_the_object_frame_only_with_a_placement(tmp_path):
     import json
     p = tmp_path / "plate.placement.json"
-    p.write_text(json.dumps({"schema": "agentcad.placement/1", "objects": [
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": [
         {"name": "ledge.stl", "stl": "ledge.stl", "instances": [{"label": "ledge.stl", "bed_offset": [100, 50, 0]}]}]}))
     placement = sp.load_placement(p)
     band = sp.Band("ledge.stl", (1, 1), (0.3, 0.3), (101.0, 52.0), (105.0, 53.0), 2.0, 4)
@@ -70,14 +70,14 @@ def test_cli_placement_prints_the_stl_frame_or_says_unknown(tmp_path):
     f = tmp_path / "ledge.gcode"
     f.write_text(TEXT)
     p = tmp_path / "plate.placement.json"
-    p.write_text(json.dumps({"schema": "agentcad.placement/1", "objects": [
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": [
         {"name": "ledge.stl", "stl": "ledge.stl", "instances": [{"label": "ledge.stl", "bed_offset": [0, 0, 0]}]}]}))
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "supports", str(f), "--contact-distance", "0.25", "--min-area", "0",
                               "--placement", str(p)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "in its STL frame: x 10.0..10.2, y 0.8..1.5" in r.stdout          # zero offset: STL frame = bed frame
-    p.write_text(json.dumps({"schema": "agentcad.placement/1", "objects": []}))
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": []}))
     r = subprocess.run(run + ["gcode", "supports", str(f), "--contact-distance", "0.25", "--min-area", "0",
                               "--placement", str(p)], capture_output=True, text=True)
     assert "placement unknown" in r.stdout
@@ -106,9 +106,9 @@ def test_cli_reports_a_cavity_contact_as_an_error(tmp_path):
     f = tmp_path / "ledge.gcode"
     f.write_text(TEXT)
     p = tmp_path / "plate.placement.json"
-    p.write_text(json.dumps({"schema": "agentcad.placement/1", "objects": [
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": [
         {"name": "ledge.stl", "stl": "ledge.stl", "instances": [{"label": "ledge.stl", "bed_offset": [0, 0, 0]}]}]}))
-    run = [sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())"]
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
     r = subprocess.run(run + ["gcode", "supports", str(f), "--contact-distance", "0.25", "--min-area", "0",
                               "--placement", str(p)], capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
@@ -129,17 +129,17 @@ def _ledge_plate(tmp_path, tube_center):
     f = tmp_path / "ledge.gcode"
     f.write_text(TEXT)
     p = tmp_path / "plate.placement.json"
-    p.write_text(json.dumps({"schema": "agentcad.placement/1", "objects": [
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/1", "objects": [
         {"name": "ledge.stl", "stl": "ledge.stl", "instances": [{"label": "ledge.stl", "bed_offset": [0, 0, 0]}]}]}))
     return f, p
 
 
 def _supports(*words, without=()):
-    """``agentcad gcode supports`` in a fresh process; ``without`` names modules it cannot import."""
+    """``maceff_agentcad gcode supports`` in a fresh process; ``without`` names modules it cannot import."""
     import subprocess
     import sys
     run = [sys.executable, "-c", "import sys; sys.modules.update(dict.fromkeys(sys.argv[1].split(',') if sys.argv[1] "
-                                 "else [])); from agentcad.cli import main; sys.argv[1:2] = []; sys.exit(main())",
+                                 "else [])); from maceff_agentcad.cli import main; sys.argv[1:2] = []; sys.exit(main())",
            ",".join(without)]
     return subprocess.run(run + ["gcode", "supports", *map(str, words), "--contact-distance", "0.25",
                                  "--min-area", "0"], capture_output=True, text=True)
@@ -202,7 +202,7 @@ def test_without_pyvista_png_is_refused_before_any_output_as_a_usage_error(tmp_p
 def _cli(*argv):
     import subprocess
     import sys
-    return subprocess.run([sys.executable, "-c", "import sys; from agentcad.cli import main; sys.exit(main())",
+    return subprocess.run([sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())",
                            *map(str, argv)], capture_output=True, text=True)
 
 
@@ -262,7 +262,7 @@ def test_a_placed_stl_that_cannot_be_read_is_a_reason_no_region_was_checked_not_
 def test_the_picture_draws_the_bands_of_a_part_whose_stl_could_not_be_read_and_skips_the_part(tmp_path, monkeypatch):
     import pytest
     pv = pytest.importorskip("pyvista")
-    from agentcad import cli
+    from maceff_agentcad import cli
     f, p = _ledge_plate(tmp_path, (10.0, 1.0))
     bands = sp.find_contacts(gm.parse(TEXT), contact_distance=0.25)
     drawn = []
@@ -289,7 +289,7 @@ def test_the_picture_draws_the_bands_of_a_part_whose_stl_could_not_be_read_and_s
 def test_the_picture_reads_no_stl_the_judging_already_read(tmp_path, monkeypatch):
     import pytest
     pv = pytest.importorskip("pyvista")
-    from agentcad import cli
+    from maceff_agentcad import cli
     f, p = _ledge_plate(tmp_path, (10.0, 1.0))
     bands = sp.find_contacts(gm.parse(TEXT), contact_distance=0.25)
     stl = str(tmp_path / "ledge.stl")
@@ -316,7 +316,7 @@ def test_the_picture_colours_each_band_by_the_region_already_judged_and_judges_n
     otherwise (here, nothing is walled in: the tube is far from the contact)."""
     import pytest
     pv = pytest.importorskip("pyvista")
-    from agentcad import cli
+    from maceff_agentcad import cli
     f, p = _ledge_plate(tmp_path, (60.0, 60.0))         # the contact sits on nothing the rays can wall in
     bands = sp.find_contacts(gm.parse(TEXT), contact_distance=0.25)
     colours = []
@@ -349,7 +349,7 @@ def test_each_band_is_coloured_by_its_own_region_and_one_not_checked_is_grey(tmp
     band whose region was not checked is drawn grey, not green: the picture says no more than the text does."""
     import dataclasses
     pv = pytest.importorskip("pyvista")
-    from agentcad import cli
+    from maceff_agentcad import cli
     f, p = _ledge_plate(tmp_path, (60.0, 60.0))
     band = sp.find_contacts(gm.parse(TEXT), contact_distance=0.25)[0]
     bands = [band, dataclasses.replace(band), dataclasses.replace(band)]

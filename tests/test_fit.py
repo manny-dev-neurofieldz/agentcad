@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
                                 reason="build123d backend not available")
@@ -21,7 +21,7 @@ def box(tmp_path) -> Path:
 
 
 def test_overlap_volume_and_clearance_are_measured(box):
-    from agentcad import fit
+    from maceff_agentcad import fit
     touching = fit.fit(box, box, offset=(10, 0, 0))
     assert touching["interference_mm3"] == pytest.approx(0.0, abs=1e-6)
     assert touching["clearance_mm"] == pytest.approx(0.0, abs=1e-6)
@@ -32,14 +32,14 @@ def test_overlap_volume_and_clearance_are_measured(box):
 
 
 def test_windows_read_the_gap_where_it_is(box):
-    from agentcad import fit
+    from maceff_agentcad import fit
     res = fit.fit(box, box, offset=(11, 0, 0), windows={"gap": [4, -6, -6, 7, 6, 6], "far": [-6, -6, -6, -4, 6, 6]})
     assert res["windows"]["gap"]["min_mm"] == pytest.approx(1.0, abs=0.05)
     assert "note" in res["windows"]["far"]          # only one body has surface there
 
 
 def test_insertion_sweep_goes_from_clear_to_full_overlap(box):
-    from agentcad import fit
+    from maceff_agentcad import fit
     res = fit.fit(box, box, offset=(0, 0, 0), sweep_axis="x", sweep_travel=10.0)
     rows = res["insertion"]
     assert rows[0]["offset_mm"] == 10.0 and rows[0]["interference_mm3"] == pytest.approx(0.0, abs=1e-6)
@@ -49,7 +49,7 @@ def test_insertion_sweep_goes_from_clear_to_full_overlap(box):
 
 def test_build123d_sources_are_fitted_in_the_assembly_frame_by_default(tmp_path):
     """A build() that takes print_orient gets False unless the caller says otherwise."""
-    from agentcad import fit
+    from maceff_agentcad import fit
     src = tmp_path / "oriented.py"
     src.write_text("from build123d import *\n\ndef build(size=10.0, print_orient=True):\n"
                    "    p = Box(size, size, size)\n    return Pos(0, 0, 100) * p if print_orient else p\n")
@@ -65,7 +65,7 @@ PLATE = "from build123d import *\n\ndef build():\n    return Box(100.0, 100.0, 2
 def test_a_window_in_the_middle_of_a_flat_face_still_sees_surface(tmp_path):
     """Tessellation puts a plane's vertices at its corners; a window in the middle of two
     facing plates must still read the gap (the FS-4DA ears window read empty on one side)."""
-    from agentcad import fit
+    from maceff_agentcad import fit
     p = tmp_path / "plate.py"
     p.write_text(PLATE)
     res = fit.fit(p, p, offset=(0, 0, 3.0), windows={"mid": [-5, -5, -2, 5, 5, 5]})
@@ -75,14 +75,14 @@ def test_a_window_in_the_middle_of_a_flat_face_still_sees_surface(tmp_path):
 
 def test_mates_are_checked_only_for_their_counterpart(tmp_path, monkeypatch, capsys):
     """A [mates] table lists every pair of a project; fit on one pair reads only that pair's windows."""
-    from agentcad import cli
+    from maceff_agentcad import cli
     p = tmp_path / "plate.py"
     p.write_text("from build123d import *\n\ndef build(part='base'):\n    return Box(100.0, 100.0, 2.0)\n")
-    (tmp_path / "agentcad.toml").write_text(
+    (tmp_path / "maceff-agentcad.toml").write_text(
         '[mates.lid_on_base]\nwindow = [-5, -5, -2, 5, 5, 5]\nparts = ["base", "lid"]\n'
         '[mates.foot_on_base]\nwindow = [-5, -5, -2, 5, 5, 5]\ncounterpart = "foot"\n'
         '[mates.lid_on_foot]\nwindow = [-5, -5, -2, 5, 5, 5]\nparts = ["foot", "lid"]\n')
-    monkeypatch.setattr("sys.argv", ["agentcad", "fit", str(p), str(p), "--offset", "0,0,3",
+    monkeypatch.setattr("sys.argv", ["maceff_agentcad", "fit", str(p), str(p), "--offset", "0,0,3",
                                      "--a-define", "part=base", "--b-define", "part=lid", "--mates-from", str(tmp_path)])
     try:
         cli.main()
@@ -94,7 +94,7 @@ def test_mates_are_checked_only_for_their_counterpart(tmp_path, monkeypatch, cap
 
 def test_pose_matrix_moves_a_body_by_a_rigid_transform():
     pytest.importorskip("build123d")
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     b3d = fitmod._b3d()
     box = b3d.Box(2, 4, 6)                         # centred at the origin
     quarter_turn_and_shift = [[0, -1, 0, 10], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
@@ -106,7 +106,7 @@ def test_pose_matrix_moves_a_body_by_a_rigid_transform():
 
 def test_map_and_offset_spin_pose_a_body_identically():
     pytest.importorskip("build123d")
-    from agentcad import fit as fitmod, mates
+    from maceff_agentcad import fit as fitmod, mates
     box = fitmod._b3d().Box(2, 4, 6)
     old = fitmod.pose(box, (5, 1, 0), 30, "z").bounding_box()
     new = fitmod.pose_matrix(box, mates.map_transform("z", 30, (5, 1, 0))).bounding_box()
@@ -115,7 +115,7 @@ def test_map_and_offset_spin_pose_a_body_identically():
 
 
 def test_judge_windows_fails_below_nominal_and_never_passes_an_unmeasured_window():
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     results = {"tight": {"min_mm": 0.05}, "ok": {"min_mm": 0.19}, "empty": {"note": "one side has no surface"}}
     v = fitmod.judge_windows(results, {"tight": (0.2, None), "ok": (0.2, None), "empty": (0.2, 0.1),
                                        "undeclared": (None, None)})
@@ -133,8 +133,8 @@ def test_fit_cli_with_output_dir_step_and_sweep_steps(tmp_path, monkeypatch, cap
     a.write_text("from build123d import Box\npart = Box(10, 10, 2)\n")
     b.write_text("from build123d import Box\npart = Box(4, 4, 2)\n")
     out = tmp_path / "out"
-    from agentcad import cli
-    monkeypatch.setattr("agentcad.fit._render_pair", lambda a, b, d: {})   # renders are not under test here
+    from maceff_agentcad import cli
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})   # renders are not under test here
     cli.main(["fit", str(a), str(b), "--offset", "0,0,3", "--sweep", "z", "--travel", "2",
               "--sweep-steps", "3", "--step", "0.5", "-o", str(out)])
     import json
@@ -145,7 +145,7 @@ def test_fit_cli_with_output_dir_step_and_sweep_steps(tmp_path, monkeypatch, cap
 
 def test_closest_points_on_triangles_cover_every_region():
     import numpy as np
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     A, B, C = np.array([0.0, 0, 0]), np.array([4.0, 0, 0]), np.array([0.0, 4, 0])
     cases = {(1, 1, 3): (1, 1, 0),        # above the face
              (-1, -1, 0): (0, 0, 0),      # beyond corner A
@@ -165,7 +165,7 @@ def test_closest_points_on_triangles_cover_every_region():
 def test_contacts_find_where_two_bodies_touch():
     pytest.importorskip("build123d")
     pytest.importorskip("scipy")
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     b3d = fitmod._b3d()
     base = b3d.Box(10, 10, 2)                                   # top face at z = 1
     lid = fitmod.pose(b3d.Box(4, 4, 2), (0, 0, 2))               # bottom face at z = 1: touching
@@ -184,7 +184,7 @@ def test_contacts_find_where_two_bodies_touch():
 def test_contacts_on_two_ears_are_two_regions():
     pytest.importorskip("build123d")
     pytest.importorskip("scipy")
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     b3d = fitmod._b3d()
     base = b3d.Box(30, 10, 2)
     ears = fitmod.pose(b3d.Box(3, 3, 2), (-10, 0, 2)) + fitmod.pose(b3d.Box(3, 3, 2), (10, 0, 2))
@@ -205,7 +205,7 @@ def _key_and_slot(tmp_path, nominal=0.1, key_datums=True):
     (tmp_path / "key" / "source").mkdir(parents=True)
     (tmp_path / "slot" / "source" / "slot.py").write_text(SLOT)
     (tmp_path / "key" / "source" / "key.py").write_text(KEY)
-    (tmp_path / "slot" / "agentcad.toml").write_text(
+    (tmp_path / "slot" / "maceff-agentcad.toml").write_text(
         '[mates.key_in_slot]\ncounterpart = "key"\n'
         f'nominal_mm = {nominal}\nwindow = [-3.6, -4, 0.5, 3.6, 4, 3.5]\n'
         '[mates.key_in_slot.axis]\npoint = [0, 0, 0]\ndirection = [0, 0, 1]\n'
@@ -220,8 +220,8 @@ def _key_and_slot(tmp_path, nominal=0.1, key_datums=True):
 
 
 def _fit_cli(argv, monkeypatch):
-    from agentcad import cli
-    monkeypatch.setattr("agentcad.fit._render_pair", lambda a, b, d: {})
+    from maceff_agentcad import cli
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
     try:
         cli.main(["fit", *map(str, argv)])
         return 0
@@ -269,12 +269,12 @@ def test_a_mate_without_datums_asks_for_map(tmp_path, monkeypatch, capsys):
 
 def test_a_recorded_fit_lands_in_both_parts_manifests(tmp_path, monkeypatch, capsys):
     import json
-    from agentcad.manifest import PrintManifest
+    from maceff_agentcad.manifest import PrintManifest
     slot, key = _key_and_slot(tmp_path)
     for name in ("slot", "key"):
         folder = tmp_path / name
-        if not (folder / "agentcad.toml").exists():
-            (folder / "agentcad.toml").write_text(f'[project]\nname = "{name}"\n')
+        if not (folder / "maceff-agentcad.toml").exists():
+            (folder / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\n')
         (folder / "exports").mkdir()
         PrintManifest(part_name=name).save(folder / "exports" / f"{name}.print.json")
     assert _fit_cli([slot, key, "--mate", "key_in_slot", "--record"], monkeypatch) == 0
@@ -290,7 +290,7 @@ def test_a_recorded_fit_lands_in_both_parts_manifests(tmp_path, monkeypatch, cap
 
 
 def test_overall_verdict_reads_overlap_before_windows():
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     assert fitmod.overall_verdict({"interference_mm3": 2.0, "verdicts": {"w": {"verdict": "pass"}}}) == "fail"
     assert fitmod.overall_verdict({"interference_mm3": 2.0}, allow_mm3=5.0) == "measured"
     assert fitmod.overall_verdict({"interference_mm3": 0.0, "verdicts": {"w": {"verdict": "unmeasured"}}}) == "unmeasured"
@@ -302,13 +302,13 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
     mate posed from those datums and leaves the record in the slot's, the key's and the assembly's
     manifests."""
     import json
-    from agentcad import cli
-    monkeypatch.setattr("agentcad.fit._render_pair", lambda a, b, d: {})
+    from maceff_agentcad import cli
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
     designs = tmp_path / "designs"
     asm = designs / "asm"
     out = 'image_size = 64\ndefault_views = ["iso"]\n'
     (asm / "parts").mkdir(parents=True)
-    (asm / "agentcad.toml").write_text(
+    (asm / "maceff-agentcad.toml").write_text(
         f'[project]\nname = "asm"\nengine = "build123d"\nparts = ["parts/*"]\n'
         f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n{out}'
         '[mates.key_in_slot]\nparts = ["slot", "key"]\nnominal_mm = 0.1\nwindow = [-3.6, -4, 0.5, 3.6, 4, 3.5]\n')
@@ -317,7 +317,7 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
     for name, (axis_pt, key_dir, rim_pt, rim_n, src) in sides.items():
         d = asm / "parts" / name
         d.mkdir()
-        (d / "agentcad.toml").write_text(
+        (d / "maceff-agentcad.toml").write_text(
             f'[project]\nname = "{name}"\nengine = "build123d"\n'
             f'[output]\nbase_dir = "{asm}"\nsub_dir = "parts"\n{out}'
             f'[mates.key_in_slot]\ncounterpart = "{"key" if name == "slot" else "slot"}"\n'
@@ -339,7 +339,7 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
         assert [f["mate"] for f in fits] == ["key_in_slot"]
         assert fits[0]["verdict"] == "pass"
         assert fits[0]["windows"]["key_in_slot"]["min_mm"] == pytest.approx(0.1, abs=0.005)
-        assert fits[0]["pose"]["b_declared_in"].endswith("key/agentcad.toml")
+        assert fits[0]["pose"]["b_declared_in"].endswith("key/maceff-agentcad.toml")
 
 
 def _red_pixels(path):
@@ -351,7 +351,7 @@ def _red_pixels(path):
 
 def test_section_views_mark_overlap_in_red_and_only_overlap(tmp_path):
     pytest.importorskip("matplotlib")
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     b3d = fitmod._b3d()
     slot = b3d.Box(20, 20, 10) - b3d.Pos(0, 0, 2.5) * b3d.Box(6.2, 30, 5)
     frame = ((0, 0, 0), (1, 0, 0), (0, 0, 1))                     # the slot's axis and its width direction
@@ -364,7 +364,7 @@ def test_section_views_mark_overlap_in_red_and_only_overlap(tmp_path):
 
 
 def test_an_unknown_overlap_is_never_a_pass_and_a_mesh_part_is_refused(tmp_path, monkeypatch, capsys):
-    from agentcad import fit as fitmod
+    from maceff_agentcad import fit as fitmod
     nan = float("nan")
     assert fitmod.overall_verdict({"interference_mm3": nan, "verdicts": {"w": {"verdict": "pass"}}}) == "unmeasured"
     assert fitmod.overall_verdict({"interference_mm3": nan, "verdicts": {"w": {"verdict": "fail"}}}) == "fail"
@@ -375,7 +375,7 @@ def test_an_unknown_overlap_is_never_a_pass_and_a_mesh_part_is_refused(tmp_path,
 
 
 def test_an_offset_may_start_with_a_minus_sign(box, monkeypatch, capsys):
-    from agentcad import cli
-    monkeypatch.setattr("agentcad.fit._render_pair", lambda a, b, d: {})
+    from maceff_agentcad import cli
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
     cli.main(["fit", str(box), str(box), "--offset", "-12.5,0,0", "--contact-mm", "-1"])
     assert "clearance 2.5 mm" in capsys.readouterr().out

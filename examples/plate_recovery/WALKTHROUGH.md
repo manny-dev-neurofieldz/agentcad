@@ -2,7 +2,7 @@
 
 An original part known only as a STEP file: a plate with a row of holes. The goal is a parametric program for it, with each number recovered by a probe, so the rebuild can be revised. This walkthrough starts the way a rebuild often starts, from numbers read off a picture, and lets the comparison say which are wrong. Every command runs exactly as printed (`python examples/build_walkthroughs.py --verify` replays it), and the pictures are rebuilt from it.
 
-**Skill**: reverse-engineer (see `agentcad policy navigate start`).
+**Skill**: reverse-engineer (see `maceff_agentcad policy navigate start`).
 **Policies read**: `reverse-engineering` (the order of work), `probe-inspect` (the inventory and its axes), `probe-recover` (sections read as arcs), `compare` (the gate, then the windows, then the deviation).
 
 The original is written first in each block below, from the peg-and-plate example, only so that the walkthrough has a STEP to read; from then on the plate is treated as a file with no source.
@@ -13,9 +13,9 @@ A top view suggests holes about 4.8 mm across, about 14 mm apart. The program `s
 
 ```console
 # recipe: examples
-$ agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
-$ agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -D pitch=14 -D hole_d=4.8 -o cmp_guess
+$ maceff_agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -D pitch=14 -D hole_d=4.8 -o cmp_guess
 z=0: loops 4 vs 4 ok
 window outer_hole: p95 1.099, max 1.1
 window middle_hole: p95 0.1, max 0.1
@@ -30,13 +30,13 @@ window middle_hole: p95 0.1, max 0.1
 
 ```console
 # recipe: examples
-$ agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
-$ agentcad probe inventory original.step
+$ maceff_agentcad probe inventory original.step
 cylinder r 2.5: axis through (-15, 0, -4) along (0, 0, 1)
 cylinder r 2.5: axis through (0, 0, -4) along (0, 0, 1)
 cylinder r 2.5: axis through (15, 0, -4) along (0, 0, 1)
-$ agentcad probe section original.step --planes z=0 --arcs
+$ maceff_agentcad probe section original.step --planes z=0 --arcs
 r 2.5000  center (-15.0000, 0.0000)  sweep 360.00 deg
 ```
 
@@ -46,17 +46,17 @@ r 2.5000  center (-15.0000, 0.0000)  sweep 360.00 deg
 
 ```console
 # recipe: examples
-$ agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
-$ agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -o cmp_recovered
+$ maceff_agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -o cmp_recovered
 z=0: loops 4 vs 4 ok
 window outer_hole: p95 0, max 0
 window middle_hole: p95 0, max 0
 deviation candidate->original p95 0
 # image: cmp_recovered/overlay_z_0.png -> v3_section.png
-$ agentcad session start examples/plate_recovery
+$ maceff_agentcad session start examples/plate_recovery
 Session started
-$ agentcad session iterate examples/plate_recovery examples/plate_recovery/source/plate_rebuild.py
+$ maceff_agentcad session iterate examples/plate_recovery examples/plate_recovery/source/plate_rebuild.py
 counts     solids 1, faces 9
 ```
 

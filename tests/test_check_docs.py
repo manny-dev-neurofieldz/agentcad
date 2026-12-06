@@ -115,7 +115,7 @@ def test_an_ascii_flowchart_is_reported_at_its_fence(tmp_path, capsys, art):
 @pytest.mark.parametrize("fenced", [
     "```text\nsrc/\n\u251c\u2500\u2500 a.py\n\u2502   \u2514\u2500\u2500 b.py\n\u2514\u2500\u2500 c.py\n```",
     "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```",
-    "```console\n$ agentcad info\nv1 --> kept, a console block is not art\n```",
+    "```console\n$ maceff_agentcad info\nv1 --> kept, a console block is not art\n```",
     "```python\nx = a --> b\n```",
 ])
 def test_trees_tables_and_other_languages_are_not_art(tmp_path, capsys, fenced):
@@ -123,7 +123,7 @@ def test_trees_tables_and_other_languages_are_not_art(tmp_path, capsys, fenced):
 
 
 def test_a_stale_agents_md_is_reported_and_a_fresh_one_passes(tmp_path, capsys):
-    from agentcad import cli
+    from maceff_agentcad import cli
     root = tree(tmp_path, AGENTS_md="# old\n")
     rc, out = check(root, capsys, "--no-mermaid")
     assert rc == 1 and out.startswith("AGENTS.md:1:") and "plugin export" in out

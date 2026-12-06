@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.gcode import check, slicer_strings as ss
+from maceff_agentcad.gcode import check, slicer_strings as ss
 
 #: (written, items): written is the spelling PrusaSlicer 2.9.6 saves for those items.
 SAVED = [
@@ -78,8 +78,8 @@ def test_a_semicolon_alone_does_not_make_a_list():
 def test_the_single_strings_are_the_golden_pairs_text_settings():
     """SINGLE_STRINGS is pinned to the slicer's own configuration: every G-code template, notes or format key the
     golden pair writes bare is in it, except the ones left out by name, and each member is there, bare."""
-    from agentcad.gcode import bgcode
-    from agentcad.gcode.sliced import is_setting_key
+    from maceff_agentcad.gcode import bgcode
+    from maceff_agentcad.gcode.sliced import is_setting_key
 
     golden = Path(__file__).parent / "data" / "golden_pair" / "peg.bgcode"
     config = {k: v for k, v in bgcode.read(golden).metadata["slicer_metadata"].items() if is_setting_key(k)}

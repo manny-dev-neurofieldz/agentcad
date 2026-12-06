@@ -2,20 +2,20 @@
 
 A flexible gyroid body under a friction-fit plug, built on a voxel grid. The lattice's sheets are meant to be thin. This walkthrough is one session that first judges the part against the wrong printer, then the right one, then makes two changes and looks at what each costs. It ends with a decision left to the designer, as a real session often does. Every command runs exactly as printed (`python examples/build_walkthroughs.py --verify` replays it), and the pictures are rebuilt from it. Each block runs in a workspace of its own, so it starts the session again and replays the iterations before it.
 
-**Skill**: design-session, then render-gate (see `agentcad policy navigate start`).
+**Skill**: design-session, then render-gate (see `maceff_agentcad policy navigate start`).
 **Policies read**: `engines` (why VoxelCAD: a lattice is a field, not faces; what `resolution_mm` means), `qc` (the printer the rules come from), `session` (the tray's solid count).
 
 ## Iteration 1: judged against the default printer
 
 ```console
 # recipe: examples
-$ agentcad session start examples/gyroid_support_plug
+$ maceff_agentcad session start examples/gyroid_support_plug
 Session started for project 'gyroid_support_plug'
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
 Iteration v1 recorded
 counts     solids 1
 # image: examples/gyroid_support_plug/_work/v1/gyroid_support_plug_v1_iso.png -> v1_iso.png
-$ agentcad qc examples/gyroid_support_plug
+$ maceff_agentcad qc examples/gyroid_support_plug
 against Original Prusa MK4
 warning: max_overhang
 qc: 0 error(s), 521 warning(s)
@@ -29,11 +29,11 @@ qc: 0 error(s), 521 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/gyroid_support_plug
+$ maceff_agentcad session start examples/gyroid_support_plug
 Session started
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
 Iteration v1 recorded
-$ agentcad qc examples/gyroid_support_plug --printer form3
+$ maceff_agentcad qc examples/gyroid_support_plug --printer form3
 against Formlabs Form 3
 warning: min_feature
 limits: min_wall_mm 0.4 (process default (resin)), min_feature_mm 0.3
@@ -49,15 +49,15 @@ qc: 0 error(s), 104 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/gyroid_support_plug
+$ maceff_agentcad session start examples/gyroid_support_plug
 Session started
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
 Iteration v1 recorded
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py -D wall=0.5
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py -D wall=0.5
 Iteration v2 recorded
 the part is in pieces
 # image: examples/gyroid_support_plug/_work/v2/gyroid_support_plug_v2_iso.png -> v3_iso.png
-$ agentcad qc examples/gyroid_support_plug --printer form3
+$ maceff_agentcad qc examples/gyroid_support_plug --printer form3
 qc: 0 error(s), 8 warning(s)
 ```
 
@@ -71,17 +71,17 @@ qc: 0 error(s), 8 warning(s)
 
 ```console
 # recipe: examples
-$ agentcad session start examples/gyroid_support_plug
+$ maceff_agentcad session start examples/gyroid_support_plug
 Session started
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
 Iteration v1 recorded
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py -D wall=0.5
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py -D wall=0.5
 Iteration v2 recorded
-$ agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/walkthrough/skin.py -D wall=0.5 -D skin=0.5
+$ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/walkthrough/skin.py -D wall=0.5 -D skin=0.5
 Iteration v3 recorded
 counts     solids 1 (-2)
 # image: examples/gyroid_support_plug/_work/v3/gyroid_support_plug_v3_iso.png -> v4_iso.png
-$ agentcad qc examples/gyroid_support_plug --printer form3
+$ maceff_agentcad qc examples/gyroid_support_plug --printer form3
 qc: 0 error(s), 4 warning(s)
 ```
 

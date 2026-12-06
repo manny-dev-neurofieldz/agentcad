@@ -48,9 +48,9 @@ def test_the_repositorys_docs_have_no_broken_link_text_art_or_stale_agents_md(ca
 
 
 def test_every_walkthrough_replays_as_printed(capsys, monkeypatch):
-    monkeypatch.setenv("AGENTCAD_PRUSASLICER", str(ROOT / "no-such-dir" / "prusa-slicer"))
+    monkeypatch.setenv("MACEFF_AGENTCAD_PRUSASLICER", str(ROOT / "no-such-dir" / "prusa-slicer"))
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        monkeypatch.setenv("AGENTCAD_DOCS_STRICT", "1")
+        monkeypatch.setenv("MACEFF_AGENTCAD_DOCS_STRICT", "1")
     rc = bw.main(["--verify"])
     captured = capsys.readouterr()
     if rc == 0 and "ok " not in captured.out:

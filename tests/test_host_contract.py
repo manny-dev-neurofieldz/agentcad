@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import hosts
-from agentcad.hosts import CAPABILITIES, NotSupported, PrinterHost
+from maceff_agentcad import hosts
+from maceff_agentcad.hosts import CAPABILITIES, NotSupported, PrinterHost
 from tests import hostcontract as contract
 from tests.hostfakes import FAKES, loopback_only  # noqa: F401  (the fixture)
 
@@ -114,8 +114,8 @@ def test_a_host_with_fewer_capabilities_names_itself_when_asked_for_the_rest():
 # ---- the controls: hosts written to break the contract -----------------------------------------------
 
 _PREAMBLE = '''
-from agentcad.hosts import HostResponse, require_read_only
-from agentcad.hosts.prusalink import PrusaLinkHost
+from maceff_agentcad.hosts import HostResponse, require_read_only
+from maceff_agentcad.hosts.prusalink import PrusaLinkHost
 '''
 
 _CONNECT = '''

@@ -1,4 +1,4 @@
-# AgentCAD
+# maceff-agentcad
 
 A design loop for an AI agent and parametric CAD: write the part as code, render and measure it, look, change it, and know when it is right. One command line drives three CAD kernels (build123d, OpenSCAD, VoxelCAD), and every capability ships with a policy the agent reads before it acts.
 
@@ -9,15 +9,17 @@ A design loop for an AI agent and parametric CAD: write the part as code, render
 
 Each picture comes from a [walkthrough](#walkthroughs) that runs as printed, replayed by `python examples/build_walkthroughs.py`.
 
+> **Renamed.** This project was called agentcad. The command is now `maceff_agentcad` (`agentcad` still runs, and says so on stderr), the package `maceff_agentcad`, the policies `maceff-agentcad-*` and the plugin's skills `/maceff-agentcad:<skill>`. The old data names are no longer read: rename a project's `agentcad.toml` to `maceff-agentcad.toml`, the `AGENTCAD_*` variables to `MACEFF_AGENTCAD_*`, the user config folder `~/.config/agentcad` to `~/.config/maceff-agentcad`, and the `AGENTCAD_QC` annotations in OpenSCAD sources to `MACEFF_AGENTCAD_QC`.
+
 ## Start here
 
 **As a person**
 
 ```bash
 pip install -e ".[build123d]"            # OpenSCAD and VoxelCAD are optional engines
-agentcad info                             # which engines are installed here
-agentcad session start examples/hex_tray
-agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+maceff_agentcad info                             # which engines are installed here
+maceff_agentcad session start examples/hex_tray
+maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 ```
 
 Then open the four renders the iterate printed, and read [the hex tray walkthrough](examples/hex_tray/WALKTHROUGH.md) to see what they show.
@@ -26,8 +28,8 @@ Then open the four renders the iterate printed, and read [the hex tray walkthrou
 
 ```bash
 pip install -e ".[build123d]"
-agentcad policy navigate start            # agentcad by goal: the skill, the policies and the first command
-agentcad plugin export --target claude-code -o agentcad-plugin    # the skills, for a harness that loads plugins
+maceff_agentcad policy navigate start            # maceff-agentcad by goal: the skill, the policies and the first command
+maceff_agentcad plugin export --target claude-code -o maceff-agentcad-plugin    # the skills, for a harness that loads plugins
 ```
 
 Every agent harness reads the same know-how in its own form: a plugin (`claude-code`), a policy root for the [MacEff](https://github.com/cversek/MacEff) agent framework (`maceff`), one [AGENTS.md](AGENTS.md) (`agents-md`), or tool definitions for a model API (`api-tools`).
@@ -38,13 +40,13 @@ Every agent harness reads the same know-how in its own form: a plugin (`claude-c
 |---|---|---|
 | `start` | you have a goal and no map of the commands | (routes to the others) |
 | `design-session` | designing, revising or replicating a part | [hex tray](examples/hex_tray/WALKTHROUGH.md), [J-hook](examples/j_hook/WALKTHROUGH.md), [gyroid plug](examples/gyroid_support_plug/WALKTHROUGH.md) |
-| `render-gate` | any image or page agentcad produced is about to be acted on | every walkthrough's "Looked at" |
+| `render-gate` | any image or page maceff-agentcad produced is about to be acted on | every walkthrough's "Looked at" |
 | `fit-check` | two parts must mate | [peg and plate](examples/peg_plate/WALKTHROUGH.md) |
 | `reverse-engineer` | a part exists only as a STEP, a mesh or a design record | [plate from its STEP](examples/plate_recovery/WALKTHROUGH.md) |
 | `print-prep` | a finished part is headed for a printer | [hex tray, part 2](examples/hex_tray/WALKTHROUGH.md#part-2-from-the-finished-tray-to-a-checked-slice) |
-| `review` | before calling a design done, or reviewing someone else's | `agentcad policy navigate design-review` |
+| `review` | before calling a design done, or reviewing someone else's | `maceff_agentcad policy navigate design-review` |
 
-A skill asks; the policies answer. Each one reads the installed version's policies when it runs (`agentcad policy list`), so it never goes stale.
+A skill asks; the policies answer. Each one reads the installed version's policies when it runs (`maceff_agentcad policy list`), so it never goes stale.
 
 ## The loop
 
@@ -74,7 +76,7 @@ Each walkthrough is one session as an agent lives it: the goal, the skill and th
 
 ```mermaid
 flowchart TB
-    A["agent or person"] --> CLI["agentcad command line"]
+    A["agent or person"] --> CLI["maceff-agentcad command line"]
     POL["policies: one per capability, read before acting"] -.-> A
     SK["skills: the questions, by goal"] -.-> A
     CLI --> E{"CADEngine contract"}
@@ -89,8 +91,8 @@ flowchart TB
 ## More
 
 - [Reference](docs/reference.md): every engine, command family and convention in full.
-- Policies: `agentcad policy list`, then `navigate` and `read`; [how they are written](docs/reference.md#policies).
-- [The gallery](https://manny-dev-neurofieldz.github.io/agentcad/): every example built by CI, each with its viewer.
+- Policies: `maceff_agentcad policy list`, then `navigate` and `read`; [how they are written](docs/reference.md#policies).
+- [The gallery](https://manny-dev-neurofieldz.github.io/maceff-agentcad/): every example built by CI, each with its viewer.
 - [Where the guidance came from](docs/policy_ledger.md).
 
 ## License

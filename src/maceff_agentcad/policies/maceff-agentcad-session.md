@@ -1,0 +1,241 @@
+# Design Sessions: the Iterate, Look, Record Loop
+
+**Type**: Capability Policy (design loop)
+**Scope**: Any agent or person designing a part with maceff-agentcad
+**Status**: ACTIVE
+**Commands**: maceff_agentcad session start, maceff_agentcad session iterate, maceff_agentcad session reopen, maceff_agentcad session tag, maceff_agentcad session note, maceff_agentcad session finalize, maceff_agentcad session status
+
+## Purpose
+
+A design session is maceff-agentcad's unit of design work: a numbered sequence of iterations of one part, each rendered and measured, with notes, frozen tags for review, and a final set of exports, a print manifest and a viewer. This policy says how to run one so that every iteration is looked at and measured before the next, and so that what was decided can be found again.
+
+## Reaching for It
+
+- Designing, revising or replicating a part over more than one attempt: a session. Each iterate renders, measures and records; the history explains the design later.
+- One look at a source, with nothing to keep: `maceff_agentcad render` (`maceff-agentcad-render-export`).
+- A set of variants of one knob side by side: `maceff_agentcad export --variants` (`maceff-agentcad-render-export`), then iterate the one that wins.
+- Two parts that must fit: still a session per part, then `maceff_agentcad fit` with both bodies (`maceff-agentcad-fit`).
+- A finished part headed for a printer: finalize, then `maceff_agentcad qc` (`maceff-agentcad-qc`).
+
+## CEP Navigation Guide
+
+**1 The Session Loop**
+- What is a session, and when is one better than a plain render?
+- What is the order of work inside a session?
+
+**1.1 Starting a Session**
+- What does start create, and what do its defines do?
+- What happens to an earlier session when one is started again?
+
+**1.2 Iterating**
+- What does one iteration produce?
+- How do per-iteration defines differ from session defines?
+- What does iterating a project with part subprojects do?
+
+**2 Reading Each Iteration**
+- What must be read after every iterate, before the next one?
+
+**2.1 The Tray**
+- What does the measured report contain?
+- Which warnings does it raise, and what does each mean?
+
+**2.2 The Render Gate**
+- What must happen to a render before anyone acts on it or sends it?
+- What can a render not show?
+
+**3 Recording and Freezing**
+- How are findings recorded against an iteration?
+- When is a tag the right tool, and what does it freeze?
+- How is a finished session continued?
+
+**4 Finalizing**
+- What does finalize write, and what does it reuse?
+- What is the print manifest?
+
+**5 Session Status**
+- How is a session's state inspected?
+
+**6 Recipes**
+- What does a session look like from start to finalize, as commands?
+- How is a revision frozen for a reviewer while work continues?
+
+**7 Constraints to Probe**
+- Which of a session's limits are found by a command before they cost an iteration?
+
+**8 Integration with Other Policies**
+- Which policies govern what happens after a session?
+
+**9 Anti-Patterns**
+- What mistakes does the loop exist to prevent?
+
+**10 Evolution and Feedback**
+- How does this policy change?
+
+=== CEP_NAV_BOUNDARY ===
+
+## 1 The Session Loop
+
+A session holds one part's design history in its project folder: every iteration's source copy, renders, measured metadata and notes, under `_work/`. Use a session whenever a part takes more than one attempt, which is almost always; `maceff_agentcad render` is for a single look at a source.
+
+The order of work is fixed: start, then for each attempt iterate, read the renders and the tray, note what was learned; tag a revision before handing it to a reviewer; finalize when the design is accepted.
+
+```mermaid
+flowchart TD
+    S["session start PROJECT"] --> I["session iterate PROJECT SOURCE"]
+    I --> R{"tray and renders read"}
+    R -- "something to change" --> N["session note: what and why"]
+    N --> E["edit the source, or -D a knob"]
+    E --> I
+    R -- "ready for a reviewer" --> T["session tag PROJECT NAME"]
+    T --> E
+    R -- "accepted" --> F["session finalize PROJECT"]
+    F -- "more to do" --> O["session reopen PROJECT"]
+    O --> I
+```
+
+### 1.1 Starting a Session
+
+`maceff_agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D`/`--define VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations.
+
+Starting again over an unfinalized session requires `--force`. The earlier session record and the iteration files it names are moved to `_work/archive_<timestamp>/`, not deleted; `--no-archive` (with `--force`) discards them instead; without `--force` it is ignored, and says so, and a previous record is archived as usual. `--force` on a project with no session says there is nothing to overwrite.
+
+### 1.2 Iterating
+
+`maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report.
+
+`-D`/`--define VAR=VAL` on an iterate overrides a parameter for that iteration only, on top of the session's defines; the defines are recorded with the iteration and shown in the viewer.
+
+`--all` also iterates every part subproject the project declares (`[project] parts` globs), with the same source; a project that declares none says so. A `-D` name the source does not have is refused before the iteration runs, as `render` refuses it (`maceff-agentcad-render-export`).
+
+## 2 Reading Each Iteration
+
+After every iterate, before the next: read the tray and look at every render. An iteration that is not read is a measurement thrown away, and the next edit is then a guess.
+
+### 2.1 The Tray
+
+The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time.
+
+Its warnings each name a defect a render does not show:
+
+- the solid count differs from the expected count (one, unless the engine's `expected_solids` setting says otherwise): parts that should be one body are touching or apart;
+- short edges, with the shortest length: slivers that break fillets and slicers;
+- the kernel reports the shape invalid;
+- twisted faces: a free-form face whose normal turns sharply along a ruling (a twisted loft);
+- nine faces in ten or more are BSpline surfaces: the representation hides analytic types, so a census of zero cylinders or cones is not evidence the part has none (`maceff-agentcad-probe-inspect`, section 3.1);
+- a measurement that failed, named by its key;
+- the source changed but nothing measurable did: the edit did not land.
+
+Each warning is also a finding: the rule that judged it, the limit and the layer that set it (an engine default, or the project's setting), and the usual fix. The session record keeps measurements and judgments apart; whenever a session loads, its judgments are recomputed from the stored measurements against the current settings, so changing `expected_solids` re-judges every iteration without rendering again. The viewer shows each iteration's findings above its tabs, or says that the tray had no warnings.
+
+### 2.2 The Render Gate
+
+Look at every render before acting on the iteration or sending an image to anyone: open the image, describe what it shows, and compare that with what was intended. A metric that passed is not a render that was looked at.
+
+A render cannot show connectivity (a tangent touch and a small gap look the same), wall thickness, or whether a feature is the requested size. Read the tray's solid count and measured values for those; a render is evidence of silhouette, orientation and gross error only.
+
+## 3 Recording and Freezing
+
+`maceff_agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means.
+
+`maceff_agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues.
+
+`maceff_agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped.
+
+## 4 Finalizing
+
+`maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one and says how many existing exports it made again, or that it was ignored when none existed), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject, and says so when the project declares none.
+
+The print manifest carries what a print job needs: the parts, the print settings, any `[slice]` intent declared in the project, recorded fit results, and the sliced files found among the exports.
+
+Finalize also fits every mate the project declares between two parts it can name, and records each fit in both parts' manifests and the project's; a mate that cannot be fitted is reported and does not stop the finalize (`maceff-agentcad-fit`, section 6).
+
+## 5 Session Status
+
+`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`.
+
+## 6 Recipes
+
+A session from start to finalize on the hex tray example: two iterations, the second turning a knob without editing the source, a note on why, and the finalize.
+
+```console
+# recipe: examples
+$ maceff_agentcad session start examples/hex_tray
+Session started for project 'hex_tray'
+Max iter:    10
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+Iteration v1 recorded
+Rendered 4 view(s)
+bbox       [66, 50.57, 12]
+counts     solids 1
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad -D rows=2
+Iteration v2 recorded
+Report v2 vs v1:
+bbox       [66, 36.71, 12] (+0, -13.86, +0)
+counts     solids 1 (+0)
+$ maceff_agentcad session note examples/hex_tray "two rows: the tray now fits a 40 mm drawer"
+Note added to v2
+$ maceff_agentcad session finalize examples/hex_tray
+Session finalized.
+HTML viewer: ...index.html
+Iterations:  2
+```
+
+The second report is read against the first: one solid still, and 13.86 mm less depth, which is what dropping a row of pockets should do. Before the note, each iteration's four renders are opened and described (section 2.2). Next: `maceff_agentcad qc examples/hex_tray` for a print, or `maceff_agentcad viewer` to show it (`maceff-agentcad-viewer`).
+
+Freezing a revision for a reviewer while work continues, and coming back to a finished session:
+
+```console
+# recipe: examples
+$ maceff_agentcad session start examples/hex_tray
+Session started
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+Iteration v1 recorded
+$ maceff_agentcad session tag examples/hex_tray review-1 --note "pocket count settled"
+Tagged v1 as 'review-1'
+$ maceff_agentcad session tag examples/hex_tray review-1
+# exit 1
+tag 'review-1' already exists at ...; tags are frozen
+$ maceff_agentcad session finalize examples/hex_tray
+Session finalized.
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+# exit 1
+Session already finalized; `maceff_agentcad session reopen` to continue it
+$ maceff_agentcad session reopen examples/hex_tray
+the next iteration is v2
+$ maceff_agentcad session status examples/hex_tray
+Iterations: 1/10
+```
+
+The reviewer reads `tags/review-1/`, which no later iterate changes (`maceff-agentcad-design-review`). Next: iterate on from v2.
+
+## 7 Constraints to Probe
+
+- A session already running on the project is not replaced by accident: `maceff_agentcad session start PROJECT` refuses with the record's iteration count and the three ways on; `maceff_agentcad session status PROJECT` shows the session first.
+- A `-D` name must be a parameter of the source: `maceff_agentcad session iterate PROJECT SOURCE -D name=value` refuses a misspelt name before anything renders and lists the names the source takes.
+- A session holds at most its `--max-iter` iterations (default 10): `maceff_agentcad session status PROJECT` shows the count against the cap; past it, iterate refuses, and the way on is finalize, or `maceff_agentcad session start PROJECT --force --max-iter N`, which archives the record.
+- A finalized session takes no iteration: `maceff_agentcad session iterate` refuses and names `maceff_agentcad session reopen`.
+- A tag never changes once written: `maceff_agentcad session tag PROJECT NAME` refuses an existing name; pick a new one per revision.
+- What a render cannot show (connectivity, wall thickness, a feature's size) is in the tray: `maceff_agentcad session iterate` prints the solid count and the box, and `maceff_agentcad probe` measures the rest (`maceff-agentcad-probe-inspect`).
+
+## 8 Integration with Other Policies
+
+- `maceff-agentcad-start`: where a session sits among the goals.
+- `maceff-agentcad-engines`: which engine a session builds with, and what each measures.
+- `maceff-agentcad-render-export`: a single render or export outside a session, and variants of a knob.
+- `maceff-agentcad-viewer`: the viewer finalize writes.
+- `maceff-agentcad-design-review`: what a reviewer does with a tag.
+- `maceff-agentcad-qc`: judging a finalized part against its printer.
+- `maceff-agentcad-gcode`: reading the sliced file a finalized part was printed from.
+- `maceff-agentcad-fit`: declaring mates and testing them with both bodies; finalize runs the declared ones.
+- `maceff-agentcad-policies`: how this and every other policy is found and read.
+
+## 9 Anti-Patterns
+
+- **Iterating blind**: editing again before reading the tray and the renders of the last iteration.
+- **Trusting the render for connectivity**: a part that renders whole can be three solids; the tray's count is the gate.
+- **Reviewing a moving target**: handing a reviewer the live project instead of a tag.
+- **Restarting to hide history**: `start --force --no-archive` discards the record that explains the design; archive instead.
+
+## 10 Evolution and Feedback
+
+This policy ships with maceff-agentcad and changes with the commands it governs; a change to a session command's behaviour updates this policy in the same pull request.

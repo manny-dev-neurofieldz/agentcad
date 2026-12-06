@@ -1,7 +1,7 @@
 """Skills and agents ship with the package and ask the policies; they never name what does not exist.
 
 Each ``skills/<name>/SKILL.md`` and ``agents/<name>.md`` carries frontmatter (its name and a
-description that says when to use it). Every policy it names and every ``agentcad`` command it
+description that says when to use it). Every policy it names and every ``maceff_agentcad`` command it
 names must exist in this version, so a skill cannot send an agent to a policy that was renamed
 or a command that was removed. The texts follow the public-text rules the policies do.
 """
@@ -12,17 +12,17 @@ from importlib import resources
 
 import pytest
 
-from agentcad import cli, policy as pol
+from maceff_agentcad import cli, policy as pol
 
 LAB_NAMES = re.compile(r"\b(Manny|Craig|NeuroFieldz|Dropbox|pa_manny\w*)\b")
 ABS_PATH = re.compile(r"(^|[\s(`'\"])/(home|opt|tmp|Users|shared_workspace|mnt|var)/")
-COMMAND = re.compile(r"`agentcad ([^`]+)`")
+COMMAND = re.compile(r"`maceff_agentcad ([^`]+)`")
 POLICY_ITEM = re.compile(r"^\d+\. `([a-z0-9-]+)`((?:(?:,| and) `[a-z0-9-]+`)*)", re.M)
-POLICY_READ = re.compile(r"agentcad policy (?:read|navigate) ([a-z0-9-]+)")
+POLICY_READ = re.compile(r"maceff_agentcad policy (?:read|navigate) ([a-z0-9-]+)")
 
 
 def _texts():
-    root = resources.files("agentcad")
+    root = resources.files("maceff_agentcad")
     found = []
     skills = root / "skills"
     if skills.is_dir():
@@ -53,7 +53,7 @@ def _subparsers(parser):
 
 
 def command_problem(words, root=None):
-    """Why ``agentcad WORDS`` names no command, or None when it does. Words after a leaf command are
+    """Why ``maceff_agentcad WORDS`` names no command, or None when it does. Words after a leaf command are
     its arguments; after a group, the next word must be one of its subcommands."""
     parser = root or cli.build_parser()
     path = []
@@ -62,7 +62,7 @@ def command_problem(words, root=None):
         if sub is None:
             return None                          # a leaf: the rest are its arguments
         if word not in sub.choices:
-            return f"`agentcad {' '.join(path + [word])}` is not a command"
+            return f"`maceff_agentcad {' '.join(path + [word])}` is not a command"
         parser = sub.choices[word]
         path.append(word)
     return None if path else "no command named"
@@ -158,12 +158,12 @@ def test_every_workflow_step_runs_a_command_or_asks_a_question_a_policy_answers(
     for name, text in _skill_texts().items():
         steps = _steps(text)
         assert steps, f"{name} has a numbered workflow"
-        bad += [f"{name}: {s.splitlines()[0][:80]}" for s in steps if "`agentcad " not in s and "?" not in s]
+        bad += [f"{name}: {s.splitlines()[0][:80]}" for s in steps if "`maceff_agentcad " not in s and "?" not in s]
     assert not bad, "steps that neither run a command nor ask a question: " + "; ".join(bad)
 
 
 def test_no_sentence_of_a_skill_is_copied_from_a_policy():
-    from agentcad import policy as pol
+    from maceff_agentcad import policy as pol
     corpus = " ".join(" ".join(re.findall(r"[a-z0-9']+", re.sub(r"[`*_]", "", p.text.lower())))
                       for p in pol.all_policies())
     copied = [f"{name}: {s}" for name, text in _skill_texts().items() for s in _sentences(text) if s in corpus]
@@ -175,4 +175,4 @@ def test_the_start_skill_routes_to_every_other_skill():
     start = texts["start"]
     missing = [name for name in texts if name != "start" and name not in start]
     assert not missing, f"the start skill does not route to: {missing}"
-    assert "agentcad policy navigate start" in start
+    assert "maceff_agentcad policy navigate start" in start

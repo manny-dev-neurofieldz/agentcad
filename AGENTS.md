@@ -1,84 +1,84 @@
-# agentcad 0.1.0.dev0
+# maceff-agentcad 0.1.0.dev0
 
 Extensible agentic feedback loop for parametric 3D CAD design
 
-This file was written by `agentcad plugin export --target agents-md`. It names what agentcad can do and where its know-how lives; the know-how itself stays in the installed command, so read it there and export again after upgrading.
+This file was written by `maceff_agentcad plugin export --target agents-md`. It names what maceff-agentcad can do and where its know-how lives; the know-how itself stays in the installed command, so read it there and export again after upgrading.
 
 ## How to use it
 
-- Every capability is a command: `agentcad --help`, then `agentcad <command> --help`.
-- Every command has a policy that says what it means and how to use it. Before using a command, find its policy below, pick the question you have, and read that section: `agentcad policy read <name> --section <number>`. `agentcad policy navigate <name>` shows a guide again.
+- Every capability is a command: `maceff_agentcad --help`, then `maceff_agentcad <command> --help`.
+- Every command has a policy that says what it means and how to use it. Before using a command, find its policy below, pick the question you have, and read that section: `maceff_agentcad policy read <name> --section <number>`. `maceff_agentcad policy navigate <name>` shows a guide again.
 - The skills are workflows that read the policies in the right order; follow one when its moment comes.
-- The policies are written in the policy format the [MacEff](https://github.com/cversek/MacEff) agent framework reads; `agentcad plugin export --target maceff` writes them as a policy root it can mount.
+- The policies are written in the policy format the [MacEff](https://github.com/cversek/MacEff) agent framework reads; `maceff_agentcad plugin export --target maceff` writes them as a policy root it can mount.
 
 ## Skills
 
-- **design-session**: Use when designing, revising or replicating a part with agentcad, from before the first line of source to the finalize. Walks the session loop and reads the rules for each step from the installed agentcad policies.
+- **design-session**: Use when designing, revising or replicating a part with maceff-agentcad, from before the first line of source to the finalize. Walks the session loop and reads the rules for each step from the installed maceff-agentcad policies.
 - **fit-check**: Use before printing a mating pair, after any change to a mate's parameters, and whenever a slot, key, bore or seat is sized to another part. Declares the mate from both parts' sources and measures it with both bodies posed, instead of trusting either part alone.
 - **print-prep**: Use when a finished part is headed for a printer: checking it against the printer's rules, stating how it should print, staging it for an output target, reading the sliced file before it prints, and fetching files or status from a printer host.
-- **render-gate**: Use whenever agentcad has produced an image or a page (an iteration's renders, agentcad render, fit and compare views, a toolpath page, a viewer) and before acting on it or sending it to anyone. Looks first, then measures what looking cannot settle.
-- **reverse-engineer**: Use when replicating an existing part from its STEP, mesh or design record, or revising a part whose source is lost. Recovers the part's intent with agentcad's probes, builds it forward in a session and judges it feature by feature against the original.
+- **render-gate**: Use whenever maceff-agentcad has produced an image or a page (an iteration's renders, maceff_agentcad render, fit and compare views, a toolpath page, a viewer) and before acting on it or sending it to anyone. Looks first, then measures what looking cannot settle.
+- **reverse-engineer**: Use when replicating an existing part from its STEP, mesh or design record, or revising a part whose source is lost. Recovers the part's intent with maceff-agentcad's probes, builds it forward in a session and judges it feature by feature against the original.
 - **review**: Use before calling a design done, and whenever asked to review someone else's design. Prepares a frozen review packet as the author, or works through a review as the reviewer: build and probe first, the author's conclusions last, a rubric scored with evidence, one revision.
-- **start**: Use when asked which agentcad skill, workflow or command fits a goal, when arriving at agentcad with a goal and no map of its commands, or when a task changes kind (from designing to fitting, from a finished part to a printer). Routes the goal to the skill and the policies that serve it.
+- **start**: Use when asked which maceff-agentcad skill, workflow or command fits a goal, when arriving at maceff-agentcad with a goal and no map of its commands, or when a task changes kind (from designing to fitting, from a finished part to a printer). Routes the goal to the skill and the policies that serve it.
 
 ## Commands
 
-- `agentcad check`: Check HTML viewer for JS errors
-- `agentcad compare`: COMPARE: loop counts per plane (a gate), sampled deviation, overlays
-- `agentcad config-init`: Create agentcad.toml in current dir
-- `agentcad config-show`: Show resolved project config
-- `agentcad duties`: The work the records say is owed: verdicts to record, plans past their day, fits to re-run
-- `agentcad export`: Export CAD source to STL or another format
-- `agentcad fit`: Pose two parts and measure interference, clearance, mate windows, insertion
-- `agentcad gallery build`: Build the gallery page and copy the viewers under it
-- `agentcad gallery check`: Verify every link and thumbnail of a built gallery
-- `agentcad gcode check`: Compare a sliced file's settings with the [slice] intent; exit 1 on an error
-- `agentcad gcode compare`: Two sliced files side by side: time, filament, layers, supports, objects, settings that differ
-- `agentcad gcode decode`: A .bgcode as plain G-code (plain files pass through)
-- `agentcad gcode info`: Header, block table, printer and print metadata, thumbnails
-- `agentcad gcode summary`: Layers, filament, extrusion by object and feature, where supports are
-- `agentcad gcode supports`: Where supports touch each object: contact bands (bed frame)
-- `agentcad gcode thumbnails`: Write the thumbnails a .bgcode carries
-- `agentcad gcode view`: A standalone page of the toolpaths: feature colours, toggles, layer range
-- `agentcad info`: Show engine and environment info
-- `agentcad new-project`: Create a design project folder
-- `agentcad open`: Print project path
-- `agentcad plugin export`: Write agentcad's know-how for a harness into a folder (empty, new, or an earlier export for the same target)
-- `agentcad plugin hook`: Run one of the plugin's hooks on the harness's JSON payload (stdin)
-- `agentcad policy list`: Installed policies and the commands each governs
-- `agentcad policy navigate`: A policy's navigation guide: its numbered topics and questions
-- `agentcad policy read`: Read a policy, a section of it (with subsections), or a line range
-- `agentcad printer files`: The files on the printer's storage, newest first, with both names
-- `agentcad printer get`: Download one file from the printer, found by its short name or its display name
-- `agentcad printer list`: The printers the host knows, with their state
-- `agentcad printer status`: What the printer is doing: state, temperatures and the running job
-- `agentcad printers`: The printers QC knows: process, build volume, nozzle, defaults
-- `agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
-- `agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
-- `agentcad probe inventory`: bbox, volume, census, cylinder axes, loops on planes
-- `agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
-- `agentcad probe rays`: Material and void intervals along lines and radial fans: wall thickness, bore depth, gaps
-- `agentcad probe section`: Closed loops of exact edges on named planes (loops.json); an STL gives polylines with extents
-- `agentcad probe sketches`: DRAWN vs APPLIED: a design dump's sketches in mm with construction flags, parameters, timeline
-- `agentcad projects`: List all AgentCAD projects
-- `agentcad qc`: Judge a project's latest iteration against its printer's design rules
-- `agentcad records check`: Check every record under a library or project folder, or one record file
-- `agentcad render`: Render CAD source to PNG images
-- `agentcad session finalize`: Finalize session: STL exports + HTML viewer
-- `agentcad session iterate`: Add iteration: render source file, record
-- `agentcad session note`: Add analysis note to current iteration
-- `agentcad session reopen`: Continue a finalized session (numbering carries on)
-- `agentcad session start`: Start a new design session
-- `agentcad session status`: Show session state
-- `agentcad session tag`: Freeze the latest iteration under tags/<name>/ for a review
-- `agentcad stage`: Write a finalized project's parts, posed and placed, for an output target
-- `agentcad status`: Show project status
-- `agentcad targets`: Registered output targets and the capabilities each declares
-- `agentcad viewer`: Regenerate HTML viewer from project files
+- `maceff_agentcad check`: Check HTML viewer for JS errors
+- `maceff_agentcad compare`: COMPARE: loop counts per plane (a gate), sampled deviation, overlays
+- `maceff_agentcad config-init`: Create maceff-agentcad.toml in current dir
+- `maceff_agentcad config-show`: Show resolved project config
+- `maceff_agentcad duties`: The work the records say is owed: verdicts to record, plans past their day, fits to re-run
+- `maceff_agentcad export`: Export CAD source to STL or another format
+- `maceff_agentcad fit`: Pose two parts and measure interference, clearance, mate windows, insertion
+- `maceff_agentcad gallery build`: Build the gallery page and copy the viewers under it
+- `maceff_agentcad gallery check`: Verify every link and thumbnail of a built gallery
+- `maceff_agentcad gcode check`: Compare a sliced file's settings with the [slice] intent; exit 1 on an error
+- `maceff_agentcad gcode compare`: Two sliced files side by side: time, filament, layers, supports, objects, settings that differ
+- `maceff_agentcad gcode decode`: A .bgcode as plain G-code (plain files pass through)
+- `maceff_agentcad gcode info`: Header, block table, printer and print metadata, thumbnails
+- `maceff_agentcad gcode summary`: Layers, filament, extrusion by object and feature, where supports are
+- `maceff_agentcad gcode supports`: Where supports touch each object: contact bands (bed frame)
+- `maceff_agentcad gcode thumbnails`: Write the thumbnails a .bgcode carries
+- `maceff_agentcad gcode view`: A standalone page of the toolpaths: feature colours, toggles, layer range
+- `maceff_agentcad info`: Show engine and environment info
+- `maceff_agentcad new-project`: Create a design project folder
+- `maceff_agentcad open`: Print project path
+- `maceff_agentcad plugin export`: Write maceff-agentcad's know-how for a harness into a folder (empty, new, or an earlier export for the same target)
+- `maceff_agentcad plugin hook`: Run one of the plugin's hooks on the harness's JSON payload (stdin)
+- `maceff_agentcad policy list`: Installed policies and the commands each governs
+- `maceff_agentcad policy navigate`: A policy's navigation guide: its numbered topics and questions
+- `maceff_agentcad policy read`: Read a policy, a section of it (with subsections), or a line range
+- `maceff_agentcad printer files`: The files on the printer's storage, newest first, with both names
+- `maceff_agentcad printer get`: Download one file from the printer, found by its short name or its display name
+- `maceff_agentcad printer list`: The printers the host knows, with their state
+- `maceff_agentcad printer status`: What the printer is doing: state, temperatures and the running job
+- `maceff_agentcad printers`: The printers QC knows: process, build volume, nozzle, defaults
+- `maceff_agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
+- `maceff_agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
+- `maceff_agentcad probe inventory`: bbox, volume, census, cylinder axes, loops on planes
+- `maceff_agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
+- `maceff_agentcad probe rays`: Material and void intervals along lines and radial fans: wall thickness, bore depth, gaps
+- `maceff_agentcad probe section`: Closed loops of exact edges on named planes (loops.json); an STL gives polylines with extents
+- `maceff_agentcad probe sketches`: DRAWN vs APPLIED: a design dump's sketches in mm with construction flags, parameters, timeline
+- `maceff_agentcad projects`: List all maceff-agentcad projects
+- `maceff_agentcad qc`: Judge a project's latest iteration against its printer's design rules
+- `maceff_agentcad records check`: Check every record under a library or project folder, or one record file
+- `maceff_agentcad render`: Render CAD source to PNG images
+- `maceff_agentcad session finalize`: Finalize session: STL exports + HTML viewer
+- `maceff_agentcad session iterate`: Add iteration: render source file, record
+- `maceff_agentcad session note`: Add analysis note to current iteration
+- `maceff_agentcad session reopen`: Continue a finalized session (numbering carries on)
+- `maceff_agentcad session start`: Start a new design session
+- `maceff_agentcad session status`: Show session state
+- `maceff_agentcad session tag`: Freeze the latest iteration under tags/<name>/ for a review
+- `maceff_agentcad stage`: Write a finalized project's parts, posed and placed, for an output target
+- `maceff_agentcad status`: Show project status
+- `maceff_agentcad targets`: Registered output targets and the capabilities each declares
+- `maceff_agentcad viewer`: Regenerate HTML viewer from project files
 
 ## Policies: what to ask of each
 
-### agentcad-build123d: build123d Practice: Programs That Keep Their Promises
+### maceff-agentcad-build123d: build123d Practice: Programs That Keep Their Promises
 
 Commands: `none`
 
@@ -126,9 +126,9 @@ Commands: `none`
 **9 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-compare: Compare: Does the Candidate Match the Original, and Where Not
+### maceff-agentcad-compare: Compare: Does the Candidate Match the Original, and Where Not
 
-Commands: `agentcad compare`
+Commands: `maceff_agentcad compare`
 
 **1 What Compare Takes**
 - Which sources can be compared, and with which instruments?
@@ -164,7 +164,7 @@ Commands: `agentcad compare`
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-design-practice: Design Practice: Posture, Pins and Evidence
+### maceff-agentcad-design-practice: Design Practice: Posture, Pins and Evidence
 
 Commands: `none`
 
@@ -210,7 +210,7 @@ Commands: `none`
 **12 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-design-review: Design Review: A Peer's Rubric
+### maceff-agentcad-design-review: Design Review: A Peer's Rubric
 
 Commands: `none`
 
@@ -247,9 +247,9 @@ Commands: `none`
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-engines: Engines: The CAD Kernels Behind One Contract
+### maceff-agentcad-engines: Engines: The CAD Kernels Behind One Contract
 
-Commands: `agentcad info`
+Commands: `maceff_agentcad info`
 
 **1 Engines and the Contract**
 - What does every engine do, and what does it report?
@@ -310,9 +310,9 @@ Commands: `agentcad info`
 **13 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-fit: Fit and Mates: Testing a Mate with Both Bodies
+### maceff-agentcad-fit: Fit and Mates: Testing a Mate with Both Bodies
 
-Commands: `agentcad fit`
+Commands: `maceff_agentcad fit`
 
 **1 Declaring Mates**
 - Where is a mate declared, and what does each part state about its side?
@@ -361,9 +361,9 @@ Commands: `agentcad fit`
 **11 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-gcode: Sliced Files: Reading What Will Actually Print
+### maceff-agentcad-gcode: Sliced Files: Reading What Will Actually Print
 
-Commands: `agentcad gcode decode`, `agentcad gcode info`, `agentcad gcode summary`, `agentcad gcode check`, `agentcad gcode supports`, `agentcad gcode view`, `agentcad gcode thumbnails`, `agentcad gcode compare`
+Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_agentcad gcode summary`, `maceff_agentcad gcode check`, `maceff_agentcad gcode supports`, `maceff_agentcad gcode view`, `maceff_agentcad gcode thumbnails`, `maceff_agentcad gcode compare`
 
 **1 What the Commands Read**
 - Which files do the gcode commands accept?
@@ -420,9 +420,9 @@ Commands: `agentcad gcode decode`, `agentcad gcode info`, `agentcad gcode summar
 **12 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-plugin: Plugin Export: agentcad's Know-How Written Out for an Agent Harness
+### maceff-agentcad-plugin: Plugin Export: maceff-agentcad's Know-How Written Out for an Agent Harness
 
-Commands: `agentcad plugin export`, `agentcad plugin hook`
+Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`
 
 **1 What an Export Holds**
 - Which files does an export write, and where do they come from?
@@ -446,7 +446,7 @@ Commands: `agentcad plugin export`, `agentcad plugin hook`
 - What does each hook tell a session, and when does it say nothing?
 - Which edits does the library guard refuse, and how does a library declare them?
 - What does the guard not see?
-- What happens where the agentcad command is missing or at another version?
+- What happens where the maceff-agentcad command is missing or at another version?
 
 **5 Recipes**
 - What does each export write, and how is it checked?
@@ -463,9 +463,9 @@ Commands: `agentcad plugin export`, `agentcad plugin hook`
 **9 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-policies: Policies: How agentcad Explains Itself
+### maceff-agentcad-policies: Policies: How maceff-agentcad Explains Itself
 
-Commands: `agentcad policy list`, `agentcad policy navigate`, `agentcad policy read`
+Commands: `maceff_agentcad policy list`, `maceff_agentcad policy navigate`, `maceff_agentcad policy read`
 
 **1 Finding and Reading**
 - How are the installed policies listed?
@@ -505,9 +505,9 @@ Commands: `agentcad policy list`, `agentcad policy navigate`, `agentcad policy r
 **8 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-print-intent: Print Intent: Stating a Print Once, Staging It Anywhere
+### maceff-agentcad-print-intent: Print Intent: Stating a Print Once, Staging It Anywhere
 
-Commands: `agentcad stage`
+Commands: `maceff_agentcad stage`
 
 **1 Neutral Intent**
 - Where is print intent written, and which keys does it hold?
@@ -539,9 +539,9 @@ Commands: `agentcad stage`
 **8 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-printer-hosts: Printer Hosts: Reading What a Printer Holds, Read-Only
+### maceff-agentcad-printer-hosts: Printer Hosts: Reading What a Printer Holds, Read-Only
 
-Commands: `agentcad printer list`, `agentcad printer files`, `agentcad printer get`, `agentcad printer status`
+Commands: `maceff_agentcad printer list`, `maceff_agentcad printer files`, `maceff_agentcad printer get`, `maceff_agentcad printer status`
 
 **1 Hosts and Capabilities**
 - What is a printer host, and what can one declare?
@@ -610,9 +610,9 @@ Commands: `agentcad printer list`, `agentcad printer files`, `agentcad printer g
 **11 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-printers: Printers: What Each Machine Can Make
+### maceff-agentcad-printers: Printers: What Each Machine Can Make
 
-Commands: `agentcad printers`
+Commands: `maceff_agentcad printers`
 
 **1 The Registry**
 - Which printers are known without any configuration?
@@ -645,9 +645,9 @@ Commands: `agentcad printers`
 **9 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-probe-construction: Construction Probes: Why a Fillet Fails, and Whether a Part Releases
+### maceff-agentcad-probe-construction: Construction Probes: Why a Fillet Fails, and Whether a Part Releases
 
-Commands: `agentcad probe fillet`, `agentcad probe draft`
+Commands: `maceff_agentcad probe fillet`, `maceff_agentcad probe draft`
 
 **1 Why a Fillet Fails**
 - How is a program stopped at one fillet or chamfer call?
@@ -677,9 +677,9 @@ Commands: `agentcad probe fillet`, `agentcad probe draft`
 **7 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-probe-inspect: Inspection Probes: Rays, Knobs and the Census
+### maceff-agentcad-probe-inspect: Inspection Probes: Rays, Knobs and the Census
 
-Commands: `agentcad probe rays`, `agentcad probe knobs`, `agentcad probe inventory`
+Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_agentcad probe inventory`
 
 **1 Choosing the Probe**
 - Which question does each inspection probe answer?
@@ -749,9 +749,9 @@ Commands: `agentcad probe rays`, `agentcad probe knobs`, `agentcad probe invento
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-probe-recover: Recovering Curves: Arcs, Chains and Drawn Intent
+### maceff-agentcad-probe-recover: Recovering Curves: Arcs, Chains and Drawn Intent
 
-Commands: `agentcad probe section`, `agentcad probe sketches`
+Commands: `maceff_agentcad probe section`, `maceff_agentcad probe sketches`
 
 **1 What Recovery Is For**
 - When is recovering curves the right step, and when is a comparison enough?
@@ -824,9 +824,9 @@ Commands: `agentcad probe section`, `agentcad probe sketches`
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-projects: Projects: Where a Design Lives and How It Is Configured
+### maceff-agentcad-projects: Projects: Where a Design Lives and How It Is Configured
 
-Commands: `agentcad new-project`, `agentcad projects`, `agentcad status`, `agentcad open`, `agentcad config-init`, `agentcad config-show`
+Commands: `maceff_agentcad new-project`, `maceff_agentcad projects`, `maceff_agentcad status`, `maceff_agentcad open`, `maceff_agentcad config-init`, `maceff_agentcad config-show`
 
 **1 What a Project Is**
 - What makes a folder a project, and what does it hold?
@@ -848,7 +848,7 @@ Commands: `agentcad new-project`, `agentcad projects`, `agentcad status`, `agent
 - How is one project's state read, or its path printed?
 - How is the configuration a command will use shown?
 
-**4 The agentcad.toml Tables**
+**4 The maceff-agentcad.toml Tables**
 - Which tables does the file hold, and which policy governs each?
 - Which values does the template state that the designer has not chosen?
 
@@ -867,12 +867,12 @@ Commands: `agentcad new-project`, `agentcad projects`, `agentcad status`, `agent
 **9 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-prusaslicer: PrusaSlicer Target: A Project File from a Complete Configuration
+### maceff-agentcad-prusaslicer: PrusaSlicer Target: A Project File from a Complete Configuration
 
 Commands: `none`
 
 **1 The Base Configuration**
-- What is the base configuration, and why does agentcad not ship one?
+- What is the base configuration, and why does maceff-agentcad not ship one?
 - Which files can supply it, and how is it passed to the target?
 - What makes the target refuse a configuration?
 
@@ -921,9 +921,9 @@ Commands: `none`
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-qc: QC: Design Rules Judged Before a Print
+### maceff-agentcad-qc: QC: Design Rules Judged Before a Print
 
-Commands: `agentcad qc`
+Commands: `maceff_agentcad qc`
 
 **1 What QC Judges**
 - Which rules does QC measure, and how is each measured?
@@ -940,7 +940,7 @@ Commands: `agentcad qc`
 **2.1 Feature Annotations**
 - How does a program declare its features, and what does a feature change about a finding?
 - How does a program accept a finding, or loosen a limit, and where is that shown?
-- How does a program stay runnable without agentcad?
+- How does a program stay runnable without maceff-agentcad?
 - Which engines read a Python program's annotations, and what is different about a voxel part?
 
 **2.2 Annotations from OpenSCAD**
@@ -984,9 +984,9 @@ Commands: `agentcad qc`
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-records: Records: Part, Job and Fit Records Others Can Rely On
+### maceff-agentcad-records: Records: Part, Job and Fit Records Others Can Rely On
 
-Commands: `agentcad records check`, `agentcad duties`
+Commands: `maceff_agentcad records check`, `maceff_agentcad duties`
 
 **1 Record Files and Libraries**
 - Which files are records, and what does a library hold?
@@ -1040,9 +1040,9 @@ Commands: `agentcad records check`, `agentcad duties`
 **11 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-render-export: Render and Export: A Single Look and a Single File
+### maceff-agentcad-render-export: Render and Export: A Single Look and a Single File
 
-Commands: `agentcad render`, `agentcad export`
+Commands: `maceff_agentcad render`, `maceff_agentcad export`
 
 **1 Rendering a Source**
 - What does a render produce, and where?
@@ -1075,7 +1075,7 @@ Commands: `agentcad render`, `agentcad export`
 **7 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-reverse-engineering: Reverse Engineering: Recovering a Part's Intent
+### maceff-agentcad-reverse-engineering: Reverse Engineering: Recovering a Part's Intent
 
 Commands: `none`
 
@@ -1121,9 +1121,9 @@ Commands: `none`
 **12 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-session: Design Sessions: the Iterate, Look, Record Loop
+### maceff-agentcad-session: Design Sessions: the Iterate, Look, Record Loop
 
-Commands: `agentcad session start`, `agentcad session iterate`, `agentcad session reopen`, `agentcad session tag`, `agentcad session note`, `agentcad session finalize`, `agentcad session status`
+Commands: `maceff_agentcad session start`, `maceff_agentcad session iterate`, `maceff_agentcad session reopen`, `maceff_agentcad session tag`, `maceff_agentcad session note`, `maceff_agentcad session finalize`, `maceff_agentcad session status`
 
 **1 The Session Loop**
 - What is a session, and when is one better than a plain render?
@@ -1177,12 +1177,12 @@ Commands: `agentcad session start`, `agentcad session iterate`, `agentcad sessio
 **10 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-start: Start: agentcad by Goal
+### maceff-agentcad-start: Start: maceff-agentcad by Goal
 
 Commands: `none`
 
 **1 Goals**
-- Which goals does agentcad serve, and where does each one start?
+- Which goals does maceff-agentcad serve, and where does each one start?
 
 **1.1 Design a New Part**
 - Which skill, policies and first command design a part from nothing?
@@ -1199,14 +1199,14 @@ Commands: `none`
 **1.5 Get a Part Printed**
 - What lies between a finished part and a print?
 
-**1.6 Make agentcad's Know-How Available in a Harness**
+**1.6 Make maceff-agentcad's Know-How Available in a Harness**
 - How does another agent harness get the skills, the policies and the tool definitions?
 
 **2 Choosing an Engine**
 - Which engine does a new part start in?
 
 **3 Recipes**
-- What does the first quarter hour with agentcad look like, as commands?
+- What does the first quarter hour with maceff-agentcad look like, as commands?
 
 **4 Constraints to Probe**
 - What should be checked before trusting the map?
@@ -1220,9 +1220,9 @@ Commands: `none`
 **7 Evolution and Feedback**
 - When does this map change?
 
-### agentcad-targets: Output Targets: What a Part Becomes on Its Way to a Machine
+### maceff-agentcad-targets: Output Targets: What a Part Becomes on Its Way to a Machine
 
-Commands: `agentcad targets`
+Commands: `maceff_agentcad targets`
 
 **1 Targets and Capabilities**
 - What is an output target, and what can one declare?
@@ -1257,9 +1257,9 @@ Commands: `agentcad targets`
 **9 Evolution and Feedback**
 - How does this policy change?
 
-### agentcad-viewer: Viewer and Gallery: Where a Design Is Seen
+### maceff-agentcad-viewer: Viewer and Gallery: Where a Design Is Seen
 
-Commands: `agentcad viewer`, `agentcad check`, `agentcad gallery build`, `agentcad gallery check`
+Commands: `maceff_agentcad viewer`, `maceff_agentcad check`, `maceff_agentcad gallery build`, `maceff_agentcad gallery check`
 
 **1 The Project Viewer**
 - What does a project's viewer show?

@@ -9,19 +9,19 @@ import stat
 
 import pytest
 
-from agentcad.hosts import HostConfigError, credentials
-from agentcad.hosts.credentials import HostSettings, env_name, load_settings, normalize_url
+from maceff_agentcad.hosts import HostConfigError, credentials
+from maceff_agentcad.hosts.credentials import HostSettings, env_name, load_settings, normalize_url
 
 SECRET = "hunter2-file-secret-Q8"
 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """An empty agentcad config folder under XDG_CONFIG_HOME, and no host variables in the environment."""
-    for key in [k for k in os.environ if k.startswith("AGENTCAD_PRUSALINK_")]:
+    """An empty maceff-agentcad config folder under XDG_CONFIG_HOME, and no host variables in the environment."""
+    for key in [k for k in os.environ if k.startswith("MACEFF_AGENTCAD_PRUSALINK_")]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    folder = tmp_path / "xdg" / "agentcad"
+    folder = tmp_path / "xdg" / "maceff-agentcad"
     folder.mkdir(parents=True)
     return folder
 
@@ -45,17 +45,17 @@ def test_each_value_comes_from_the_environment_then_the_file_then_the_default(ho
     got = load_settings("prusalink", defaults={"user": "maker"})
     assert (got.user, got.password, got.timeout, got.url) == ("operator", "from-the-environment", 2.5, "http://192.0.2.10:8080")
     assert "environment" in got.source and str(path) in got.source
-    assert env_name("my host", "url") == "AGENTCAD_MY_HOST_URL"
+    assert env_name("my host", "url") == "MACEFF_AGENTCAD_MY_HOST_URL"
 
 
 def test_missing_values_are_named_with_where_to_set_them_and_never_with_values(home, monkeypatch):
     with pytest.raises(HostConfigError) as caught:
         load_settings("prusalink", defaults={"user": "maker"})
     text = str(caught.value)
-    assert "AGENTCAD_PRUSALINK_URL" in text and "AGENTCAD_PRUSALINK_PASSWORD" in text and "hosts.toml" in text
+    assert "MACEFF_AGENTCAD_PRUSALINK_URL" in text and "MACEFF_AGENTCAD_PRUSALINK_PASSWORD" in text and "hosts.toml" in text
     assert "no user" not in text                                                    # the default covers it
     _write(home, f'[prusalink]\nurl = "192.0.2.10"\n')
-    with pytest.raises(HostConfigError, match="no password: set AGENTCAD_PRUSALINK_PASSWORD or add `password = ...` under"):
+    with pytest.raises(HostConfigError, match="no password: set MACEFF_AGENTCAD_PRUSALINK_PASSWORD or add `password = ...` under"):
         load_settings("prusalink", defaults={"user": "maker"})
     monkeypatch.setenv(env_name("prusalink", "password"), "")                      # an empty variable is not a value
     with pytest.raises(HostConfigError, match="no password"):
@@ -129,8 +129,8 @@ def test_settings_show_neither_the_user_nor_the_password():
 def test_an_unreadable_file_a_missing_toml_reader_and_a_missing_file_are_named(home, monkeypatch):
     path = _write(home, '[prusalink]\nurl = "192.0.2.10"\npassword = "x"\n')
     with monkeypatch.context() as patched:                                           # not undo(): that would undo the fixture's too
-        patched.setattr("agentcad.config.tomllib", None)
-        with pytest.raises(HostConfigError, match="no TOML reader.*AGENTCAD_PRUSALINK_PASSWORD"):
+        patched.setattr("maceff_agentcad.config.tomllib", None)
+        with pytest.raises(HostConfigError, match="no TOML reader.*MACEFF_AGENTCAD_PRUSALINK_PASSWORD"):
             load_settings("prusalink", defaults={"user": "maker"})
     if os.geteuid() != 0:                                                            # root reads anything
         path.chmod(0)

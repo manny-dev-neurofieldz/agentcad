@@ -19,8 +19,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from agentcad import cli, curves, policy as pol, probe
-from agentcad.engines import get_engine, list_engines
+from maceff_agentcad import cli, curves, policy as pol, probe
+from maceff_agentcad.engines import get_engine, list_engines
 
 # --- builders -----------------------------------------------------------------------------------
 

@@ -572,7 +572,7 @@
    ]
   }
  },
- "agentcad-gcode.md": {
+ "maceff-agentcad-gcode.md": {
   "navigate": {
    "rc": 0,
    "lines": [
@@ -598,7 +598,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad gcode decode, agentcad gcode info, agentcad gcode summary, agentcad gcode check, agentcad gcode supports, agentcad gcode view, agentcad gcode thumbnails"
+     "**Commands**: maceff_agentcad gcode decode, maceff_agentcad gcode info, maceff_agentcad gcode summary, maceff_agentcad gcode check, maceff_agentcad gcode supports, maceff_agentcad gcode view, maceff_agentcad gcode thumbnails"
     ],
     [
      7,
@@ -614,7 +614,7 @@
     ],
     [
      10,
-     "The sliced file is the last artifact before plastic and the only one that records what the slicer decided: where supports go, which settings were really used, how much material each part takes. The `agentcad gcode` commands read it in pure Python, with no slicer installed. This policy says how to read one before a print, and how not to over-read what the commands report."
+     "The sliced file is the last artifact before plastic and the only one that records what the slicer decided: where supports go, which settings were really used, how much material each part takes. The `maceff_agentcad gcode` commands read it in pure Python, with no slicer installed. This policy says how to read one before a print, and how not to over-read what the commands report."
     ],
     [
      11,
@@ -817,7 +817,7 @@
      ],
      [
       59,
-      "`agentcad gcode decode FILE [-o OUT]` writes the plain G-code (stdout by default). `agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries."
+      "`maceff_agentcad gcode decode FILE [-o OUT]` writes the plain G-code (stdout by default). `maceff_agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `maceff_agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries."
      ],
      [
       60,
@@ -838,7 +838,7 @@
      ],
      [
       63,
-      "`agentcad gcode summary FILE` models the file by layer, object and feature (perimeters, infill kinds, bridges, support material, support interface, skirt and brim) and reports: layers and top height, filament used, extrusion per object and per feature, the support share and the first and last layers that carry supports. `--json` prints the record (schema `agentcad.gcode.summary/1`)."
+      "`maceff_agentcad gcode summary FILE` models the file by layer, object and feature (perimeters, infill kinds, bridges, support material, support interface, skirt and brim) and reports: layers and top height, filament used, extrusion per object and per feature, the support share and the first and last layers that carry supports. `--json` prints the record (schema `maceff_agentcad.gcode.summary/1`)."
      ],
      [
       64,
@@ -867,7 +867,7 @@
      ],
      [
       69,
-      "`agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`) compares the slicer settings embedded in the file with a `[slice]` table of intended values, keyed by the slicer's own setting names. A violated value is an error and the command exits 1; findings are sentences that name the key, both values and the declared reason; `--json` prints them."
+      "`maceff_agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`) compares the slicer settings embedded in the file with a `[slice]` table of intended values, keyed by the slicer's own setting names. A violated value is an error and the command exits 1; findings are sentences that name the key, both values and the declared reason; `--json` prints them."
      ],
      [
       70,
@@ -896,7 +896,7 @@
      ],
      [
       75,
-      "`agentcad gcode supports FILE` finds the contact bands: the regions where support material lies within the contact distance (the file's own `support_material_contact_distance` unless `--contact-distance` is given) of a part, with each band's object, height range, area and bed position. Bands smaller than `--min-area` are hidden."
+      "`maceff_agentcad gcode supports FILE` finds the contact bands: the regions where support material lies within the contact distance (the file's own `support_material_contact_distance` unless `--contact-distance` is given) of a part, with each band's object, height range, area and bed position. Bands smaller than `--min-area` are hidden."
      ],
      [
       76,
@@ -904,7 +904,7 @@
      ],
      [
       77,
-      "Bands are reported in the bed frame. With a placement sidecar (`--placement`, schema `agentcad.placement/1`), each band is also placed in its part's own frame, and a band inside a cavity of the part is reported as such and makes the command exit 1. `--png` renders the parts with their contact cells."
+      "Bands are reported in the bed frame. With a placement sidecar (`--placement`, schema `maceff_agentcad.placement/1`), each band is also placed in its part's own frame, and a band inside a cavity of the part is reported as such and makes the command exit 1. `--png` renders the parts with their contact cells."
      ],
      [
       78,
@@ -962,7 +962,7 @@
      ],
      [
       85,
-      "`agentcad gcode view FILE` writes a standalone page of the toolpaths: per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host."
+      "`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths: per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host."
      ],
      [
       86,
@@ -983,11 +983,11 @@
      ],
      [
       89,
-      "- `agentcad-session`: a finalized project's print manifest lists the sliced files found among its exports, with a toolpath page for each, and carries the project's `[slice]` intent."
+      "- `maceff-agentcad-session`: a finalized project's print manifest lists the sliced files found among its exports, with a toolpath page for each, and carries the project's `[slice]` intent."
      ],
      [
       90,
-      "- `agentcad-policies`: how this policy is found and read."
+      "- `maceff-agentcad-policies`: how this policy is found and read."
      ],
      [
       91,
@@ -1041,7 +1041,7 @@
      ],
      [
       101,
-      "This policy ships with agentcad and changes with the commands it governs; a change to a gcode command's behaviour updates this policy in the same pull request."
+      "This policy ships with maceff-agentcad and changes with the commands it governs; a change to a gcode command's behaviour updates this policy in the same pull request."
      ],
      [
       102,
@@ -1091,7 +1091,7 @@
     ],
     [
      59,
-     "`agentcad gcode decode FILE [-o OUT]` writes the plain G-code (stdout by default). `agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries."
+     "`maceff_agentcad gcode decode FILE [-o OUT]` writes the plain G-code (stdout by default). `maceff_agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `maceff_agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries."
     ],
     [
      60,
@@ -1107,7 +1107,7 @@
     ],
     [
      63,
-     "`agentcad gcode summary FILE` models the file by layer, object and feature (perimeters, infill kinds, bridges, support material, support interface, skirt and brim) and reports: layers and top height, filament used, extrusion per object and per feature, the support share and the first and last layers that carry supports. `--json` prints the record (schema `agentcad.gcode.summary/1`)."
+     "`maceff_agentcad gcode summary FILE` models the file by layer, object and feature (perimeters, infill kinds, bridges, support material, support interface, skirt and brim) and reports: layers and top height, filament used, extrusion per object and per feature, the support share and the first and last layers that carry supports. `--json` prints the record (schema `maceff_agentcad.gcode.summary/1`)."
     ],
     [
      64,
@@ -1131,7 +1131,7 @@
     ],
     [
      69,
-     "`agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`) compares the slicer settings embedded in the file with a `[slice]` table of intended values, keyed by the slicer's own setting names. A violated value is an error and the command exits 1; findings are sentences that name the key, both values and the declared reason; `--json` prints them."
+     "`maceff_agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`) compares the slicer settings embedded in the file with a `[slice]` table of intended values, keyed by the slicer's own setting names. A violated value is an error and the command exits 1; findings are sentences that name the key, both values and the declared reason; `--json` prints them."
     ],
     [
      70,
@@ -1155,7 +1155,7 @@
     ],
     [
      75,
-     "`agentcad gcode supports FILE` finds the contact bands: the regions where support material lies within the contact distance (the file's own `support_material_contact_distance` unless `--contact-distance` is given) of a part, with each band's object, height range, area and bed position. Bands smaller than `--min-area` are hidden."
+     "`maceff_agentcad gcode supports FILE` finds the contact bands: the regions where support material lies within the contact distance (the file's own `support_material_contact_distance` unless `--contact-distance` is given) of a part, with each band's object, height range, area and bed position. Bands smaller than `--min-area` are hidden."
     ],
     [
      76,
@@ -1163,7 +1163,7 @@
     ],
     [
      77,
-     "Bands are reported in the bed frame. With a placement sidecar (`--placement`, schema `agentcad.placement/1`), each band is also placed in its part's own frame, and a band inside a cavity of the part is reported as such and makes the command exit 1. `--png` renders the parts with their contact cells."
+     "Bands are reported in the bed frame. With a placement sidecar (`--placement`, schema `maceff_agentcad.placement/1`), each band is also placed in its part's own frame, and a band inside a cavity of the part is reported as such and makes the command exit 1. `--png` renders the parts with their contact cells."
     ],
     [
      78,
@@ -1195,7 +1195,7 @@
     ],
     [
      85,
-     "`agentcad gcode view FILE` writes a standalone page of the toolpaths: per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host."
+     "`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths: per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host."
     ],
     [
      86,
@@ -1211,11 +1211,11 @@
     ],
     [
      89,
-     "- `agentcad-session`: a finalized project's print manifest lists the sliced files found among its exports, with a toolpath page for each, and carries the project's `[slice]` intent."
+     "- `maceff-agentcad-session`: a finalized project's print manifest lists the sliced files found among its exports, with a toolpath page for each, and carries the project's `[slice]` intent."
     ],
     [
      90,
-     "- `agentcad-policies`: how this policy is found and read."
+     "- `maceff-agentcad-policies`: how this policy is found and read."
     ],
     [
      91,
@@ -1259,7 +1259,7 @@
     ],
     [
      101,
-     "This policy ships with agentcad and changes with the commands it governs; a change to a gcode command's behaviour updates this policy in the same pull request."
+     "This policy ships with maceff-agentcad and changes with the commands it governs; a change to a gcode command's behaviour updates this policy in the same pull request."
     ],
     [
      102,
@@ -1284,7 +1284,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad gcode decode, agentcad gcode info, agentcad gcode summary, agentcad gcode check, agentcad gcode supports, agentcad gcode view, agentcad gcode thumbnails"
+     "**Commands**: maceff_agentcad gcode decode, maceff_agentcad gcode info, maceff_agentcad gcode summary, maceff_agentcad gcode check, maceff_agentcad gcode supports, maceff_agentcad gcode view, maceff_agentcad gcode thumbnails"
     ],
     [
      7,
@@ -1301,13 +1301,13 @@
    ]
   }
  },
- "agentcad-policies.md": {
+ "maceff-agentcad-policies.md": {
   "navigate": {
    "rc": 0,
    "lines": [
     [
      1,
-     "# Policies: How agentcad Explains Itself"
+     "# Policies: How maceff-agentcad Explains Itself"
     ],
     [
      2,
@@ -1319,7 +1319,7 @@
     ],
     [
      4,
-     "**Scope**: Any agent or person using agentcad, and anyone adding a command to it"
+     "**Scope**: Any agent or person using maceff-agentcad, and anyone adding a command to it"
     ],
     [
      5,
@@ -1327,7 +1327,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad policy list, agentcad policy navigate, agentcad policy read"
+     "**Commands**: maceff_agentcad policy list, maceff_agentcad policy navigate, maceff_agentcad policy read"
     ],
     [
      7,
@@ -1343,7 +1343,7 @@
     ],
     [
      10,
-     "Every agentcad capability ships with a policy: a document, versioned with the code, that says what the capability is for, how to use it well, and how it fails. An agent reads the policy through the CLI before acting, so the guidance is always the guidance of the installed version and never a stale copy in a prompt. This policy says how to find and read policies, how they are written, and the contract that keeps every command covered."
+     "Every maceff-agentcad capability ships with a policy: a document, versioned with the code, that says what the capability is for, how to use it well, and how it fails. An agent reads the policy through the CLI before acting, so the guidance is always the guidance of the installed version and never a stale copy in a prompt. This policy says how to find and read policies, how they are written, and the contract that keeps every command covered."
     ],
     [
      11,
@@ -1481,7 +1481,7 @@
      ],
      [
       44,
-      "`agentcad policy list` prints every installed policy with the commands it governs (`--json` for a record). `agentcad policy navigate NAME` prints the policy's navigation guide: its numbered topics, each with the questions its section answers. `agentcad policy read NAME --section N` prints that section with its subsections; `--lines START:END` prints a line range and `--from-nav-boundary` everything after the guide. Names may be given with or without the `agentcad-` prefix."
+      "`maceff_agentcad policy list` prints every installed policy with the commands it governs (`--json` for a record). `maceff_agentcad policy navigate NAME` prints the policy's navigation guide: its numbered topics, each with the questions its section answers. `maceff_agentcad policy read NAME --section N` prints that section with its subsections; `--lines START:END` prints a line range and `--from-nav-boundary` everything after the guide. Names may be given with or without the `maceff-agentcad-` prefix."
      ],
      [
       45,
@@ -1510,7 +1510,7 @@
      ],
      [
       50,
-      "A policy is a markdown file in the package's `policies` folder, named `agentcad-<topic>.md`. In order it holds:"
+      "A policy is a markdown file in the package's `policies` folder, named `maceff-agentcad-<topic>.md`. In order it holds:"
      ],
      [
       51,
@@ -1701,7 +1701,7 @@
     ],
     [
      44,
-     "`agentcad policy list` prints every installed policy with the commands it governs (`--json` for a record). `agentcad policy navigate NAME` prints the policy's navigation guide: its numbered topics, each with the questions its section answers. `agentcad policy read NAME --section N` prints that section with its subsections; `--lines START:END` prints a line range and `--from-nav-boundary` everything after the guide. Names may be given with or without the `agentcad-` prefix."
+     "`maceff_agentcad policy list` prints every installed policy with the commands it governs (`--json` for a record). `maceff_agentcad policy navigate NAME` prints the policy's navigation guide: its numbered topics, each with the questions its section answers. `maceff_agentcad policy read NAME --section N` prints that section with its subsections; `--lines START:END` prints a line range and `--from-nav-boundary` everything after the guide. Names may be given with or without the `maceff-agentcad-` prefix."
     ],
     [
      45,
@@ -1725,7 +1725,7 @@
     ],
     [
      50,
-     "A policy is a markdown file in the package's `policies` folder, named `agentcad-<topic>.md`. In order it holds:"
+     "A policy is a markdown file in the package's `policies` folder, named `maceff-agentcad-<topic>.md`. In order it holds:"
     ],
     [
      51,
@@ -1866,7 +1866,7 @@
     ],
     [
      4,
-     "**Scope**: Any agent or person using agentcad, and anyone adding a command to it"
+     "**Scope**: Any agent or person using maceff-agentcad, and anyone adding a command to it"
     ],
     [
      5,
@@ -1874,7 +1874,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad policy list, agentcad policy navigate, agentcad policy read"
+     "**Commands**: maceff_agentcad policy list, maceff_agentcad policy navigate, maceff_agentcad policy read"
     ],
     [
      7,
@@ -1891,7 +1891,7 @@
    ]
   }
  },
- "agentcad-session.md": {
+ "maceff-agentcad-session.md": {
   "navigate": {
    "rc": 0,
    "lines": [
@@ -1909,7 +1909,7 @@
     ],
     [
      4,
-     "**Scope**: Any agent or person designing a part with agentcad"
+     "**Scope**: Any agent or person designing a part with maceff-agentcad"
     ],
     [
      5,
@@ -1917,7 +1917,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad session start, agentcad session iterate, agentcad session reopen, agentcad session tag, agentcad session note, agentcad session finalize, agentcad session status"
+     "**Commands**: maceff_agentcad session start, maceff_agentcad session iterate, maceff_agentcad session reopen, maceff_agentcad session tag, maceff_agentcad session note, maceff_agentcad session finalize, maceff_agentcad session status"
     ],
     [
      7,
@@ -1933,7 +1933,7 @@
     ],
     [
      10,
-     "A design session is agentcad's unit of design work: a numbered sequence of iterations of one part, each rendered and measured, with notes, frozen tags for review, and a final set of exports, a print manifest and a viewer. This policy says how to run one so that every iteration is looked at and measured before the next, and so that what was decided can be found again."
+     "A design session is maceff-agentcad's unit of design work: a numbered sequence of iterations of one part, each rendered and measured, with notes, frozen tags for review, and a final set of exports, a print manifest and a viewer. This policy says how to run one so that every iteration is looked at and measured before the next, and so that what was decided can be found again."
     ],
     [
      11,
@@ -2147,7 +2147,7 @@
      ],
      [
       63,
-      "A session holds one part's design history in its project folder: every iteration's source copy, renders, measured metadata and notes, under `_work/`. Use a session whenever a part takes more than one attempt, which is almost always; `agentcad render` is for a single look at a source."
+      "A session holds one part's design history in its project folder: every iteration's source copy, renders, measured metadata and notes, under `_work/`. Use a session whenever a part takes more than one attempt, which is almost always; `maceff_agentcad render` is for a single look at a source."
      ],
      [
       64,
@@ -2171,7 +2171,7 @@
      ],
      [
       69,
-      "`agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
+      "`maceff_agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
      ],
      [
       70,
@@ -2195,7 +2195,7 @@
      ],
      [
       75,
-      "`agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
+      "`maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
      ],
      [
       76,
@@ -2232,7 +2232,7 @@
      ],
      [
       69,
-      "`agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
+      "`maceff_agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
      ],
      [
       70,
@@ -2261,7 +2261,7 @@
      ],
      [
       75,
-      "`agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
+      "`maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
      ],
      [
       76,
@@ -2314,7 +2314,7 @@
      ],
      [
       87,
-      "The tray is the measured report printed by iterate (and by `agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
+      "The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
      ],
      [
       88,
@@ -2395,7 +2395,7 @@
      ],
      [
       87,
-      "The tray is the measured report printed by iterate (and by `agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
+      "The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
      ],
      [
       88,
@@ -2481,7 +2481,7 @@
      ],
      [
       106,
-      "`agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means."
+      "`maceff_agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means."
      ],
      [
       107,
@@ -2489,7 +2489,7 @@
      ],
      [
       108,
-      "`agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues."
+      "`maceff_agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues."
      ],
      [
       109,
@@ -2497,7 +2497,7 @@
      ],
      [
       110,
-      "`agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped."
+      "`maceff_agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped."
      ],
      [
       111,
@@ -2518,7 +2518,7 @@
      ],
      [
       114,
-      "`agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject."
+      "`maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject."
      ],
      [
       115,
@@ -2547,7 +2547,7 @@
      ],
      [
       120,
-      "`agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`."
+      "`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`."
      ],
      [
       121,
@@ -2568,11 +2568,11 @@
      ],
      [
       124,
-      "- `agentcad-gcode`: reading the sliced file a finalized part was printed from."
+      "- `maceff-agentcad-gcode`: reading the sliced file a finalized part was printed from."
      ],
      [
       125,
-      "- `agentcad-policies`: how this and every other policy is found and read."
+      "- `maceff-agentcad-policies`: how this and every other policy is found and read."
      ],
      [
       126,
@@ -2626,7 +2626,7 @@
      ],
      [
       136,
-      "This policy ships with agentcad and changes with the commands it governs; a change to a session command's behaviour updates this policy in the same pull request."
+      "This policy ships with maceff-agentcad and changes with the commands it governs; a change to a session command's behaviour updates this policy in the same pull request."
      ],
      [
       137,
@@ -2652,7 +2652,7 @@
     ],
     [
      63,
-     "A session holds one part's design history in its project folder: every iteration's source copy, renders, measured metadata and notes, under `_work/`. Use a session whenever a part takes more than one attempt, which is almost always; `agentcad render` is for a single look at a source."
+     "A session holds one part's design history in its project folder: every iteration's source copy, renders, measured metadata and notes, under `_work/`. Use a session whenever a part takes more than one attempt, which is almost always; `maceff_agentcad render` is for a single look at a source."
     ],
     [
      64,
@@ -2676,7 +2676,7 @@
     ],
     [
      69,
-     "`agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
+     "`maceff_agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations."
     ],
     [
      70,
@@ -2700,7 +2700,7 @@
     ],
     [
      75,
-     "`agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
+     "`maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report."
     ],
     [
      76,
@@ -2748,7 +2748,7 @@
     ],
     [
      87,
-     "The tray is the measured report printed by iterate (and by `agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
+     "The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time."
     ],
     [
      88,
@@ -2824,7 +2824,7 @@
     ],
     [
      106,
-     "`agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means."
+     "`maceff_agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means."
     ],
     [
      107,
@@ -2832,7 +2832,7 @@
     ],
     [
      108,
-     "`agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues."
+     "`maceff_agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues."
     ],
     [
      109,
@@ -2840,7 +2840,7 @@
     ],
     [
      110,
-     "`agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped."
+     "`maceff_agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped."
     ],
     [
      111,
@@ -2856,7 +2856,7 @@
     ],
     [
      114,
-     "`agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject."
+     "`maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject."
     ],
     [
      115,
@@ -2880,7 +2880,7 @@
     ],
     [
      120,
-     "`agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`."
+     "`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`."
     ],
     [
      121,
@@ -2896,11 +2896,11 @@
     ],
     [
      124,
-     "- `agentcad-gcode`: reading the sliced file a finalized part was printed from."
+     "- `maceff-agentcad-gcode`: reading the sliced file a finalized part was printed from."
     ],
     [
      125,
-     "- `agentcad-policies`: how this and every other policy is found and read."
+     "- `maceff-agentcad-policies`: how this and every other policy is found and read."
     ],
     [
      126,
@@ -2944,7 +2944,7 @@
     ],
     [
      136,
-     "This policy ships with agentcad and changes with the commands it governs; a change to a session command's behaviour updates this policy in the same pull request."
+     "This policy ships with maceff-agentcad and changes with the commands it governs; a change to a session command's behaviour updates this policy in the same pull request."
     ],
     [
      137,
@@ -2961,7 +2961,7 @@
     ],
     [
      4,
-     "**Scope**: Any agent or person designing a part with agentcad"
+     "**Scope**: Any agent or person designing a part with maceff-agentcad"
     ],
     [
      5,
@@ -2969,7 +2969,7 @@
     ],
     [
      6,
-     "**Commands**: agentcad session start, agentcad session iterate, agentcad session reopen, agentcad session tag, agentcad session note, agentcad session finalize, agentcad session status"
+     "**Commands**: maceff_agentcad session start, maceff_agentcad session iterate, maceff_agentcad session reopen, maceff_agentcad session tag, maceff_agentcad session note, maceff_agentcad session finalize, maceff_agentcad session status"
     ],
     [
      7,

@@ -1,4 +1,4 @@
-"""The recipes in the policies run: each ``console`` block marked ``# recipe:`` is a sequence of agentcad commands
+"""The recipes in the policies run: each ``console`` block marked ``# recipe:`` is a sequence of maceff-agentcad commands
 with the output it must show, executed here against a scratch copy of the examples. A policy's worked example is
 then a tested claim, and a change that breaks one fails here, in the same pull request.
 
@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agentcad import policy as pol
-from agentcad.engines import get_engine
+from maceff_agentcad import policy as pol
+from maceff_agentcad.engines import get_engine
 from tests.gcode_fixtures import run_cli
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -36,7 +36,7 @@ def _missing(engine):
 
 def _engines_named(recipe):
     """The engines a recipe's examples use, read from their project files."""
-    from agentcad.config import find_project
+    from maceff_agentcad.config import find_project
 
     names = set()
     for step in recipe.steps:
@@ -76,31 +76,31 @@ def test_a_recipe_runs_and_shows_what_it_says(recipe, workspace, capsys):
     workspace(recipe.workspace)
     for step in recipe.steps:
         rc, out, err = run_cli(capsys, *step.argv)
-        said = f"agentcad {' '.join(step.argv)} (in {recipe.policy}, recipe at line {recipe.line})"
+        said = f"maceff_agentcad {' '.join(step.argv)} (in {recipe.policy}, recipe at line {recipe.line})"
         assert rc == step.exit, f"{said} ended with {rc}, the recipe says {step.exit}:\n{out}\n{err}"
         missing = pol.expect_matches(step.expect, out + "\n" + err)
         assert missing is None, f"{said} did not show {missing!r}:\n{out}\n{err}"
 
 
 @pytest.mark.parametrize("body, said", [
-    ("# recipe: garden\n$ agentcad info\nx", "workspace 'garden'"),
-    ("# recipe: empty\n$ ls\nx", "runs agentcad"),
-    ("# recipe: empty\noutput first\n$ agentcad info", "output before the first step"),
+    ("# recipe: garden\n$ maceff_agentcad info\nx", "workspace 'garden'"),
+    ("# recipe: empty\n$ ls\nx", "runs maceff-agentcad"),
+    ("# recipe: empty\noutput first\n$ maceff_agentcad info", "output before the first step"),
     ("# recipe: empty\n# only a comment", "no step"),
-    ("# recipe: empty\n$ agentcad info\n# exit 0", "expects no output"),
-    ("# recipe: empty\n$ agentcad info\n...", "only '...'"),
-    ("# recipe: empty\n$ agentcad info\n# exit two\nx", "takes a number"),
+    ("# recipe: empty\n$ maceff_agentcad info\n# exit 0", "expects no output"),
+    ("# recipe: empty\n$ maceff_agentcad info\n...", "only '...'"),
+    ("# recipe: empty\n$ maceff_agentcad info\n# exit two\nx", "takes a number"),
 ])
 def test_a_malformed_recipe_is_refused_by_policy_and_line(body, said):
     text = f"# T\n\n```console\n{body}\n```\n"
     with pytest.raises(pol.PolicyError, match=said):
-        pol.recipes(pol.Policy("agentcad-x", text, {}))
+        pol.recipes(pol.Policy("maceff-agentcad-x", text, {}))
 
 
 def test_a_recipe_under_another_fence_is_refused_not_skipped():
-    text = "# T\n\n```sh\n# recipe: empty\n$ agentcad info\nRegistered\n```\n"
+    text = "# T\n\n```sh\n# recipe: empty\n$ maceff_agentcad info\nRegistered\n```\n"
     with pytest.raises(pol.PolicyError, match="a recipe goes in a `console` fence"):
-        pol.recipes(pol.Policy("agentcad-x", text, {}))
+        pol.recipes(pol.Policy("maceff-agentcad-x", text, {}))
 
 
 def test_expected_lines_match_in_order_with_dots_for_any_text():

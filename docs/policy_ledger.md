@@ -1,16 +1,16 @@
 # Policy ledger
 
-Where the guidance in agentcad's policies came from. Before the policies existed, the know-how lived in working notes and scripts kept outside the package: three workflow skills, the index of a toolbox of probe scripts, two method pages and a set of design critiques from a knowledge base, and the definition of a reviewer agent. Each point of those sources is listed below with the policy section that now carries it, or with the reason it was not carried.
+Where the guidance in maceff-agentcad's policies came from. Before the policies existed, the know-how lived in working notes and scripts kept outside the package: three workflow skills, the index of a toolbox of probe scripts, two method pages and a set of design critiques from a knowledge base, and the definition of a reviewer agent. Each point of those sources is listed below with the policy section that now carries it, or with the reason it was not carried.
 
-Policies are named without the `agentcad-` prefix, with a section number where one applies: `design-practice 3` is `agentcad policy read design-practice --section 3`. Points are paraphrased, with the parts they were learned on described rather than named.
+Policies are named without the `maceff-agentcad-` prefix, with a section number where one applies: `design-practice 3` is `maceff_agentcad policy read design-practice --section 3`. Points are paraphrased, with the parts they were learned on described rather than named.
 
 Reasons a point was not carried:
 
 - **local practice**: a step that belongs to one lab's own workflow (its knowledge base, notes, archives, experiments or file conventions). It stays in a local skill and is not part of the tool's guidance.
-- **replaced by a command**: a script whose job an agentcad command now does; the command's policy carries the guidance.
+- **replaced by a command**: a script whose job an maceff-agentcad command now does; the command's policy carries the guidance.
 - **part history**: the numbers, events or revisions of one particular part.
 - **version detail**: a defect of one release of a library.
-- **kernel detail**: a call or file-format detail used outside agentcad, with no agentcad command behind it.
+- **kernel detail**: a call or file-format detail used outside maceff-agentcad, with no maceff-agentcad command behind it.
 - **agent runtime**: how an agent runs its own work, not how the tool is used.
 
 ## S1: Design workflow skill (build123d)
@@ -19,7 +19,7 @@ Reasons a point was not carried:
 |---|---|
 | Not for editing a STEP that has no source | `reverse-engineering 7` |
 | Not for OpenSCAD or BOSL2 work | not carried: local practice (the OpenSCAD engine itself is `engines 4`) |
-| Not for repairing a mesh-only object | not carried: mesh repair is not an agentcad capability (`engines 5` covers modelling on a grid) |
+| Not for repairing a mesh-only object | not carried: mesh repair is not an maceff-agentcad capability (`engines 5` covers modelling on a grid) |
 | Consult the knowledge-base index and its recurring findings first | not carried: local practice; the recurring findings are carried (see S7) |
 | Consult the lab's learnings index | not carried: local practice |
 | Look at every render before reporting it | `session 2.2`, `render-export 1.1` |
@@ -107,7 +107,7 @@ Reasons a point was not carried:
 | One mesh writer's API spelling | not carried: kernel detail |
 | Exclude notebooks and environments when searching CAD trees | not carried: agent runtime |
 | Defeaturing can fail politely; fall back to a cut with a tool solid | `reverse-engineering 7` step 4 |
-| Reference scripts for the steps | not carried: kernel detail (no agentcad editing command yet; captured as an idea) |
+| Reference scripts for the steps | not carried: kernel detail (no maceff-agentcad editing command yet; captured as an idea) |
 | Where derived files go in the lab's library | not carried: local practice |
 | Report measured numbers as facts and label the rest as estimates | `design-practice 4` |
 
