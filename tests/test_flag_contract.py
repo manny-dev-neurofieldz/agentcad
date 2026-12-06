@@ -560,6 +560,18 @@ COMMANDS = (
         Cell("--output", ("-o", "{D}/inv.json"), CHANGES),
         Cell("--define", ("-D", "bore=6"), {"program": CHANGES, "step": SAYS}),
     )),
+    Command(("probe", "datums"), EXACT, geometry=True,
+            refused=(("stl", ("{D}/block.stl",), "STL"),), cells=(
+        Cell("--json", ("--json",), CHANGES),
+        Cell("--define", ("-D", "bore=6"), {"program": CHANGES, "step": SAYS}),
+    )),
+    Command(("probe", "mates"), EXACT, geometry=True, base=("--with", "{D}/block.py@0,0,0"),
+            refused=(("stl", ("{D}/block.stl",), "STL"),), cells=(
+        Cell("--with", ("--with", "{D}/block.py@500,0,0"), CHANGES),
+        Cell("--near", ("--near", "1000"), CHANGES, needs=("--with", "{D}/block.py@500,0,0")),
+        Cell("--json", ("--json",), CHANGES),
+        Cell("--define", ("-D", "bore=6"), {"program": CHANGES, "step": SAYS}),
+    )),
     Command(("probe", "rays"), GEOMETRY, geometry=True, base=("--line", "-30,0,0:1,0,0"), cells=(
         Cell("--line", ("--line", "0,-20,0:0,1,0"), CHANGES),
         Cell("--fan", ("--fan", "5,0,0:0,0,1:90"), CHANGES),
