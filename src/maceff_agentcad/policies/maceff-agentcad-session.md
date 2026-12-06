@@ -165,12 +165,12 @@ Max iter:    10
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
 Iteration v1 recorded
 Rendered 4 view(s)
-bbox       [66, 50.57, 12]
+bbox       [74, 47.88, 12]
 counts     solids 1
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad -D rows=2
 Iteration v2 recorded
 Report v2 vs v1:
-bbox       [66, 36.71, 12] (+0, -13.86, +0)
+bbox       [74, 34.02, 12] (+0, -13.86, +0)
 counts     solids 1 (+0)
 $ maceff_agentcad session note examples/hex_tray "two rows: the tray now fits a 40 mm drawer"
 Note added to v2

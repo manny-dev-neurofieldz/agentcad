@@ -193,13 +193,13 @@ With `[qc] gate = true`, an error holds the part back: finalize still writes the
 
 ## 6 Recipes
 
-The hex tray example judged against the default printer. Its top view already shows pockets meeting corner to corner; QC puts numbers and places on it: walls of 0.56 mm between the offset rows against a 0.9 mm limit.
+The hex tray example's first version (`walkthrough/v1.scad`, before its walkthrough fixed it) judged against the default printer. Its top view already shows pockets meeting corner to corner; QC puts numbers and places on it: walls of 0.56 mm between the offset rows against a 0.9 mm limit.
 
 ```console
 # recipe: examples
 $ maceff_agentcad session start examples/hex_tray
 Session started
-$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
 Iteration v1 recorded
 $ maceff_agentcad qc examples/hex_tray
 hex_tray v1 against Original Prusa MK4
@@ -209,7 +209,7 @@ limits: min_wall_mm 0.9
 qc: 0 error(s), 27 warning(s)
 ```
 
-Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. Here the cause is in the source: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours nearly meet. Next: fix the source, iterate, and run QC again until the warnings that matter are gone.
+Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. Here the cause is in the source: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours nearly meet. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
 
 QC judges an iteration, so a project with no session has nothing to judge:
 
