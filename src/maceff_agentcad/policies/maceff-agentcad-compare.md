@@ -7,10 +7,11 @@
 
 ## Purpose
 
-A replication or a revision is judged against something: an original STEP, a reference program, an earlier revision. `maceff_agentcad compare` answers in three instruments of different strength: a gate on the number of section loops per plane, which catches a missing or extra feature outright; distances between the two sections inside named windows, which say where a feature differs and by how much; and a sampled deviation over the whole surface, which summarises. This policy says what each instrument measures, how to read it, and why the strongest number is rarely the smallest one.
+A replication or a revision is judged against something: an original STEP, a reference program, an earlier revision. `maceff_agentcad compare` answers in three instruments of different strength: a gate on the number of section loops per plane, which catches a missing or extra feature outright; distances between the two sections inside named windows, which say where a feature differs and by how much; and a sampled deviation over the whole surface, which summarises, measured vertex to vertex and, more truthfully on flat faces, point to triangle. This policy says what each instrument measures, how to read it, and why the strongest number is rarely the smallest one.
 
 ## Reaching for It
 
+- Holes or walls that may have moved a fraction of a millimetre on a large flat part: `maceff_agentcad compare`, and read the point-to-triangle deviation (section 4.1), not the vertex one.
 - A rebuild or a revision judged against an original STEP, a reference program or an earlier revision: `maceff_agentcad compare`, with planes through every feature that matters.
 - Two parts that must fit together, rather than match: `maceff_agentcad fit` (`maceff-agentcad-fit`).
 - What an original is made of, before building anything: the probes (`maceff-agentcad-probe-recover`, `maceff-agentcad-probe-inspect`).
@@ -33,6 +34,10 @@ A replication or a revision is judged against something: an original STEP, a ref
 **4 Sampled Deviation**
 - What does the deviation measure, in both directions?
 - What sets its floor, and what does it not show?
+
+**4.1 Point to Triangle**
+- How does the point-to-triangle deviation differ from the vertex one, and which keys carry each?
+- When do the two numbers disagree, and which one is read?
 
 **5 Reading a Comparison**
 - In which order are the numbers read, and what does each prove?
@@ -78,6 +83,12 @@ The deviation compares surface samples both ways: from the candidate to the orig
 
 Its floor is the sampling: two identical surfaces sampled at different vertices still differ by up to the vertex spacing. The two directions differ when one part has material the other lacks: a feature present only in the candidate shows in candidate to original. A tight deviation is not evidence of function: a beam half as thick and a hub a quarter too full can average out over the surface.
 
+### 4.1 Point to Triangle
+
+Beside the vertex deviation, compare measures from the points of a lattice on one surface (spacing a hundred-and-fiftieth of the larger bounding-box diagonal) to the triangles of the other, each distance the exact distance to the nearest triangle, both ways. It is printed as `point-to-triangle deviation` with the same median, 95th percentile, maximum, rms and worst 5 % clusters, and written to `compare.json` under `deviation_surface` (with `step_mm`, the lattice spacing); the vertex numbers stay under `deviation`. A large flat face has vertices only at its edges, so nearest-vertex reads the distance to the neighbouring vertex wherever the two sources are faceted differently (an exact original against an STL, or an STL against an STL cut finer): a plate whose hole moved 0.2 mm reads 0.3 mm or more by vertices and 0.2 mm point to triangle. Its floor is the sagitta of the tessellation (an exact source here is cut to a twentieth of the lattice spacing) and a mesh's own faceting, not the vertex spacing.
+
+When the two disagree, the vertex number carries the facet spacing and the point-to-triangle one the geometry; read the second, and use the first only to see how much of the first was sampling. It sees a feature in a mesh as well as in an exact source: an STL on either side is read by triangles in the same way, and nothing is refused for being open here, since no containment is tested.
+
 ## 5 Reading a Comparison
 
 ```mermaid
@@ -88,7 +99,7 @@ flowchart LR
     W -- "yes" --> D["deviation: summary, and the worst 5% the windows did not cover"]
 ```
 
-Read the gate first: a count that differs is a missing or extra feature, and no distance makes up for it. Then the windows, feature by feature: they say where the parts differ and by how much, at the resolution of exact curves. Then the deviation, as the summary and as a pointer to regions the windows did not cover (its worst 5 %). For a replication, aim for window percentiles under the original's own export discretisation and a deviation at its sampling floor; for a revision, the windows over the changed features should show the change and the others nothing.
+Read the gate first: a count that differs is a missing or extra feature, and no distance makes up for it. Then the windows, feature by feature: they say where the parts differ and by how much, at the resolution of exact curves. Then the point-to-triangle deviation, as the summary and as a pointer to regions the windows did not cover (its worst 5 %). For a replication, aim for window percentiles under the original's own export discretisation and a deviation at the tessellation's floor; for a revision, the windows over the changed features should show the change and the others nothing.
 
 ## 6 Recipes
 
@@ -118,11 +129,24 @@ loop-count gate: FAILED
 
 Four loops are the plate's outline and its three holes. Next: find the missing loop on the overlay (`-o DIR`) and rebuild; no window or deviation is read while the gate fails.
 
+The same plate with its outer holes 0.2 mm farther out, read by the point-to-triangle deviation: the holes at both ends moved 0.2 mm, the middle one did not.
+
+```console
+# recipe: examples
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o plate.step
+Exported:
+$ maceff_agentcad compare plate.step examples/peg_plate/source/peg_plate.py -D part=plate -D pitch=15.2
+point-to-triangle deviation candidate->original p95 ... max 0.2
+```
+
+The maximum is the hole shift, 0.2 mm, read to the triangle; the p95 is lower because only the walls of two holes moved. Next: window the moved holes on a plane (`--planes z=0 --window`) to read each one on its own.
+
 ## 7 Constraints to Probe
 
 - Loops are counted only between exact sources: `maceff_agentcad compare A B --planes ...` says so in a `note:` line of its report when either is a mesh, and then reports the deviation alone.
 - A plane that misses a feature cannot count it: `maceff_agentcad probe section SOURCE --planes ...` shows each plane's loops before they are compared (`maceff-agentcad-probe-recover`).
 - A loop cap limits the overlays, never the gate: `maceff_agentcad compare ... --max-loops N` says when it applied.
+- The point-to-triangle number is the geometry and the vertex number carries the facet spacing: `maceff_agentcad compare` prints both; a source compared with a differently faceted copy of itself shows the gap between them, and `deviation_surface` in `compare.json` is the one to quote.
 - The deviation's floor is the sampling: `maceff_agentcad compare` of a source against itself reads near that floor, which is the smallest difference the number can show.
 - `-D` reaches only a candidate that is a program: `maceff_agentcad compare` names it on stderr as ignored for a STEP or STL candidate.
 
@@ -136,6 +160,7 @@ Four loops are the plate's outline and its three holes. Next: find the missing l
 
 ## 9 Anti-Patterns
 
+- **The vertex deviation as the gap**: nearest-vertex distances include the spacing of the facets; quote the point-to-triangle number.
 - **The deviation alone**: a small p95 can hide a missing tooth and a misplaced wall; read the gate and the windows first.
 - **One window over two features**: the nearer feature answers for both; name a window per feature.
 - **A capped count as evidence**: a listing that kept N loops says nothing about loop N + 1.

@@ -166,8 +166,11 @@ def _write_geometry(root: Path):
     program("block.py", BLOCK, stl=True)
     program("fillets.py", FILLETS, step=True)
     program("plate.py", PLATE)
-    program("slot/source/slot.py", SLOT)
-    program("key/source/key.py", KEY)
+    program("slot/source/slot.py", SLOT, stl=True)
+    program("key/source/key.py", KEY, stl=True)
+    data = (root / "block.stl").read_bytes()               # a block with one facet dropped: an open mesh
+    count = struct.unpack_from("<I", data, 80)[0]
+    (root / "open.stl").write_bytes(data[:80] + struct.pack("<I", count - 1) + data[84:84 + 50 * (count - 1)])
     (root / "slot" / "maceff-agentcad.toml").write_text(MATES_SLOT.format(nominal=0.1))
     (root / "key" / "part.toml").write_text(MATES_KEY)
     (root / "alt_slot").mkdir()
@@ -624,8 +627,9 @@ COMMANDS = (
         Cell("--define", ("-D", "bore=6"), EXACT_ONLY),
     )),
     Command(("fit",), {"program": ("{D}/slot/source/slot.py", "{D}/key/source/key.py"),
-                       "step": ("{D}/slot/source/slot.step", "{D}/key/source/key.step")}, geometry=True,
-            refused=(("stl", ("{D}/block.stl", "{D}/key/source/key.step"), "mesh"),), cells=(
+                       "step": ("{D}/slot/source/slot.step", "{D}/key/source/key.step"),
+                       "stl": ("{D}/slot/source/slot.stl", "{D}/key/source/key.stl")}, geometry=True,
+            refused=(("open mesh", ("{D}/open.stl", "{D}/key/source/key.step"), "open"),), cells=(
         Cell("--offset", ("--offset", "0,0,20"), CHANGES, exit=0),
         Cell("--spin", ("--spin", "90"), CHANGES),
         Cell("--spin-axis", ("--spin-axis", "x"), CHANGES, needs=("--spin", "90")),
@@ -649,8 +653,8 @@ COMMANDS = (
         Cell("--allow", ("--allow", "100000"), CHANGES, exit=0),
         Cell("--output-dir", ("-o", "{D}/fitout"), CHANGES),
         Cell("--record", ("--record",), CHANGES, needs=("--mate", "key_in_slot")),
-        Cell("--a-define", ("--a-define", "width=8"), {"program": CHANGES, "step": SAYS}),
-        Cell("--b-define", ("--b-define", "width=5"), {"program": CHANGES, "step": SAYS}),
+        Cell("--a-define", ("--a-define", "width=8"), EXACT_ONLY),
+        Cell("--b-define", ("--b-define", "width=5"), EXACT_ONLY),
     )),
     Command(("gcode", "decode"), dict(SLICED_A, badcrc=("{D}/a_badcrc.bgcode",)), cells=(
         Cell("--output", ("-o", "{D}/out.gcode"), {"gcode": CHANGES, "bgcode": CHANGES, "badcrc": Same(
