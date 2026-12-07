@@ -774,7 +774,7 @@ def test_probe_knobs_through_the_cli(knob_part, tmp_path, capsys):
     text = capsys.readouterr().out
     assert "7 builds (1 base + 2 per knob)" in text and "knob width: base 20, delta 2" in text
     assert "live: both sides change the part" in text
-    assert "DEAD: no change in volume, area, bounding box or solid count either way" in text
+    assert "DEAD: no change in volume, area, bounding box, solid count, centroid or inertia either way" in text
     assert "SATURATED: increasing it changes nothing, decreasing it does" in text
     data = json.loads(out.read_text())
     assert [k["verdict"] for k in data["knobs"]] == ["live", "dead", "saturated"]
@@ -805,3 +805,26 @@ def test_equal_deviations_are_never_split_by_sort_order():
     w = worst_region(P, d)
     assert w["n"] == 120 and w["n_clusters"] == 3          # 5% of 1020 is 51: the tie brings in all 120
     assert sorted(round(c["center"][0]) for c in w["clusters"]) == [-15, 0, 15]
+
+
+MOVED = '''from build123d import *
+
+def build(at=0.0, pitch=10.0):
+    plate = Box(60, 20, 4)
+    plate -= Pos(at, 0, 0) * Cylinder(2, 10)                      # one hole, moved along the plate
+    for x in (-pitch, pitch):
+        plate -= Pos(x, 5, 0) * Cylinder(1, 10)                    # two holes spread symmetrically
+    return plate
+'''
+
+
+def test_a_knob_that_only_moves_or_spreads_features_is_live_by_centroid_or_inertia(tmp_path):
+    from maceff_agentcad import knobs
+    src = tmp_path / "moved.py"
+    src.write_text(MOVED)
+    res = knobs.knob_sweep(src, ["at=3", "pitch=3"])
+    at, pitch = res["knobs"]
+    assert at["verdict"] == "live" and at["plus"]["volume"] == pytest.approx(0, abs=1e-6)
+    assert at["plus"]["centroid"][0] < 0                            # material shifts away from the hole
+    assert pitch["verdict"] == "live" and pitch["plus"]["centroid"] == [0.0, 0.0, 0.0]
+    assert any(pitch["plus"]["inertia"])                            # only the spread sees it

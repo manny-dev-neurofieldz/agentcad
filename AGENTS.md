@@ -78,6 +78,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad status`: Show project status
 - `maceff_agentcad targets`: Registered output targets and the capabilities each declares
 - `maceff_agentcad tool run`: Run one tool call (a name and its JSON input) and print the command line, exit status, stdout and stderr as JSON
+- `maceff_agentcad variants`: Sweep one parameter of a build123d program over the values given; measure each build, say how each measure moves, refuse a sweep that moves nothing
 - `maceff_agentcad viewer`: Regenerate HTML viewer from project files
 
 ## Policies: what to ask of each
@@ -727,7 +728,7 @@ Commands: `maceff_agentcad probe flex`
 
 ### maceff-agentcad-probe-inspect: Inspection Probes: Rays, Knobs and the Census
 
-Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_agentcad probe inventory`
+Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_agentcad probe inventory`, `maceff_agentcad variants`
 
 **1 Choosing the Probe**
 - Which question does each inspection probe answer?
@@ -781,6 +782,9 @@ Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_a
 **5.1 Reading the Verdicts**
 - What do live, saturated, dead, partial and refused mean?
 - What does a dead verdict not prove?
+
+**5.2 Variants: How a Parameter Moves the Part**
+- What does a sweep build and measure, and when is it refused?
 
 **6 Recipes**
 - What do a width, an axis and a knob look like when measured, as commands?
