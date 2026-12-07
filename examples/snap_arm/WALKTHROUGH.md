@@ -16,13 +16,13 @@ What would a firm press do if nothing stopped the arm? The `unstopped` case runs
 ```console
 # recipe: examples
 $ maceff_agentcad probe flex examples/snap_arm/source/snap_arm.py --spec examples/snap_arm/source/snap_arm.flex.toml --case unstopped --png flexpng
-  PETG x1: peak strain 0.831 % at [0.15, 3.85]; 16.63 MPa (0.3326 of yield); tip +2.62777 mm linear
+  PETG x1: peak strain 0.831 % at [0.15, 3.85] (reads low by about 17 %: 6 cells over the half-thickness); 16.63 MPa (0.3326 of yield, up to 0.3993); tip +2.62777 mm (linear)
 # image: flexpng/unstopped_PETG_1.png -> unstopped_1N.png
 ```
 
 ![Try 1: 1 N with no post: the arm bends down through where the post stands](../../docs/images/snap_arm/unstopped_1N.png)
 
-**Looked at**: the arm curved down from its root and, near its tip, drawn straight through the post's outline: with no stop in the case, nothing stops it. **Measured**: 1 N takes the tip 2.6 mm, three times the gap, and the root to 0.83 % strain, a third of PETG's yield. Linear in force, so 3 N would reach yield; a hand press does that easily.
+**Looked at**: the arm curved down from its root and, near its tip, drawn straight through the post's outline: with no stop in the case, nothing stops it. **Measured**: 1 N takes the tip 2.6 mm, three times the gap, and the root to 0.83 % strain, a third of PETG's yield as read; on this grid the root is 6 cells over its half-thickness, so the reading is about 17 % low and the arm is up to 0.4 of yield. Linear in force, so about 2.5 N would reach yield; a hand press does that easily.
 
 ## Try 2: with the post
 
@@ -31,7 +31,7 @@ $ maceff_agentcad probe flex examples/snap_arm/source/snap_arm.py --spec example
 $ maceff_agentcad probe flex examples/snap_arm/source/snap_arm.py --spec examples/snap_arm/source/snap_arm.flex.toml --case press --png flexpng
 case press: a finger presses the tip | gap pairs post 19
   PETG x0.2: first gap to close: post at x0.347193; gaps post open (0.33916 mm left); peak strain 0.166 % at [0.15, 3.85]
-  PETG x2: first gap to close: post at x0.347193; gaps post CLOSED; peak strain 0.237 % at [0.15, 3.85]
+  PETG x2: first gap to close: post at x0.347193; gaps post CLOSED (takes 1.874 N); peak strain 0.237 % at [0.15, 3.85]
 # image: flexpng/press_PETG_2.png -> press_2N.png
 ```
 

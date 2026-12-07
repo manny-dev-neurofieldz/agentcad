@@ -29,6 +29,8 @@ K_PEN = 50.0
 CLOSE_TOL = 1e-9
 #: Two starts agree when their displacements differ by less than this fraction of the larger (or 1e-5 mm).
 AGREE = 1e-3
+#: How far (in cells) the pad-to-stop distance in the section may differ from a gap's stated value.
+GAP_TOL = 0.6
 NU_DEFAULT = 0.34
 
 
@@ -165,7 +167,7 @@ def parse_spec(data: Dict[str, Any]) -> Spec:
             raise SpecError(f"{where}.gap: a gap is 0 or more")
         gaps[d["name"]] = {"pad": _region(d.get("pad"), where + ".pad"),
                            "stop": _region(d["stop"], where + ".stop") if "stop" in d else None,
-                           "normal": (n[0] / ln, n[1] / ln), "gap": g}
+                           "normal": (n[0] / ln, n[1] / ln), "gap": g, "name": d["name"]}
 
     pins = {}
     for i, d in enumerate(data.get("pin", [])):
@@ -474,6 +476,22 @@ def _pairs(grid, gap):
         j = int(np.argmin(d))
         if d[j] <= 2.5 * grid.h:
             out.append((int(p), int(stop[j]), n, g))
+    if out:
+        # the solve uses the spec's gap: it must be the gap the section has, or a settled result is silently wrong.
+        # The section's gap is the closest approach along the normal between a pad node and a stop node in line
+        # with it, measured without the spec's value (pairing by it would pull the measure toward it).
+        dx = grid.X[stop][None, :] - grid.X[pad][:, None]
+        dy = grid.Y[stop][None, :] - grid.Y[pad][:, None]
+        along = dx * n[0] + dy * n[1]
+        across = np.abs(-dx * n[1] + dy * n[0])
+        inline = (across <= 0.5 * grid.h) & (along > -0.5 * grid.h)
+        if not inline.any():
+            raise SpecError(f"[[gap]] {gap.get('name', '?')}: no stop node lies in line with the pad along the normal")
+        measured = float(along[inline].min())
+        if abs(measured - g) > GAP_TOL * grid.h:
+            raise SpecError(f"[[gap]] {gap.get('name', '?')}.gap: the spec says {g:g} mm, but the pad and the stop are "
+                            f"{measured:.3g} mm apart along the normal in the section (grid {grid.h:g} mm); "
+                            f"give the gap the geometry has, or move the regions")
     return out
 
 
@@ -510,7 +528,11 @@ class Problem:
         active = None                                   # first pass: every contact open, or every one closed
         settled, it, du = False, 0, float("inf")
         cons_last = []
-        for it in range(1, self.iterations + 1):
+        sizes: List[int] = []
+        # each pass that does not settle changes the closed set; one that only frees nodes frees at least one, so a
+        # set of n gap pairs needs at most about n passes: [solver].iterations is a floor, not a cap below that
+        limit = _pass_limit(self.iterations, len(pairs))
+        for it in range(1, limit + 1):
             cons = []                                   # (key, [(dof, coef)], gap): closure = sum(u*coef) - gap
             for i, (p, s, n, g) in enumerate(pairs):
                 dofs = [(2 * p, n[0]), (2 * p + 1, n[1])] + ([(2 * s, -n[0]), (2 * s + 1, -n[1])] if s is not None else [])
@@ -561,14 +583,29 @@ class Problem:
             if new == active and du < 1e-7 + 1e-6 * max(float(np.abs(u).max()), 1e-9):
                 settled = True
                 break
+            sizes.append(len(new) if new <= active else -1)    # -1: the set grew or changed, not only shrank
             active = new
         forces = {}
         for key, dofs, g in cons_last:
             c = sum(u[d] * cf for d, cf in dofs) - g
             if c > 0:
                 forces[key] = (K_PEN * c, dofs)
-        return u, {"settled": settled, "iterations": it, "last_change": du, "closure": {
+        shrinking = bool(sizes) and all(x >= 0 for x in sizes[-3:])
+        return u, {"settled": settled, "iterations": it, "shrinking": shrinking and not settled,
+                   "last_change": du, "closure": {
             key: sum(u[d] * cf for d, cf in dofs) - g for key, dofs, g in cons_last}, "forces": forces}
+
+
+def _pass_limit(iterations: int, gap_pairs: int) -> int:
+    """Passes allowed: [solver].iterations, raised to the gap pairs plus ten (a closed set that only shrinks
+    frees at least one pair a pass)."""
+    return max(iterations, gap_pairs + 10)
+
+
+def _unsettled(ra, rb) -> str:
+    if ra.get("shrinking") or rb.get("shrinking"):
+        return "the closed set was still shrinking when the passes ran out: raise [solver].iterations"
+    return "no fixed point within [solver].iterations: the closed set changes back and forth"
 
 
 def _agree(np, ua, ub):
@@ -585,22 +622,28 @@ def _watch(grid, w, u):
         return None
     px, py = grid.X[nodes].mean(), grid.Y[nodes].mean()
     ux, uy = u[2 * nodes].mean(), u[2 * nodes + 1].mean()
+    rec = {"displaced_at": [round(float(px + ux), 5), round(float(py + uy), 5)]}
     if "radial_about" in w:
         a, b = w["radial_about"]
         r0 = math.hypot(px - a, py - b) or 1e-12
         er = ((px - a) / r0, (py - b) / r0)
         linear = ux * er[0] + uy * er[1]
-        displaced = math.hypot(px + ux - a, py + uy - b) - r0
+        # a linear model turns a rotation into a tangent: across it the radius is wrong by about d^2 / r, a size it
+        # cannot see; both readings of the same linear field differ by just that, so neither is a second opinion
+        tangential = abs(ux * er[1] - uy * er[0])
+        err = tangential ** 2 / r0
     else:
         d = w["direction"]
         linear = ux * d[0] + uy * d[1]
-        displaced = linear
-    rec = {"linear_mm": round(float(linear), 5), "by_displaced_position_mm": round(float(displaced), 5)}
+        err = 0.0
+    rec.update(linear_mm=round(float(linear), 5), model_error_mm=round(float(err), 5))
     if "clear" in w:
         c = w["clear"]
-        ok = [(v >= c) if c >= 0 else (v <= c) for v in (linear, displaced)]
         rec["clear_mm"] = c
-        rec["verdict"] = "CLEAR" if all(ok) else ("WITHIN THE MODEL'S ERROR" if any(ok) else "NOT CLEAR")
+        if abs(linear - c) <= err:
+            rec["verdict"] = "WITHIN THE MODEL'S ERROR"
+        else:
+            rec["verdict"] = "CLEAR" if ((linear >= c) if c >= 0 else (linear <= c)) else "NOT CLEAR"
     return rec
 
 
@@ -679,7 +722,37 @@ def _peak(np, grid, u, away):
     return float(vals[k]), (round(float(grid.cu[k]), 3), round(float(grid.cv[k]), 3))
 
 
-def _gap_state(tags, rec, pairs):
+def _cells_across(np, grid, k) -> float:
+    """Cells over the half-thickness at cell k: the material along the inward normal there, halved. The normal
+    points from the nearest cell outside the part to k; at a root, where an arm meets a thicker base, that line
+    crosses the arm, not the base."""
+    ndimage = _deps()[3]
+    if getattr(grid, "_nearest_out", None) is None:
+        _, grid._nearest_out = ndimage.distance_transform_edt(grid.mask, return_indices=True)
+    mask = grid.mask
+    i0, j0 = int(grid.ii[k]), int(grid.jj[k])
+    oi, oj = grid._nearest_out[0][i0, j0], grid._nearest_out[1][i0, j0]
+    di, dj = i0 - oi, j0 - oj
+    ln = math.hypot(di, dj) or 1.0
+    di, dj = di / ln, dj / ln
+    t = 0.0
+    while True:                                        # march inward in half-cell steps until the outline
+        a, b = int(round(i0 + (t + 0.5) * di)), int(round(j0 + (t + 0.5) * dj))
+        if not (0 <= a < mask.shape[0] and 0 <= b < mask.shape[1] and mask[a, b]):
+            break
+        t += 0.5
+    return (t + 1.0) / 2.0                             # the line from k's outer face to the far side, halved
+
+
+def _low_reading(np, grid, u, away) -> Dict[str, float]:
+    """A peak at a surface is a cell average: it reads low by about one cell over the half-thickness there."""
+    sm, _ = grid.stress_over_E(u)
+    k = int(np.argmax(np.where(away, sm, 0.0)))
+    n = _cells_across(np, grid, k)
+    return {"peak_cells_half_thickness": round(n, 1), "peak_reads_low": round(1.0 / max(n, 1.0), 3)}
+
+
+def _gap_state(tags, rec, pairs, Eb: Optional[float] = None):
     closed = {}
     for key, c in rec["closure"].items():
         if key[0] == "g" and c > -CLOSE_TOL:
@@ -689,8 +762,13 @@ def _gap_state(tags, rec, pairs):
         if key[0] == "g":
             g = tags[key[1]]
             left[g] = min(left.get(g, float("inf")), max(-c, 0.0))
-    return {g: {"closed_nodes": closed.get(g, 0), "of": tags.count(g), "gap_left_mm": round(left.get(g, 0.0), 5)}
-            for g in dict.fromkeys(tags)}
+    out = {g: {"closed_nodes": closed.get(g, 0), "of": tags.count(g), "gap_left_mm": round(left.get(g, 0.0), 5)}
+           for g in dict.fromkeys(tags)}
+    if Eb is not None:                                    # the force each gap's stop takes, in N
+        for g in out:
+            out[g]["reaction_N"] = round(sum(fk for key, (fk, _) in rec["forces"].items()
+                                             if key[0] == "g" and tags[key[1]] == g) * Eb, 6)
+    return out
 
 
 def _run_loads(np, grid, prob, spec, case, pairs, tags, cx, cy, png_dir, cname, polys):
@@ -740,16 +818,18 @@ def _run_loads(np, grid, prob, spec, case, pairs, tags, cx, cy, png_dir, cname, 
             settled = ra["settled"] and rb["settled"] and _agree(np, ua, ub)
             row = {"material": mat["name"], "scale": scale, "settled": settled, "iterations": [ra["iterations"], rb["iterations"]]}
             if not settled:
-                row["why"] = ("no fixed point within [solver].iterations" if not (ra["settled"] and rb["settled"])
+                row["why"] = (_unsettled(ra, rb) if not (ra["settled"] and rb["settled"])
                               else "the two starts end in different states")
                 rows.append(row)
                 continue
             strain, at = _peak(np, grid, ua, away)
+            low = _low_reading(np, grid, ua, away)
             row.update({"loads": {n: _load_text(spec.loads[n], scale) for n in case["loads"]},
-                        "gaps": _gap_state(tags, ra, pairs), "peak_strain": round(strain, 6), "peak_at": at,
-                        "peak_stress_MPa": round(strain * E, 3)})
+                        "gaps": _gap_state(tags, ra, pairs, E * spec.thickness), "peak_strain": round(strain, 6),
+                        "peak_at": at, "peak_stress_MPa": round(strain * E, 3), **low})
             if mat["yield"]:
                 row["of_yield"] = round(strain * E / mat["yield"], 4)
+                row["of_yield_upper"] = round(strain * E / mat["yield"] / max(1.0 - low["peak_reads_low"], 0.5), 4)
             row["watch"] = {n: _watch(grid, w, ua) for n, w in spec.watches.items()}
             row["peaks"] = _named_peaks(np, grid, ua, spec, E)
             reaction = _reaction(np, grid, prob, ua, f, pre, E * spec.thickness)
@@ -811,7 +891,7 @@ def _run_pins(np, grid, prob, spec, case, pairs, tags, cx, cy, png_dir, cname, p
         row = {"step": step, "fraction": round(frac, 4), "pins": {n: [round(pl[0][0], 4), round(pl[0][1], 4)] for n, pl in zip(case["pins"], placed)},
                "settled": settled and not embedded, "iterations": [ra["iterations"], rb["iterations"]]}
         if not row["settled"]:
-            row["why"] = ("no fixed point within [solver].iterations" if not (ra["settled"] and rb["settled"])
+            row["why"] = (_unsettled(ra, rb) if not (ra["settled"] and rb["settled"])
                           else "the two starts end in different states" if not settled
                           else f"pin {case['pins'][embedded - 1]} ends inside the part's material: a false state")
             rows.append(row)
@@ -822,7 +902,8 @@ def _run_pins(np, grid, prob, spec, case, pairs, tags, cx, cy, png_dir, cname, p
         ay_ = np.concatenate([away_base[1], grid.Y[pin_nodes]]) if pin_nodes else away_base[1]
         away = _away_mask(np, grid, ax_, ay_, spec.exclude)
         strain, at = _peak(np, grid, ua, away)
-        row.update({"gaps": _gap_state(tags, ra, pairs), "peak_strain": round(strain, 6), "peak_at": at,
+        low = _low_reading(np, grid, ua, away)
+        row.update({"gaps": _gap_state(tags, ra, pairs), "peak_strain": round(strain, 6), "peak_at": at, **low,
                     "watch": {n: _watch(grid, w, ua) for n, w in spec.watches.items()},
                     "peaks": _named_peaks(np, grid, ua, spec)})
         per_mat = {}
@@ -847,6 +928,7 @@ def _run_pins(np, grid, prob, spec, case, pairs, tags, cx, cy, png_dir, cname, p
                 m["torque_Nm"] = round(tq * Eb / 1000.0, 6)
             if mat["yield"]:
                 m["of_yield"] = round(strain * mat["E"] / mat["yield"], 4)
+                m["of_yield_upper"] = round(strain * mat["E"] / mat["yield"] / max(1.0 - low["peak_reads_low"], 0.5), 4)
             per_mat[mat["name"]] = m
         row["materials"] = per_mat
         rows.append(row)
@@ -921,24 +1003,31 @@ def render(res: Dict[str, Any]) -> List[str]:
             gaps = r.get("gaps", {})
             if gaps:
                 parts.append("gaps " + ", ".join(f"{g} {'CLOSED' if s['closed_nodes'] else 'open'}"
-                                                 + ("" if s["closed_nodes"] else f" ({s['gap_left_mm']:g} mm left)")
+                                                 + ((f" (takes {s['reaction_N']:g} N)" if "reaction_N" in s else "")
+                                                    if s["closed_nodes"] else f" ({s['gap_left_mm']:g} mm left)")
                                                  for g, s in gaps.items()))
-            parts.append(f"peak strain {100 * r['peak_strain']:.3g} % at {list(r['peak_at'])}")
+            parts.append(f"peak strain {100 * r['peak_strain']:.3g} % at {list(r['peak_at'])}"
+                         + (f" (reads low by about {100 * r['peak_reads_low']:.2g} %: {r['peak_cells_half_thickness']:g} "
+                            f"cells over the half-thickness)" if "peak_reads_low" in r else ""))
             if "material" in r:
-                parts.append(f"{r['peak_stress_MPa']:g} MPa" + (f" ({r['of_yield']:g} of yield)" if "of_yield" in r else ""))
+                parts.append(f"{r['peak_stress_MPa']:g} MPa" + (f" ({r['of_yield']:g} of yield, up to {r['of_yield_upper']:g})"
+                                                               if "of_yield" in r else ""))
                 if "travel_force_N" in r:
                     parts.append(f"travel needs {r['travel_force_N']} N")
             else:
                 for mn, m in r["materials"].items():
                     parts.append(f"{mn}: pin force {m['pin_force_N']} N" + (f", torque {m['torque_Nm']:g} N.m" if "torque_Nm" in m else "")
-                                 + f", {m['peak_stress_MPa']:g} MPa" + (f" ({m['of_yield']:g} of yield)" if "of_yield" in m else ""))
+                                 + f", {m['peak_stress_MPa']:g} MPa" + (f" ({m['of_yield']:g} of yield, up to {m['of_yield_upper']:g})"
+                                                                         if "of_yield" in m else ""))
             for pn, pk in (r.get("peaks") or {}).items():
                 parts.append(f"{pn} peak {100 * pk['strain']:.3g} % at {list(pk['at'])}"
                              + (f" ({pk['stress_MPa']:g} MPa)" if "stress_MPa" in pk else ""))
             for wn, w in (r.get("watch") or {}).items():
                 if w is None:
                     continue
-                parts.append(f"{wn} {w['linear_mm']:+g} mm linear, {w['by_displaced_position_mm']:+g} by displaced position"
+                parts.append(f"{wn} {w['linear_mm']:+g} mm (linear"
+                             + (f"; a linear model is off by about {w['model_error_mm']:g} mm here" if w.get("model_error_mm") else "")
+                             + ")"
                              + (f" ({w['verdict']}; needs {w['clear_mm']:g})" if "verdict" in w else ""))
             lines.append(f"{head}: " + "; ".join(parts))
     figs = [f for c in res["cases"].values() for r in c["results"] for f in r.get("figures", [])]

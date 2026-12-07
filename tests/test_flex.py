@@ -102,10 +102,11 @@ def test_a_rigid_pin_drives_a_45_degree_ramp_at_the_kinematic_ratio():
     assert rows[-1]["materials"]["m"]["pin_force_N"][1] > 0           # the pin pushes the ramp up
 
 
-def test_a_run_without_a_fixed_point_is_not_settled_and_not_a_number():
+def test_a_run_without_a_fixed_point_is_not_settled_and_not_a_number(monkeypatch):
+    monkeypatch.setattr(flex, "_pass_limit", lambda iterations, gap_pairs: iterations)    # hold it to one pass
     res = flex.run("beam", _beam_spec(gap=0.01, scales=(0.1,), iterations=1), polys=BEAM)
     row = res["cases"]["c"]["results"][0]
-    assert row["settled"] is False and "fixed point" in row["why"] and "peak_strain" not in row
+    assert row["settled"] is False and "iterations" in row["why"] and "peak_strain" not in row
     assert "NOT SETTLED" in "\n".join(flex.render(res))
 
 
@@ -270,6 +271,87 @@ def test_a_rotating_pin_reports_a_torque_and_a_radial_watch_both_measures():
     last = rows[-1]
     assert last["settled"] and "torque_Nm" in last["materials"]["m"]
     w = last["watch"]["w"]
-    assert set(w) >= {"linear_mm", "by_displaced_position_mm", "verdict"}
+    assert set(w) >= {"linear_mm", "model_error_mm", "displaced_at", "verdict"}
     text = "\n".join(flex.render(res))
     assert "torque" in text and "a turning pin" in text and "step 3" in text
+
+
+# --- review of the flex probe: a settled result must be right, and NOT SETTLED must mean the model could not say ---
+
+# a beam over a post on one body: base column, floor, and a post under the tip 0.5 mm below the beam
+J = [np.array([[-1, -2.5], [L, -2.5], [L, -1.0], [L - 0.5, -1.0], [L - 0.5, -2.0], [0, -2.0], [0, -0.5],
+               [L, -0.5], [L, 0.5], [-1, 0.5]])]
+
+
+def _j_spec(gap, h=0.1):
+    return flex.parse_spec({
+        "section": {"plane": "XY", "grid": h, "thickness": 1.0, "nu": NU},
+        "held": [{"box": [-2, -3, 1e-9, 1]}, {"box": [-2, -3, L + 1, -0.99]}],
+        "load": [{"name": "tip", "at": TIP, "force": [0, -1.0]}],
+        "gap": [{"name": "post", "pad": {"segment": [[L - 0.5, -0.5], [L, -0.5]]},
+                 "stop": {"segment": [[L - 0.5, -1.0], [L, -1.0]]}, "normal": [0, -1], "gap": gap}],
+        "material": [{"name": "m", "E": E}], "case": [{"name": "c", "loads": ["tip"], "scale": [0.05]}]})
+
+
+def test_a_gap_the_geometry_does_not_have_is_refused_naming_both_values():
+    rows = flex.run("j", _j_spec(0.5), polys=J)["cases"]["c"]["results"]
+    assert rows[0]["settled"]
+    for wrong in (0.7, 0.3):
+        with pytest.raises(flex.SpecError, match=r"\[\[gap\]\] post.*%g.*0\.5" % wrong):
+            flex.run("j", _j_spec(wrong), polys=J)
+
+
+def test_a_contact_that_only_shrinks_is_given_the_passes_it_needs():
+    """A 20 mm beam's whole underside as a pad over the ground 0.05 mm below (the reviewer's case): the first pass
+    closes the whole pad and each pass after frees a few nodes from the root; contact ends near the tip only."""
+    L2 = 20.0
+    beam = [np.array([[0, -0.5], [L2, -0.5], [L2, 0.5], [0, 0.5]])]
+    tip = {"box": [L2 - 1e-9, -1, L2 + 1, 1]}
+    spec = flex.parse_spec({
+        "section": {"plane": "XY", "grid": 0.1, "thickness": 1.0, "nu": NU}, "held": [{"box": [-1, -1, 1e-9, 1]}],
+        "load": [{"name": "tip", "at": tip, "force": [0, -1.0]}],
+        "watch": [{"name": "tip", "at": tip, "direction": [0, -1]}],
+        "gap": [{"name": "floor", "pad": {"segment": [[0.5, -0.5], [L2, -0.5]]}, "normal": [0, -1], "gap": 0.05}],
+        "material": [{"name": "m", "E": 2000}], "case": [{"name": "c", "loads": ["tip"], "scale": [0.1, 1.0]}]})
+    rows = flex.run("beam", spec, polys=beam)["cases"]["c"]["results"]
+    for r in rows:
+        assert r["settled"], r.get("why")
+        assert 0 < r["gaps"]["floor"]["closed_nodes"] < 20
+        assert r["watch"]["tip"]["linear_mm"] == pytest.approx(0.05, abs=0.005)
+
+
+def test_a_radial_watch_is_linear_and_says_how_large_its_error_is():
+    spec = flex.parse_spec({
+        "section": {"plane": "XY", "grid": 0.1, "thickness": 1.0, "nu": NU}, "held": [{"box": [-1, -1, 1e-9, 1]}],
+        "load": [{"name": "tip", "at": TIP, "force": [0, -1.0]}],
+        "watch": [{"name": "r", "at": TIP, "radial_about": [0, 0], "clear": 0.01},
+                  {"name": "far", "at": TIP, "radial_about": [0, 0], "clear": -2.0}],
+        "material": [{"name": "m", "E": E}], "case": [{"name": "c", "loads": ["tip"], "scale": [0.25]}]})
+    r = flex.run("beam", spec, polys=BEAM)["cases"]["c"]["results"][0]
+    w = r["watch"]["r"]
+    d = 0.25 * _timoshenko()                                   # about 1 mm down at the tip
+    assert "by_displaced_position_mm" not in w
+    assert w["model_error_mm"] == pytest.approx(d ** 2 / L, rel=0.1)
+    assert len(w["displaced_at"]) == 2
+    assert w["verdict"] == "WITHIN THE MODEL'S ERROR"         # 0.01 out is inside the d^2/L a linear model cannot see
+    assert r["watch"]["far"]["verdict"] == "NOT CLEAR"        # 2 mm in is far past it
+
+
+def test_peak_stress_says_how_low_its_grid_reads_it_and_gives_the_yield_fraction_with_that_margin():
+    r = flex.run("beam", _beam_spec(h=0.05), polys=BEAM)["cases"]["c"]["results"][0]
+    assert r["peak_cells_half_thickness"] == pytest.approx(10, abs=1)
+    assert r["peak_reads_low"] == pytest.approx(0.1, abs=0.02)
+    assert r["of_yield_upper"] > r["of_yield"]
+    assert "reads low" in "\n".join(flex.render({**_wrap(r)}))
+
+
+def _wrap(row):
+    return {"source": "beam", "plane": "XY", "offset": 0, "cells": 1, "grid_mm": 0.05, "area_mm2": 1,
+            "section_area_mm2": None, "islands_dropped_cells": 0, "limits": "", "cases": {"c": {"text": "", "gap_pairs": {}, "results": [row]}}}
+
+
+def test_a_landed_stop_reports_its_reaction():
+    g = 0.1
+    Fc = g / _timoshenko()
+    rows = flex.run("beam", _beam_spec(gap=g, scales=(3 * Fc,)), polys=BEAM)["cases"]["c"]["results"]
+    assert rows[0]["gaps"]["stop"]["reaction_N"] == pytest.approx(2 * Fc, rel=0.03)    # the load past closing
