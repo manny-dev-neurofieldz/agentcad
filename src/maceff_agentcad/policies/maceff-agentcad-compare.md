@@ -141,6 +141,17 @@ point-to-triangle deviation candidate->original p95 ... max 0.2
 
 The maximum is the hole shift, 0.2 mm, read to the triangle; the p95 is lower because only the walls of two holes moved. Next: window the moved holes on a plane (`--planes z=0 --window`) to read each one on its own.
 
+A STEP candidate has no parameters, so a `-D` given to it is named as ignored, on stderr, and the comparison goes on:
+
+```console
+# recipe: examples
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -D part=plate -f step -o plate.step
+Exported:
+$ maceff_agentcad compare plate.step plate.step -D pitch=3
+# on stderr:
+-D ignored: it sets the parameters of a program candidate
+```
+
 ## 7 Constraints to Probe
 
 - Loops are counted only between exact sources: `maceff_agentcad compare A B --planes ...` says so in a `note:` line of its report when either is a mesh, and then reports the deviation alone.

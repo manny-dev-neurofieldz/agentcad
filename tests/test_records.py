@@ -196,7 +196,7 @@ def test_parse_when_reads_dates_and_date_times_and_nothing_else():
 # --- the command --------------------------------------------------------------------------------
 
 def test_check_prints_what_it_read_and_exits_zero_on_the_clean_library(capsys):
-    assert _cli(["records", "check", str(LIBRARY)]) == 0
+    assert _cli(["records", "check", str(LIBRARY), "--as-of", "2026-03-11"]) == 0
     out = capsys.readouterr().out
     assert "2 part(s), 5 job(s) (3 printed, 2 without a verdict), 3 fit record(s)" in out
     assert "1 part(s) listed only in the catalog" in out
@@ -205,7 +205,7 @@ def test_check_prints_what_it_read_and_exits_zero_on_the_clean_library(capsys):
 
 def test_check_exits_one_on_an_error_and_names_it(library, capsys):
     _edit(library / "print_jobs/2026-01-05_mk4_pla_bracket/job.toml", 'verdict = "success"', 'verdict = "great"')
-    assert _cli(["records", "check", str(library)]) == 1
+    assert _cli(["records", "check", str(library), "--as-of", "2026-03-11"]) == 1
     out = capsys.readouterr().out
     assert "1 error(s):" in out
     assert "print_jobs/2026-01-05_mk4_pla_bracket/job.toml [outcome] verdict: 'great' is not one of" in out
@@ -213,12 +213,12 @@ def test_check_exits_one_on_an_error_and_names_it(library, capsys):
 
 def test_check_exits_zero_with_warnings_only(library, capsys):
     _edit(library / "print_jobs/2026-01-05_mk4_pla_bracket/job.toml", 'part = "bracket"', 'part = "wheel"')
-    assert _cli(["records", "check", str(library)]) == 0
+    assert _cli(["records", "check", str(library), "--as-of", "2026-03-11"]) == 0
     assert "1 warning(s):" in capsys.readouterr().out
 
 
 def test_check_json_is_the_whole_reading(capsys):
-    assert _cli(["records", "check", str(LIBRARY), "--json"]) == 0
+    assert _cli(["records", "check", str(LIBRARY), "--json", "--as-of", "2026-03-11"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["schema"] == "maceff_agentcad.records/1"
     assert data["counts"] == {"parts": 2, "jobs": 5, "fits": 3, "catalog_only": 1, "errors": 0, "warnings": 0}
@@ -238,3 +238,38 @@ def test_check_exits_two_for_a_missing_path_a_folder_without_records_or_a_file_t
 def test_records_without_a_subcommand_says_what_to_name(capsys):
     assert _cli(["records"]) == 2
     assert "check" in capsys.readouterr().err
+
+
+# --- a staged job nobody printed or cancelled -----------------------------------------------------
+
+STALE_JOB = "print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml"      # staged 03-01, no print date, no verdict
+
+
+def test_a_staged_job_past_the_stated_age_with_no_print_date_and_no_cancelled_verdict_is_a_warning(library, capsys):
+    from datetime import date
+    found = records.load(library)
+    warned = records.stale_jobs(found, 14, date(2026, 3, 20))
+    assert [(w.severity, w.path, w.key) for w in warned] == [("warning", STALE_JOB, "[job] date")]
+    assert "staged 2026-03-01, 19 day(s) before 2026-03-20" in warned[0].message
+    assert records.stale_jobs(found, 14, date(2026, 3, 15)) == []             # exactly 14 days: not older
+    assert [w.path for w in records.stale_jobs(found, 14, date(2026, 3, 16))] == [STALE_JOB]
+    # the printed job, the cancelled one and the one with a print date are never stale, however old
+    assert [w.path for w in records.stale_jobs(found, 0, date(2027, 1, 1))] == [STALE_JOB]
+    assert _cli(["records", "check", str(library), "--as-of", "2026-03-20"]) == 0      # a warning is not an error
+    out = capsys.readouterr().out
+    assert "1 warning(s):" in out and f"{STALE_JOB} [job] date" in out
+
+
+def test_stale_days_moves_the_line_and_a_cancelled_job_is_exempt(library, capsys):
+    assert _cli(["records", "check", str(library), "--as-of", "2026-03-20", "--stale-days", "30", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"]["warnings"] == 0
+    _edit(library / STALE_JOB, 'planned = "2026-03-10"', 'planned = "2026-03-10"\n[outcome]\nverdict = "cancelled"')
+    assert _cli(["records", "check", str(library), "--as-of", "2026-06-01", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"]["warnings"] == 0
+
+
+def test_stale_days_and_as_of_are_refused_by_name_when_they_are_not_usable(library, capsys):
+    assert _cli(["records", "check", str(library), "--stale-days", "-1"]) == 2
+    assert _cli(["records", "check", str(library), "--as-of", "soon"]) == 2
+    err = capsys.readouterr().err
+    assert "Error: --stale-days" in err and "Error: --as-of" in err

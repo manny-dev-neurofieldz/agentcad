@@ -179,6 +179,10 @@ class Step:
     argv: List[str]
     exit: int = 0
     expect: List[str] = field(default_factory=list)
+    #: Lines after ``# on stdout:`` or ``# on stderr:``, matched against that stream alone.
+    expect_out: List[str] = field(default_factory=list)
+    expect_err: List[str] = field(default_factory=list)
+    stream: Optional[str] = None
 
 
 @dataclass
@@ -210,8 +214,9 @@ def recipes(policy: Policy) -> List[Recipe]:
     """The recipes in a policy: ``console`` blocks whose first line is ``# recipe: WORKSPACE``. A ``$ maceff_agentcad``
     line is a step; the lines under it until the next step are what its output must show, except ``# exit N``
     (the status it must end with, 0 when not said) and other ``#`` lines, which are commentary. The output a step
-    is matched against is its stdout followed by its stderr, so a refusal's message comes after any printed lines.
-    A malformed
+    is matched against is its stdout followed by its stderr, so a refusal's message comes after any printed lines;
+    after a ``# on stdout:`` or ``# on stderr:`` line, the step's expected lines are matched against that stream
+    alone, so a sentence that says where a message goes is tested. A malformed
     recipe is a PolicyError naming the policy and line, so a recipe that would test nothing cannot pass."""
     import shlex
 
@@ -235,6 +240,8 @@ def recipes(policy: Policy) -> List[Recipe]:
             elif not steps:
                 if line.strip() and not line.startswith("#"):
                     raise PolicyError(f"{policy.name} line {n}: output before the first step")
+            elif line.strip() in ("# on stdout:", "# on stderr:"):
+                steps[-1].stream = "out" if "stdout" in line else "err"
             elif line.startswith("# exit "):
                 said = line[len("# exit "):].strip()
                 if not said.isdigit():
@@ -243,10 +250,11 @@ def recipes(policy: Policy) -> List[Recipe]:
             elif line.strip() and not line.startswith("#"):
                 if not line.replace("...", "").strip():
                     raise PolicyError(f"{policy.name} line {n}: an expected line of only '...' matches any output")
-                steps[-1].expect.append(line.strip())
+                step = steps[-1]
+                {None: step.expect, "out": step.expect_out, "err": step.expect_err}[step.stream].append(line.strip())
         if not steps:
             raise PolicyError(f"{policy.name} line {at}: a recipe with no step")
-        if not any(s.expect for s in steps):
+        if not any(s.expect or s.expect_out or s.expect_err for s in steps):
             raise PolicyError(f"{policy.name} line {at}: a recipe that expects no output tests nothing")
         found.append(Recipe(policy.name, at, workspace, steps))
     return found

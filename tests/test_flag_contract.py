@@ -41,6 +41,7 @@ from unittest import mock
 import pytest
 
 from maceff_agentcad import cli
+from maceff_agentcad.bundle import leaves
 from maceff_agentcad.engines import get_engine, list_engines
 from tests import gcode_fixtures as gf
 from tests import targetfixtures as tf
@@ -788,6 +789,16 @@ COMMANDS = (
                                    "job": ("{D}/lib/print_jobs/2026-02-01_mk4_pla_clip/job.toml",),
                                    "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(
         Cell("--json", ("--json",), CHANGES),
+        # only a library or a job folder has a staged job to age: a part record or a manifest has none
+        Cell("--stale-days", ("--stale-days", "3"), {
+            "library": CHANGES, "part": Same("a part record has no staged job"),
+            "job": Same("its one job is printed, so it is never stale"),
+            "manifest": Same("a manifest has no staged job")}, needs=("--as-of", "2026-03-11")),
+        Cell("--stale-days", ("--stale-days", "-1"), REFUSES),
+        Cell("--as-of", ("--as-of", "2026-03-05"), {
+            "library": CHANGES, "part": Same("a part record has no staged job"),
+            "job": Same("its one job is printed, so it is never stale"),
+            "manifest": Same("a manifest has no staged job")}),
     )),
     Command(("duties",), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml",),
                           "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(
@@ -998,14 +1009,8 @@ def test_every_cell_says_what_happens_on_every_kind(command):
             assert want in (CHANGES, REFUSES, SAYS) or (isinstance(want, Same) and want.why.strip())
 
 
-def _leaves(parser, path=()):
-    subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
-    if not subs:
-        yield path
-        return
-    for action in subs:
-        for name, child in action.choices.items():
-            yield from _leaves(child, path + (name,))
+def _leaves(parser):
+    return (path for path, _, _ in leaves(parser))
 
 
 def test_every_command_is_listed_or_exempt_with_a_reason():

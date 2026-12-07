@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from maceff_agentcad import cli, policy as pol
+from maceff_agentcad import cli
+from maceff_agentcad import policy as pol
+from maceff_agentcad.bundle import leaves
 
 DATA = Path(__file__).resolve().parent / "data"
 GOLDENS = json.loads((DATA / "policy_golden" / "goldens.json").read_text())
@@ -70,14 +72,8 @@ def test_a_missing_section_is_a_named_error():
 
 # --- the contract ------------------------------------------------------------------
 
-def _leaves(parser, path=()):
-    subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
-    if not subs:
-        yield path
-        return
-    for action in subs:
-        for name, child in action.choices.items():
-            yield from _leaves(child, path + (name,))
+def _leaves(parser):
+    return (path for path, _, _ in leaves(parser))
 
 
 def _claims():
@@ -281,3 +277,9 @@ def test_the_ledger_points_at_policies_and_sections_that_exist():
                 missing.append(f"{name} {number}".strip())
     assert refs > 100, "the ledger maps its sources"
     assert not missing, "the ledger points at missing policies or sections: " + ", ".join(sorted(set(missing)))
+
+
+def test_the_policy_about_policies_says_a_refusal_names_its_flag():
+    """The convention the flag contract test enforces is written where command authors read it."""
+    text = pol.get_policy("maceff-agentcad-policies").text
+    assert "names the flag that caused the refusal" in text and "exits 2" in text

@@ -141,10 +141,12 @@ The first four say a print happened, so they need `[outcome] date_printed`; `can
 
 ## 4 The Check
 
-`maceff_agentcad records check <path> [--json]` reads every record under a folder (a library or a project), or one record file, and checks the structured fields above. It prints what it read (parts, jobs, how many printed and how many of those have no verdict, fit records, parts only the catalog lists), then each problem with its file and key:
+`maceff_agentcad records check <path> [--json] [--stale-days N] [--as-of DATE]` reads every record under a folder (a library or a project), or one record file, and checks the structured fields above. It prints what it read (parts, jobs, how many printed and how many of those have no verdict, fit records, parts only the catalog lists), then each problem with its file and key:
 
 - **Errors**: a required field missing; a value of the wrong type; a word outside its enumeration; a date that does not read as a date; a verdict that contradicts the print date; two records with one slug; a snapshot without a well-formed digest; a record that is not readable at all.
-- **Warnings**: a reference to a part the library does not know; a fit recorded on one side only; a snapshot or `stl` file that is not where the record says; a slug that differs from its folder's name; a job printed before the day it was staged; a job verdict that differs from what its items' verdicts sum to.
+- **Warnings**: a reference to a part the library does not know; a fit recorded on one side only; a snapshot or `stl` file that is not where the record says; a slug that differs from its folder's name; a job printed before the day it was staged; a job verdict that differs from what its items' verdicts sum to; a staged job with neither a print date nor a cancelled verdict, staged more than `--stale-days` days (default 14) before the day asked about.
+
+A staged job nobody printed or cancelled is a plan that was dropped or a print that was never written down, and the day it was staged makes it older each day: the check counts its age to `--as-of` (a date, default today), and the warning names the key `[job] date`. A job whose verdict is `cancelled`, or whose items all are, is exempt, and so is one with a print date. `--stale-days` takes a whole number of days, 0 or more; a value that is not, or an `--as-of` that is not a date, is refused by name with exit 2. The warning depends on the day asked about, so a check run on a later day can warn of a job it passed before.
 
 The exit code is 0 with no errors (warnings allowed), 1 with errors, 2 when the path does not exist or holds no records. `--json` prints the whole reading (schema `maceff_agentcad.records/1`): every part, job and fit as read, each snapshot's file named from the checked folder, and every problem. Tools that derive owed work read that, not the files.
 
@@ -184,7 +186,7 @@ An older record states its facts in prose: "PRINTED 2026-10-07; quality pending"
 
 ```console
 # recipe: fixtures
-$ maceff_agentcad records check fixtures/records_library
+$ maceff_agentcad records check fixtures/records_library --as-of 2026-03-11
 2 part(s), 5 job(s) (3 printed, 2 without a verdict), 3 fit record(s)
 No problems: every structured field reads as its contract says.
 ```
