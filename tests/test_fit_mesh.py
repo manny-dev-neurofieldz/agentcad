@@ -214,9 +214,24 @@ def _edge_into_face(tmp_path, depth, turn=0.0):
     return sa, sb, float((a & c).volume)
 
 
-def test_an_overlap_thinner_than_the_columns_is_unresolved_not_zero(tmp_path):
+def _blind(monkeypatch):
+    """The estimator as if its columns missed the overlap: its own result with the volume and bound set to zero.
+    The rule under test is the caller's (no volume, but surfaces closer than the spacing is not zero), so it is
+    tested on a real near-contact pair without depending on where the columns happen to fall."""
     from maceff_agentcad import fit
-    sa, sb, exact = _edge_into_face(tmp_path, 1e-6, 30.0)      # a sliver on a diagonal, between the column centres
+    real = fit.estimate_interference
+
+    def blind(a, b, *args, **kw):
+        e = real(a, b, *args, **kw)
+        e.update(mm3=0.0, uncertainty_mm3=0.0)
+        return e
+    monkeypatch.setattr(fit, "estimate_interference", blind)
+
+
+def test_an_overlap_thinner_than_the_columns_is_unresolved_not_zero(tmp_path, monkeypatch):
+    from maceff_agentcad import fit
+    _blind(monkeypatch)
+    sa, sb, exact = _edge_into_face(tmp_path, 0.01)
     assert exact > 0
     res = fit.fit(sa, sb)
     assert res["interference_mm3"] is None and res["interference_unresolved"] is True
@@ -235,16 +250,18 @@ def test_an_overlap_the_lattice_resolves_and_a_real_gap_stay_measured(tmp_path):
     assert fit.overall_verdict(res) == "measured"
 
 
-def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys):
-    sa, sb, _ = _edge_into_face(tmp_path, 1e-6, 30.0)
+def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys, monkeypatch):
+    _blind(monkeypatch)
+    sa, sb, _ = _edge_into_face(tmp_path, 0.01)
     cli.main(["fit", str(sa), str(sb)])
     out = capsys.readouterr().out
     assert "UNRESOLVED" in out and "interference ~0 " not in out
 
 
-def test_a_sweep_row_with_an_overlap_thinner_than_its_lattice_is_unresolved(tmp_path, capsys):
+def test_a_sweep_row_with_an_overlap_thinner_than_its_lattice_is_unresolved(tmp_path, capsys, monkeypatch):
     from maceff_agentcad import fit
-    sa, sb, exact = _edge_into_face(tmp_path, 1e-6, 30.0)
+    _blind(monkeypatch)
+    sa, sb, exact = _edge_into_face(tmp_path, 0.01)
     a, b = fit.MeshPart.load(sa), fit.MeshPart.load(sb)
     rows = fit.insertion_sweep(a, b, "z", travel=1.0, steps=2)         # 1 and 0.5 mm out, then in place
     out, last = rows[:-1], rows[-1]

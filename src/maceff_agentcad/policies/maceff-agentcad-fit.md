@@ -202,7 +202,7 @@ interference ~...ESTIMATED
 fit: INTERFERENCE (the bodies overlap, by estimate)
 ```
 
-The estimate turns positive, with an uncertainty as large as a good part of it: a 0.15 mm overlap is a few column spacings thick. Next: for a verdict that must hold to a tenth of a millimetre, export a STEP from the source and fit that.
+The estimate turns positive, about 3.8 mm^3 with an uncertainty near an eighth of it: the overlap's outline in x and y is where the columns sample, and the bound is the cells that outline crosses. Next: for a verdict that must hold to a tenth of a millimetre, export a STEP from the source and fit that.
 
 ## 8 Constraints to Probe
 
@@ -211,7 +211,7 @@ The estimate turns positive, with an uncertainty as large as a good part of it: 
 - A window's minimum is resolved only to the lattice step: `maceff_agentcad fit ... --step MM` at half the step must give the same minimum, or the feature was not resolved.
 - A part that fits seated can bind on the way in: `maceff_agentcad fit ... --sweep AXIS` reports the interference along the travel.
 - A mesh must be closed to be fitted: `maceff_agentcad fit A.step B.stl` refuses an open or non-manifold STL, exit 2, naming the file and how many edges are open; repair the mesh, or export a STEP from the source (`maceff_agentcad export -f step`) where one exists.
-- With a mesh on a side the interference is an estimate: `maceff_agentcad fit ... --offset ...` prints `~` and `ESTIMATED` with the column spacing and uncertainty, and `fit.json` says `interference_estimated`; a seeded overlap of a few lattice spacings is found, a thinner one is reported `UNRESOLVED`, never as zero.
+- With a mesh on a side the interference is an estimate: `maceff_agentcad fit ... --offset ...` prints `~` and `ESTIMATED` with the column spacing and uncertainty, and `fit.json` says `interference_estimated`; a seeded overlap is found with its bound, and one the columns miss while the surfaces come closer than their spacing is reported `UNRESOLVED`, never as zero.
 - A record is written only where a manifest exists: `maceff_agentcad fit ... --record` reports a project without one; finalize it first.
 
 ## 9 Integration with Other Policies
