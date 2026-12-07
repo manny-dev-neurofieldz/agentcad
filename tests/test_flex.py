@@ -355,3 +355,13 @@ def test_a_landed_stop_reports_its_reaction():
     Fc = g / _timoshenko()
     rows = flex.run("beam", _beam_spec(gap=g, scales=(3 * Fc,)), polys=BEAM)["cases"]["c"]["results"]
     assert rows[0]["gaps"]["stop"]["reaction_N"] == pytest.approx(2 * Fc, rel=0.03)    # the load past closing
+
+
+def test_the_example_builder_builds_the_snap_arm_program_not_its_flex_spec():
+    import importlib.util
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("build_examples", root / "examples" / "build_examples.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.pick_source(root / "examples" / "snap_arm").name == "snap_arm.py"
