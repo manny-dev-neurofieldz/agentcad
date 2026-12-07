@@ -742,6 +742,14 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         c = clearance(a, b, sample_step)
         result["clearance_mm"] = 0.0 if est["mm3"] > 0 else c
         result["clearance_spacing_mm"] = sample_step or _diagonal(a) / 100.0
+        finest = est.get("refined_spacing_mm") or est.get("spacing_mm")
+        if est["mm3"] <= 0 and finest and c < finest:
+            # no lattice point fell inside both, yet the surfaces come closer than the lattice can see: an overlap
+            # thinner than its spacing would read the same, so the interference is unresolved, not zero
+            result.update(interference_mm3=None, interference_unresolved=True, interference_estimate_mm3=est["mm3"],
+                          interference_note=f"no overlap resolved, but the surfaces come within {c:.3g} mm, closer "
+                                            f"than the finest lattice spacing {finest:.3g} mm: an overlap thinner than "
+                                            f"that cannot be told from a gap")
     else:
         result.update(interference_mm3=interference(a, b), interference_estimated=False, clearance_mm=clearance(a, b))
     if windows:
@@ -975,7 +983,8 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     from datetime import datetime
     keep = ("a", "b", "a_defines", "b_defines", "pose", "interference_mm3", "clearance_mm",
             "windows", "verdicts", "contact_mm", "mesh_sides", "interference_estimated", "interference_spacing_mm",
-            "interference_uncertainty_mm3", "clearance_spacing_mm")
+            "interference_uncertainty_mm3", "clearance_spacing_mm", "interference_unresolved",
+            "interference_estimate_mm3", "interference_note")
     record: Dict[str, Any] = {"recorded": datetime.now().astimezone().isoformat(timespec="seconds"),
                               "mate": mate or res.get("pose", {}).get("mate")}
     record.update({k: res[k] for k in keep if k in res})

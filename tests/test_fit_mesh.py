@@ -178,3 +178,43 @@ def test_the_mesh_estimate_bounds_its_own_error_tightly(tmp_path):
     assert est["uncertainty_mm3"] <= coarse["uncertainty_mm3"] / 3
     assert est["refine_levels"] >= 2 and est["refined_spacing_mm"] < est["spacing_mm"] / 3
     assert est["spacing_mm"] == coarse["spacing_mm"] and est["points"] == coarse["points"]
+
+
+def _edge_into_face(tmp_path, depth):
+    """A cube turned 45 deg about x, its lower edge pressed `depth` mm into the top face of another cube: the
+    overlap is a thin wedge, 10 * depth^2 mm^3, read through STL as fit reads a mesh."""
+    a = b3d.Box(10, 10, 10)
+    c = b3d.Rot(45, 0, 0) * b3d.Box(10, 10, 10)
+    c = b3d.Pos(0, 0, 5 - depth - c.bounding_box().min.Z) * c
+    sa, sb = tmp_path / "a.stl", tmp_path / f"b{depth}.stl"
+    b3d.export_stl(a, str(sa))
+    b3d.export_stl(c, str(sb))
+    return sa, sb, float((a & c).volume)
+
+
+def test_an_overlap_thinner_than_the_lattice_is_unresolved_not_zero(tmp_path):
+    from maceff_agentcad import fit
+    sa, sb, exact = _edge_into_face(tmp_path, 0.01)
+    assert exact > 0
+    res = fit.fit(sa, sb)
+    assert res["interference_mm3"] is None and res["interference_unresolved"] is True
+    assert res["interference_estimate_mm3"] == 0.0 and "spacing" in res["interference_note"]
+    assert fit.overall_verdict(res) == "unmeasured"
+
+
+def test_an_overlap_the_lattice_resolves_and_a_real_gap_stay_measured(tmp_path):
+    from maceff_agentcad import fit
+    sa, sb, exact = _edge_into_face(tmp_path, 1.0)
+    res = fit.fit(sa, sb)
+    assert not res.get("interference_unresolved") and abs(res["interference_mm3"] - exact) <= res["interference_uncertainty_mm3"]
+    sa, sb, exact = _edge_into_face(tmp_path, -0.5)                  # half a millimetre apart
+    res = fit.fit(sa, sb)
+    assert exact == 0 and res["interference_mm3"] == 0.0 and not res.get("interference_unresolved")
+    assert fit.overall_verdict(res) == "measured"
+
+
+def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys):
+    sa, sb, _ = _edge_into_face(tmp_path, 0.01)
+    cli.main(["fit", str(sa), str(sb)])
+    out = capsys.readouterr().out
+    assert "UNRESOLVED" in out and "interference ~0 " not in out

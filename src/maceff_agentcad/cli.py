@@ -1433,7 +1433,10 @@ def cmd_fit(args):
         res["verdicts"] = fitmod.judge_windows(res["windows"], nominals)
     for side, m in (res.get("mesh_sides") or {}).items():
         print(f"  part {side.upper()} is a mesh: {m['triangles']} triangles, mean edge {m['mean_edge_mm']:.3g} mm")
-    if res.get("interference_estimated"):
+    if res.get("interference_unresolved"):
+        print(f"interference UNRESOLVED (ESTIMATED: {res['interference_note']}); clearance {res['clearance_mm']:.4g} mm "
+              f"(to {res['clearance_spacing_mm']:.3g} mm)")
+    elif res.get("interference_estimated"):
         spacing = res.get("interference_spacing_mm")
         how = (f"lattice {spacing:.3g} mm, uncertainty +/- {res['interference_uncertainty_mm3']:.3g} mm^3"
                if spacing else res.get("interference_note", "no overlap"))
