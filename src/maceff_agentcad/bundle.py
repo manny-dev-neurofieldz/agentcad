@@ -106,6 +106,8 @@ class Bundle:
     skills: Tuple[Skill, ...] = ()
     agents: Tuple[Agent, ...] = ()
     hooks: Tuple[Hook, ...] = field(default=())
+    #: A square PNG the package ships (assets/icon.png), for a harness that shows one; None when absent.
+    icon: Optional[bytes] = None
 
 
 # --- tools, from the argparse tree ------------------------------------------------------------------
@@ -255,6 +257,13 @@ def _shipped(folder: str) -> list:
         if root.is_dir() else []
 
 
+def _icon() -> Optional[bytes]:
+    for e in _shipped("assets"):
+        if e.name == "icon.png" and e.is_file():
+            return e.read_bytes()
+    return None
+
+
 def _frontmatter(text: str, key: str) -> str:
     """The value of ``key`` in a file's leading ``---`` block, or ""."""
     lines = text.split("\n")
@@ -301,4 +310,4 @@ def collect(hooks: Sequence[Hook] = ()) -> Bundle:
                   tools=tools_of(build_parser()), policies=_policies(), skills=_skills(),
                   agents=tuple(Agent(a.name, a.read_bytes()) for a in _shipped("agents")
                                if a.is_file() and a.name.endswith(".md")),
-                  hooks=tuple(hooks))
+                  hooks=tuple(hooks), icon=_icon())

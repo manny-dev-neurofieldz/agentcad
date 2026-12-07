@@ -28,6 +28,9 @@ def cmd_probe_rays(args):
     if not lines:
         print("Error: give at least one --line or --fan (maceff_agentcad policy read probe-inspect shows the forms)", file=sys.stderr)
         return 2
+    if not Path(args.source).is_file():
+        print(f"Error: {args.source}: no such file", file=sys.stderr)
+        return 2
     try:
         res = rays.probe_rays(Path(args.source), lines, defines=_parse_defines(args.define) if args.define else None,
                               length=args.length)

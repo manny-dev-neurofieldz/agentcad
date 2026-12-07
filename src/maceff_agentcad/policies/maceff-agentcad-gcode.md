@@ -84,7 +84,7 @@ A binary file is a sequence of blocks (file metadata, printer metadata, thumbnai
 
 ## 2 Decoding and Inspecting
 
-`maceff_agentcad gcode decode FILE` writes the plain G-code to stdout, or to the file `-o`/`--output` names. `maceff_agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `maceff_agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries into the folder `-o`/`--output` names (required).
+`maceff_agentcad gcode decode FILE` writes the plain G-code to stdout, or to the file `-o`/`--output` names. `maceff_agentcad gcode info FILE` prints the header, the block table and the printer and print metadata. `maceff_agentcad gcode thumbnails FILE -o DIR` writes the preview images the file carries into the folder `-o`/`--output` names (required), one path per line; a file that carries none says so rather than leaving an empty folder.
 
 ## 3 The Summary
 
@@ -110,7 +110,7 @@ A band's height needs no placement: add the contact distance to the band's top h
 
 ## 6 The Toolpath Page
 
-`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths (to `<file>.toolpaths.html`, or the path `-o`/`--output` names): per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` (and `--stl-root`, as for supports) the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host instead of the page; `-o` and `--artifact` are one or the other.
+`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths (to `<file>.toolpaths.html`, or the path `-o`/`--output` names, given `.html` when it has no such extension): per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` (and `--stl-root`, as for supports) the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host instead of the page; `-o` and `--artifact` are one or the other.
 
 ## 7 Comparing Two Slices
 

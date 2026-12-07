@@ -3,7 +3,7 @@
 **Type**: Capability Policy (distribution)
 **Scope**: Any agent or person making maceff-agentcad's skills and reviewer agent available in an agent harness
 **Status**: ACTIVE
-**Commands**: maceff_agentcad plugin export, maceff_agentcad plugin hook
+**Commands**: maceff_agentcad plugin export, maceff_agentcad plugin hook, maceff_agentcad tool run
 
 ## Purpose
 
@@ -14,7 +14,7 @@ maceff-agentcad ships its know-how in the package: policies read through `maceff
 - An agent harness that loads plugins (skills, agents, hooks): `maceff_agentcad plugin export --target claude-code -o DIR`.
 - A harness that reads policies from a folder: `--target maceff`, then mount it (section 3).
 - A harness or repository that reads one `AGENTS.md`: `--target agents-md`.
-- Calling maceff-agentcad from a model API as tools: `--target api-tools`, and `maceff_agentcad.bundle.argv_for` to turn a call into a command line.
+- Calling maceff-agentcad from a model API as tools: `--target api-tools`, then `maceff_agentcad tool run NAME --input JSON` to run each call the model makes.
 - Which skill to use for a goal once the plugin is loaded: `maceff-agentcad-start`.
 
 ## CEP Navigation Guide
@@ -68,6 +68,8 @@ For the `claude-code` target an export writes:
 - `skills/<name>/SKILL.md` for each skill the package ships, invoked in the harness as `/maceff-agentcad:<name>`;
 - `agents/design-reviewer.md`, the reviewer agent, named `maceff-agentcad:design-reviewer` there;
 - `hooks/hooks.json` and `hooks/run.sh`: three hooks (section 4) and the runner that hands each to the installed command;
+- `README.md`: what the plugin is, each skill with the moment it is for, what it needs installed, and how to load it;
+- `.claude-plugin/icon.png`: the square icon the package ships, for a harness or a plugin directory that shows one;
 - with `--marketplace`, `.claude-plugin/marketplace.json`: a local marketplace offering the plugin from the same folder.
 
 An export holds no maceff-agentcad code, no permission rule and no server; its one script, the runner, only calls the installed command. The skills call the `maceff_agentcad` command and read its policies, so the policies are never copied into the plugin, where they would go stale beside the installed ones. The same package always writes the same bytes: files in name order, JSON with sorted keys, files mode 0644 (the runner 0755) and folders 0755.
@@ -88,11 +90,13 @@ Each of these also writes `maceff-agentcad-export.json` (the package's name, the
 
 ## 3 Checking and Using It
 
-`claude plugin validate --strict DIR/.claude-plugin/plugin.json` checks the manifest, the skills and the agent; with a marketplace, validate `DIR/.claude-plugin/marketplace.json` as well, since validating the folder reads the marketplace manifest first. `claude --plugin-dir DIR` loads it for one session; a headless session (`claude -p --plugin-dir DIR --output-format stream-json --verbose`) lists it in its first event, with its skills, when it loaded. Add `--strict-mcp-config` to such a check when the session it is started from runs servers of its own: without it the check starts those servers too, and a server that allows one client at a time can drop the first session's connection.
+`claude plugin validate --strict DIR/.claude-plugin/plugin.json` checks the manifest, the skills and the agent; with a marketplace, validate `DIR/.claude-plugin/marketplace.json` as well, since validating the folder reads the marketplace manifest first. `claude --plugin-dir DIR` loads it for one session; a headless session (`claude -p --setting-sources project,local --plugin-dir DIR --output-format stream-json --verbose`) lists it in its first event, with its skills, when it loaded. `--setting-sources project,local` keeps the user's own settings out of the check: a session started from inside another agent's session otherwise loads that user's hooks, which then answer the check's events (a stop hook nagging the child, a prompt hook adding context), and the check no longer tests the plugin alone. Add `--strict-mcp-config` to such a check when the session it is started from runs servers of its own: without it the check starts those servers too, and a server that allows one client at a time can drop the first session's connection.
 
 The hooks show in such a session's events: a `hook_response` for SessionStart, and a refused edit comes back to the model as the tool's error with the library's practice in it. A check started from inside another harness session also loads that session's own user-level hooks, which then act on the check; `--setting-sources project,local` leaves them out.
 
 A `maceff` export is checked by mounting it: with the variable set, `macf_tools policy list` shows the `maceff-agentcad-` policies under their root and `macf_tools policy navigate maceff-agentcad:NAME` reads one. An `api-tools` export is checked by passing a tool's input through `maceff_agentcad.bundle.argv_for` and running the result.
+
+A harness on a model API runs each tool call with `maceff_agentcad tool run NAME --input JSON`: `NAME` is the tool's name as the `api-tools` export gives it, and `--input` is the call's input, a JSON object of arguments by name (or `-` to read it from stdin). It writes the command line the call stands for (`maceff_agentcad.bundle.argv_for`, as the export's README describes), runs it, and prints one JSON object: the tool, the command line, its exit status, stdout and stderr. A call the command ran exits 0 whatever the call's own status, which is in the record; a call that cannot be made (a name no tool has, input that is not a JSON object, an argument the tool lacks or a required one missing) is refused with exit 2 and runs nothing. `--timeout` stops the call after that many seconds (default 600), and the record says so.
 
 An export is only as current as the `maceff_agentcad` command where it runs: install maceff-agentcad there, at the version the plugin's manifest names, and re-export after upgrading.
 
@@ -126,13 +130,15 @@ The plugin for a harness that loads skills, agents and hooks:
 # recipe: empty
 $ maceff_agentcad plugin export --target claude-code -o plugin
 claude-code export of maceff-agentcad
+plugin/.claude-plugin/icon.png
 plugin/.claude-plugin/plugin.json
+plugin/README.md
 plugin/agents/design-reviewer.md
 plugin/hooks/hooks.json
 plugin/skills/design-session/SKILL.md
 ```
 
-Six skills, the reviewer agent and the hooks; no policy, because each skill reads the installed maceff-agentcad's policies when it runs. Next: load the folder in the harness and check the hooks run (`maceff_agentcad plugin hook session-start` with the plugin's version says nothing when they match).
+Six skills, the reviewer agent, the hooks, a README and an icon; no policy, because each skill reads the installed maceff-agentcad's policies when it runs. Next: load the folder in the harness and check the hooks run (`maceff_agentcad plugin hook session-start` with the plugin's version says nothing when they match).
 
 One file for a harness or a repository that reads `AGENTS.md`:
 
@@ -148,6 +154,18 @@ the following arguments are required: --target
 ```
 
 The target is always named: each writes a different thing, and none is a default.
+
+A tool call from a model API, run as its command line:
+
+```console
+# recipe: empty
+$ maceff_agentcad tool run maceff_agentcad_targets
+"tool": "maceff_agentcad_targets"
+"exit": 0
+$ maceff_agentcad tool run maceff_agentcad_probe_rays --input {}
+# exit 2
+Error: --input: maceff_agentcad_probe_rays needs source
+```
 
 ## 6 Constraints to Probe
 

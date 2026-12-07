@@ -71,9 +71,9 @@ def _iterate_projects(command: str) -> List[str]:
 
 
 def _project_dir(project: str, cwd: Optional[str]) -> Optional[Path]:
-    from maceff_agentcad.config import OutputConfig
+    from maceff_agentcad.config import default_designs_dir
 
-    for candidate in (OutputConfig().designs_dir / project, Path(cwd or ".") / project, Path(project)):
+    for candidate in (default_designs_dir() / project, Path(cwd or ".") / project, Path(project)):
         if (candidate / "_work" / "session.json").is_file():
             return candidate
     return None

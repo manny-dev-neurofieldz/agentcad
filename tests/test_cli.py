@@ -161,3 +161,26 @@ def test_the_old_name_says_the_new_one_on_stderr_and_runs(capsys):
     out, err = capsys.readouterr()
     assert "maceff_agentcad" in out and "agentcad is now maceff_agentcad" in err
     assert "now maceff_agentcad" not in out, "a caller reading stdout sees the same output as the new name gives"
+
+
+def test_gcode_view_names_its_page_html_and_thumbnails_says_when_there_are_none(tmp_path, capsys, monkeypatch):
+    from pathlib import Path
+    from maceff_agentcad import cli
+    from maceff_agentcad.gcode import bgcode
+    golden = Path(__file__).parent / "data" / "golden_pair" / "peg.bgcode"
+    cli.main(["gcode", "view", str(golden), "-o", str(tmp_path / "pegview")])
+    assert (tmp_path / "pegview.html").is_file() and not (tmp_path / "pegview").exists()
+    capsys.readouterr()
+
+    class NoThumbs:
+        def thumbnails(self):
+            return []
+    monkeypatch.setattr(bgcode, "read", lambda path: NoThumbs())
+    cli.main(["gcode", "thumbnails", str(golden), "-o", str(tmp_path / "th")])
+    assert "no thumbnails in this file" in capsys.readouterr().out
+
+
+def test_probe_rays_refuses_a_missing_source_by_name(tmp_path, capsys):
+    from tests.gcode_fixtures import run_cli
+    rc, out, err = run_cli(capsys, "probe", "rays", tmp_path / "none.py", "--line", "0,0,0:1,0,0")
+    assert rc == 2 and "no such file" in err

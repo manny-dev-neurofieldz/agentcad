@@ -35,8 +35,9 @@ def _tree(root):
 
 def test_a_fixed_bundle_writes_exactly_these_plugin_files():
     files = plugin.files_for(FIXED, "claude-code", with_marketplace=True)
-    assert sorted(files) == [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", "agents/reviewer.md",
-                             "hooks/hooks.json", "hooks/run.sh", "skills/walk/SKILL.md"]
+    assert sorted(files) == [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", "README.md",
+                             "agents/reviewer.md", "hooks/hooks.json", "hooks/run.sh", "skills/walk/SKILL.md"]
+    assert b"- `/maceff-agentcad:walk`: Use when walking." in files["README.md"]      # no icon in the bundle: none written
     assert files[".claude-plugin/plugin.json"] == (
         b'{\n  "author": {\n    "email": "a@b.c",\n    "name": "A. Maker"\n  },\n  "description": "A fixed bundle",\n'
         b'  "license": "MIT",\n  "name": "maceff-agentcad",\n  "version": "1.2.3"\n}\n')
