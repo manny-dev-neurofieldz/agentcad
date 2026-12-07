@@ -1478,7 +1478,9 @@ def cmd_fit(args):
             failed_windows.append(name)
     for row in res.get("insertion") or []:
         mark = "~" if row.get("estimated") else ""
-        print(f"  insertion at {row['offset_mm']:.3g} mm out: interference {mark}{row['interference_mm3']:.4g} mm^3")
+        said = ("UNRESOLVED (closer than the lattice spacing)" if row.get("unresolved")
+                else f"{mark}{row['interference_mm3']:.4g} mm^3")
+        print(f"  insertion at {row['offset_mm']:.3g} mm out: interference {said}")
     for name, path in (res.get("renders") or {}).items():
         print(f"  render {name}: {path}")
     if args.output_dir:
