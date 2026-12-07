@@ -71,6 +71,7 @@ Each walkthrough is one session as an agent lives it: the goal, the skill and th
 - [A gyroid support plug in VoxelCAD](examples/gyroid_support_plug/WALKTHROUGH.md): the right printer, a part in pieces the render could not show, and a skin whose cost only the render showed.
 - [A peg and its plate](examples/peg_plate/WALKTHROUGH.md): a clearance chosen with both bodies, an insertion sweep, a pass read with its number, and a census of what is in each hole before the plate is changed.
 - [A plate rebuilt from its STEP](examples/plate_recovery/WALKTHROUGH.md): numbers recovered by the probes, not traced, and a gate that passed while the windows did not.
+- [A snap arm and its stop](examples/snap_arm/WALKTHROUGH.md): a part whose job is to bend, read by the flex probe: what a press does with and without the post, and how the snap feels.
 
 ## How it is built
 

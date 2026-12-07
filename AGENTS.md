@@ -56,6 +56,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad probe datums`: A part's posing facts: bores and bosses by axis and radius, windows, the box
 - `maceff_agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
 - `maceff_agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
+- `maceff_agentcad probe flex`: Strain, stops and pins of a flat compliant part: linear plane stress on a pixel grid, unilateral gaps, rigid pins on a path; 'not settled' when the model cannot say
 - `maceff_agentcad probe inventory`: bbox, volume, census, cylinder axes, loops on planes
 - `maceff_agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
 - `maceff_agentcad probe mates`: The census: each bore and window of a part with the member that occupies it, or 'no counterpart found'; interference, layers, unposed members
@@ -688,6 +689,40 @@ Commands: `maceff_agentcad probe fillet`, `maceff_agentcad probe draft`
 - Which ways of handling a failing fillet or a draft check mislead?
 
 **7 Evolution and Feedback**
+- How does this policy change?
+
+### maceff-agentcad-probe-flex: Probe Flex: Strain, Stops and Pins of a Part That Bends
+
+Commands: `maceff_agentcad probe flex`
+
+**1 The Model**
+- What does the probe solve, and on what grid?
+- Which limits are printed with every result?
+
+**2 The Spec**
+- Which tables does a spec hold, and how is a region named?
+- How are loads, gaps, pins and watches written?
+
+**2.1 Cases, Materials and Scales**
+- How does one spec run several loads, materials and magnitudes?
+
+**3 What It Reports**
+- What does a result line say about gaps, strain, force and the watched points?
+- When is a result not settled, and what does the probe say then?
+
+**4 Recipes**
+- What does a snap arm pressed past its stop look like, and pressed a set distance?
+
+**5 Constraints to Probe**
+- Which limits of the model are checked by a command before a number is trusted?
+
+**6 Integration with Other Policies**
+- Which policies does the flex probe work with?
+
+**7 Anti-Patterns**
+- Which readings of a flex result mislead?
+
+**8 Evolution and Feedback**
 - How does this policy change?
 
 ### maceff-agentcad-probe-inspect: Inspection Probes: Rays, Knobs and the Census

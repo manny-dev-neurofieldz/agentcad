@@ -1,0 +1,58 @@
+# The snap arm pressed at its tip, and pressed a set distance: read by `maceff_agentcad probe flex`.
+[section]
+plane = "XY"
+offset = 2.5          # mid-depth
+grid = 0.1
+thickness = 5.0
+
+[[held]]
+box = [-6, 0, -3, 5]  # the base block
+
+[[held]]
+box = [-6, 0, 22, 0.5]  # the floor rests on the bench along its length
+
+[[load]]
+name = "press"
+at = {box = [21.5, 3.7, 22.1, 5.1]}
+force = [0, -1.0]     # N, scaled by each case
+
+[[load]]
+name = "push down"
+at = {box = [21.5, 3.7, 22.1, 5.1]}
+travel = [0, -1.0]    # mm, scaled by each case
+
+[[gap]]
+name = "post"
+pad = {segment = [[18.1, 3.8], [19.9, 3.8]]}
+stop = {segment = [[18.1, 3.0], [19.9, 3.0]]}
+normal = [0, -1]
+gap = 0.8
+
+[[watch]]
+name = "tip"
+at = {box = [21.5, 3.7, 22.1, 5.1]}
+direction = [0, -1]
+
+[[material]]
+name = "PETG"
+E = 2000
+yield = 50
+
+[[case]]
+name = "press"
+text = "a finger presses the tip"
+loads = ["press"]
+scale = [0.2, 2.0]
+
+[[case]]
+name = "travel"
+text = "the tip pushed down a set distance"
+loads = ["push down"]
+scale = [0.5]
+
+[[case]]
+name = "unstopped"
+text = "the same press with the post taken away"
+loads = ["press"]
+gaps = []
+scale = [1.0]

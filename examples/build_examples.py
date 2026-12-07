@@ -27,6 +27,21 @@ def run(*args: str) -> None:
         raise SystemExit(f"example step failed ({result.returncode}): {' '.join(cmd)}")
 
 
+#: What an engine builds from: a program. Other files beside it (a flex spec, notes) are inputs to other commands.
+PROGRAM_SUFFIXES = (".py", ".scad")
+
+
+def pick_source(example: Path) -> Path:
+    """The example's hand-written program: in source/, a .py or .scad file that is not an iteration copy
+    (<name>_vN.<ext>, which the session writes back)."""
+    import re
+    sources = sorted(p for p in (example / "source").iterdir()
+                     if p.is_file() and p.suffix in PROGRAM_SUFFIXES and not re.search(r"_v\d+\.", p.name))
+    if not sources:
+        raise SystemExit(f"{example}: no source program (.py or .scad) in source/")
+    return sources[0]
+
+
 def build(example: Path, keep: bool) -> None:
     from maceff_agentcad.config import find_project
 
@@ -36,12 +51,7 @@ def build(example: Path, keep: bool) -> None:
     cfg = {"project": {"name": project.name, "parts": project.parts}}
     name = cfg["project"]["name"]
     parts = cfg["project"].get("parts") or []
-    import re
-    # the session copies each iteration back as <name>_vN.<ext>; the hand-written source is the other file
-    sources = sorted(p for p in (example / "source").iterdir() if p.is_file() and not re.search(r"_v\d+\.", p.name))
-    if not sources:
-        raise SystemExit(f"{example}: no source file")
-    source = sources[0]
+    source = pick_source(example)
 
     start = ["session", "start", str(example)] + ([] if keep else ["-f"])
     run(*start)
