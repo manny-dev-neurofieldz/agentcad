@@ -189,3 +189,38 @@ def test_an_obround_slot_is_one_window_and_its_round_ends_are_not_bores(assembly
     kinds = [f["kind"] for f in res["features"]]
     assert kinds == ["window"], res["features"]
     assert res["features"][0]["counterparts"][0]["member"] == "peg"
+
+
+def test_a_measurement_that_fails_is_reported_and_is_not_a_verdict(assembly, monkeypatch, capsys):
+    real = census._common
+
+    def broken(a, b, said=None, what=""):
+        if said is not None and "pins" in what:
+            return census._failed(said, what, RuntimeError("boolean failed"), 0.0)
+        return real(a, b, said, what)
+    monkeypatch.setattr(census, "_common", broken)
+    res = census.census(assembly / "plate.py", [census.parse_slot(str(assembly / "pins.py"))])
+    win = _rows(res)[("window", -15)]
+    assert win["verdict"] == "not settled" and win["unmeasured"] == ["pins"]
+    assert any("pins" in p and "boolean failed" in p for p in res["problems"])
+    text = "\n".join(census.render_census(res))
+    assert "not settled" in text and "boolean failed" in text and "no counterpart found" not in text
+
+
+def test_a_census_with_nothing_failing_has_no_problems(assembly):
+    res = census.census(assembly / "plate.py", [census.parse_slot(str(assembly / "pins.py"))])
+    assert res["problems"] == [] and all(f["unmeasured"] == [] for f in res["features"])
+
+
+def test_a_cylinder_whose_axis_cannot_be_read_is_reported_by_datums(assembly, monkeypatch):
+    from build123d import Face
+    real = Face.axis_of_rotation
+
+    def broken(self):
+        raise RuntimeError("no axis")
+    monkeypatch.setattr(Face, "axis_of_rotation", property(broken))
+    from maceff_agentcad import probe
+    d = census.datums(probe.load_shape(assembly / "plate.py"))
+    assert any("no axis" in p for p in d["problems"])
+    assert any(line.startswith("measurement failed") for line in census.render_datums(d))
+    monkeypatch.setattr(Face, "axis_of_rotation", real)
