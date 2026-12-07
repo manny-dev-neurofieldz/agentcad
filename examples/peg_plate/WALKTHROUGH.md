@@ -77,9 +77,9 @@ bore r 2.5 at [15.0, 0.0, -3.0]: no counterpart found
 $ maceff_agentcad render examples/peg_plate/source/peg_plate.py -v iso -s 768 -o assembly
 # image: assembly/peg_plate_iso.png -> assembly.png
 $ maceff_agentcad probe mates examples/peg_plate/source/peg_plate.py -D part=plate --with "examples/peg_plate/source/peg_plate.py?part=peg@-15,0,-3" --with "examples/peg_plate/source/peg_plate.py?part=peg@0,0,-3|examples/peg_plate/source/peg_plate.py?part=peg&clearance=-0.1@0,0,-3" --with "examples/peg_plate/source/peg_plate.py?part=peg@15,0,-3"
-bore r 2.5 at [-15.0, 0.0, -3.0]: peg_plate[part=peg] (slot 1) in it 113.144 mm^3, 0.05 mm to its wall
-bore r 2.5 at [0.0, 0.0, -3.0]: peg_plate[part=peg] (slot 2) in it 113.144 mm^3, 0.05 mm to its wall; peg_plate[part=peg][clearance=-0.1] (slot 2) in it 117.81 mm^3, 0 mm to its wall
-bore r 2.5 at [15.0, 0.0, -3.0]: peg_plate[part=peg] (slot 3) in it 113.144 mm^3, 0.05 mm to its wall
+bore r 2.5 at [-15.0, 0.0, -3.0]: peg_plate[part=peg]@-15,0,-3 (slot 1) in it 113.144 mm^3, 0.05 mm to its wall
+bore r 2.5 at [0.0, 0.0, -3.0]: peg_plate[part=peg]@0,0,-3 (slot 2) in it 113.144 mm^3, 0.05 mm to its wall; peg_plate[part=peg][clearance=-0.1] (slot 2) in it 117.81 mm^3, 0 mm to its wall
+bore r 2.5 at [15.0, 0.0, -3.0]: peg_plate[part=peg]@15,0,-3 (slot 3) in it 113.144 mm^3, 0.05 mm to its wall
 member peg_plate[part=peg][clearance=-0.1] (slot 2, 1 of 2 alternatives): interference 4.7595 mm^3
 ```
 
