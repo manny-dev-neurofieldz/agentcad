@@ -7,12 +7,13 @@
 
 ## Purpose
 
-A mate stated in one part's program is a hypothesis; only a check with both bodies tests it. Every single-part instrument can pass while two parts meet line to line, bind on the way in, or miss each other by a millimetre. `maceff_agentcad fit` loads two exact shapes, poses the second against the first, and measures overlap, clearance, the gap inside each declared window, and where the surfaces touch. This policy says how to declare a mate, how the pair is posed and measured, how to read the verdicts, and what is recorded.
+A mate stated in one part's program is a hypothesis; only a check with both bodies tests it. Every single-part instrument can pass while two parts meet line to line, bind on the way in, or miss each other by a millimetre. `maceff_agentcad fit` loads two parts (an exact shape, or a closed mesh for either), poses the second against the first, and measures overlap, clearance, the gap inside each declared window, and where the surfaces touch. This policy says how to declare a mate, how the pair is posed and measured, how to read the verdicts, and what is recorded.
 
 ## Reaching for It
 
 - Two parts that must mate (a peg and its hole, a key and its slot, a lid and its rim): `maceff_agentcad fit`, with the mate declared in both parts, before either is printed.
 - After any change to a mate's parameters: the same fit again; finalize runs every declared mate and records it (`maceff-agentcad-session`).
+- A mate whose counterpart exists only as a mesh (an STL from OpenSCAD, a vendor, a scan of your own print): `maceff_agentcad fit` takes the STL on either side; its interference is an estimate, labelled as one (section 3.2).
 - A part checked against an original it should match, rather than a part it should fit: `maceff_agentcad compare` (`maceff-agentcad-compare`).
 - A clearance that depends on the material: fit sets the nominal; a printed plate of variants finds the real one (`maceff-agentcad-render-export`).
 
@@ -39,6 +40,11 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 **3.1 The Insertion Sweep**
 - How is a part that binds on the way in found?
 
+**3.2 A Mesh on Either Side**
+- What does fit require of an STL, and what happens when it is open?
+- Which numbers stay exact with a mesh on a side, and which become estimates?
+- What does the fit record say about a mesh side and its resolution?
+
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?
 - What does the overall verdict say, and when does the command exit non-zero?
@@ -52,6 +58,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 
 **7 Recipes**
 - What does a declared mate look like when it passes, and when the parts overlap?
+- What does a fit against a mate that exists only as a mesh look like?
 
 **8 Constraints to Probe**
 - Which limits of a fit are found by a command before its verdict is trusted?
@@ -99,7 +106,7 @@ A build123d program whose `build()` takes `print_orient` is built with it false 
 
 ## 3 What Fit Measures
 
-`interference_mm3` is the volume both bodies occupy; zero is the only passing value for parts that must not overlap, and a boolean that fails is reported, never read as zero. `clearance_mm` is the smallest distance between the bodies; a line-to-line mate reads 0 here while every single-part instrument passes. Neither says where.
+`interference_mm3` is the volume both bodies occupy (exact for two shapes, an estimate when a side is a mesh, section 3.2); zero is the only passing value for parts that must not overlap, and a boolean that fails is reported, never read as zero. `clearance_mm` is the smallest distance between the bodies; a line-to-line mate reads 0 here while every single-part instrument passes. Neither says where.
 
 A window is a box where one gap matters: a key tip, a flange, a hole wall. Per window, fit reports the smallest distance between the two surfaces inside the box, measured both ways over a lattice of points covering each surface (`min_mm`, with `p05_mm` the fifth percentile). A window in which one part has no surface says so; it is never read as clear. A window that holds two mates reports the nearer of them, so give each pair of faces its own window. Windows come from `--window NAME=x0,y0,z0,x1,y1,z1`, from `--mates-from PROJECT` and from `--mate`; when the parts are chosen with `part` defines, `--mates-from` keeps only that pair's entries.
 
@@ -110,6 +117,18 @@ Contacts answer where the parts meet, which a window answers only for the box it
 ### 3.1 The Insertion Sweep
 
 `--sweep x|y|z` with `--travel MM` and `--sweep-steps N` reports the interference with B moved along the positive axis by the travel (default 10 mm) and then back to its pose in N steps (default 10), so a part that binds on the way in is seen even when it fits once seated. `--travel` and `--sweep-steps` take effect with `--sweep`; alone each is named on stderr as ignored.
+
+### 3.2 A Mesh on Either Side
+
+Either part may be an STL instead of a STEP file or a program. Posing is unchanged: `--mate`, `--map` and `--offset`/`--spin` act on the mesh's triangles, and the datums live in the toml files beside the sources, not in the geometry. The mesh must be a closed surface. An STL with open edges (a hole in the skin, a missing facet) or non-manifold edges is refused before anything is measured, with exit 2 and the count of such edges and where the first one is, because an overlap is found by testing points for containment and an open skin has no inside.
+
+With a mesh on a side, two things change and the rest does not:
+
+- `interference_mm3` is an estimate. A lattice of points covers the overlap of the two bounding boxes (about six million cells, never fewer than four along an axis, so a thin overlap is still resolved); each point is tested against each body, and the volume is the count of points inside both times the cell volume. The blocks of cells the overlap's boundary passes through are then tested again on lattices twice as fine, level by level, while a budget of extra points lasts (twelve million; half a million at each `--sweep` position). The output says `~`, `ESTIMATED`, the coarse lattice spacing and an uncertainty, the volume of every finest cell the overlap's boundary passes through, so it shrinks with the refinement and still bounds the error. An overlap thinner than the spacing can be missed: when no lattice point falls inside both bodies but the surfaces come closer than the finest spacing, the interference is printed `UNRESOLVED`, `fit.json` gives `interference_mm3` null with `interference_unresolved` true and the lattice's zero as `interference_estimate_mm3`, and the verdict is `unmeasured`: a gap and an overlap that thin cannot be told apart. Export a STEP from the source and fit that to settle it. The same estimate runs at each position of `--sweep` (a coarser lattice there, marked with `~`).
+- A shape on the other side is tessellated to a sag of a two-thousandth of its diagonal for the containment test, so an exact shape against a mesh is read to that tolerance.
+- `clearance_mm`, the windows and the contacts use exact point-to-triangle distances from the points of a lattice on each surface (`--step` sets its spacing). With a mesh on a side the smallest clearance is read to the lattice spacing, stated beside it; it is 0 when the estimated interference is not.
+
+`fit.json` and `--record` carry `mesh_sides` (for each mesh side: its source, triangle count and mean edge length), `interference_estimated`, `interference_spacing_mm` and `interference_uncertainty_mm3` (and, when unresolved, `interference_unresolved`, `interference_estimate_mm3` and `interference_note`), so a record says which side was a mesh and at what resolution. The cut views need exact shapes and are skipped, with a note on stderr, when a side is a mesh; the assembled and exploded views are written.
 
 ## 4 Verdicts
 
@@ -129,7 +148,7 @@ A view shows where to look; the numbers in section 4 decide. Look at every view 
 
 `maceff_agentcad session finalize` fits every mate the project declares and records it. The pair comes from `parts = [a, b]`, or from `counterpart` in a project that is not an assembly. Each name is a part subproject's latest iteration, or a value of the project source's `part` parameter. Both parts' own declarations pose the pair when both state datums; otherwise the pair is fitted as modelled and the pose notes say so. The record goes to both parts' manifests and to the project's. A mate that cannot be fitted is reported with the reason and does not stop the finalize; a failing fit is printed and does not change finalize's exit status.
 
-Fit reads build123d programs and STEP files as exact shapes; any other part is refused with the reason.
+Fit reads build123d programs and STEP files as exact shapes and STL files as closed meshes; any other part is refused with the reason.
 
 ## 7 Recipes
 
@@ -160,13 +179,39 @@ fit: INTERFERENCE (the bodies overlap)
 
 The window still reads PASS: a window's verdict guards against too tight a gap within its tolerance, and an overlap reads as a gap near zero. The interference decides, and the command exits 1. The sweep shows the overlap growing with depth from the first millimetres in, a peg too large all along rather than a burr at the bottom. Next: change the part the mate belongs to, and fit again.
 
+A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
+
+```console
+# recipe: examples
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -D part=peg -o peg.stl
+Exported:
+$ maceff_agentcad fit examples/peg_plate/source/peg_plate.py peg.stl --a-define part=plate --map offset=0,0,-3
+part B is a mesh
+interference ~0 mm^3 (ESTIMATED...clearance 0.04
+```
+
+The interference line says it is an estimate and gives the lattice spacing and the uncertainty after the number; the clearance is the 0.05 mm the hole was drawn with, read to the lattice spacing printed after it. Seeded overlap: the same peg moved 0.2 mm sideways leans 0.15 mm into the hole wall.
+
+```console
+# recipe: examples
+$ maceff_agentcad export examples/peg_plate/source/peg_plate.py -D part=peg -o peg.stl
+Exported:
+$ maceff_agentcad fit examples/peg_plate/source/peg_plate.py peg.stl --a-define part=plate --map offset=0.2,0,-3
+# exit 1
+interference ~...ESTIMATED
+fit: INTERFERENCE (the bodies overlap, by estimate)
+```
+
+The estimate turns positive, with an uncertainty as large as a good part of it: a 0.15 mm overlap is a few lattice spacings thick. Next: for a verdict that must hold to a tenth of a millimetre, export a STEP from the source and fit that.
+
 ## 8 Constraints to Probe
 
 - A mate is posed only from datums both parts declare: `maceff_agentcad fit A B --mate NAME` refuses a side with no `[mates.NAME]`, saying where it looked and what to declare.
 - The spin and the seat are fit's choices when a key line or a rim plane is missing on a side: `maceff_agentcad fit` says so in its pose notes; read them before trusting a keyed or seated pair.
 - A window's minimum is resolved only to the lattice step: `maceff_agentcad fit ... --step MM` at half the step must give the same minimum, or the feature was not resolved.
 - A part that fits seated can bind on the way in: `maceff_agentcad fit ... --sweep AXIS` reports the interference along the travel.
-- Fit reads exact shapes only: `maceff_agentcad fit` refuses a mesh with the reason; export STEP from the source (`maceff_agentcad export -f step`) where it can.
+- A mesh must be closed to be fitted: `maceff_agentcad fit A.step B.stl` refuses an open or non-manifold STL, exit 2, naming the file and how many edges are open; repair the mesh, or export a STEP from the source (`maceff_agentcad export -f step`) where one exists.
+- With a mesh on a side the interference is an estimate: `maceff_agentcad fit ... --offset ...` prints `~` and `ESTIMATED` with the lattice spacing and uncertainty, and `fit.json` says `interference_estimated`; a seeded overlap of a few lattice spacings is found, a thinner one is reported `UNRESOLVED`, never as zero.
 - A record is written only where a manifest exists: `maceff_agentcad fit ... --record` reports a project without one; finalize it first.
 
 ## 9 Integration with Other Policies
@@ -179,6 +224,7 @@ The window still reads PASS: a window's verdict guards against too tight a gap w
 
 ## 10 Anti-Patterns
 
+- **An estimate printed as a volume**: with a mesh side the interference carries an uncertainty; quote it with the `~` and the spacing, never as an exact cubic millimetre figure.
 - **A render as the fit**: an assembled view looks the same at 0.0 mm and at 0.6 mm; read the clearance, the windows and the contacts.
 - **An empty window read as clear**: a window where one part has no surface measures nothing; move the box.
 - **A free spin read as a pose**: with no key line on both sides, the rotation is a choice fit made, not a fact about the parts.

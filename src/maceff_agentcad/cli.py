@@ -1313,6 +1313,15 @@ def cmd_compare(args):
         print(_deviation_detail("original->candidate", b))
     elif res.get("deviation_error"):
         print(f"deviation: {res['deviation_error']}", file=sys.stderr)
+    surf = res.get("deviation_surface")
+    if surf:
+        a, b = surf["candidate_to_original"], surf["original_to_candidate"]
+        print(f"point-to-triangle deviation candidate->original p95 {a['p95']:.4g} max {a['max']:.4g}; "
+              f"original->candidate p95 {b['p95']:.4g} max {b['max']:.4g} (lattice {surf['step_mm']:.3g} mm)")
+        print(_deviation_detail("point-to-triangle candidate->original", a))
+        print(_deviation_detail("point-to-triangle original->candidate", b))
+    elif res.get("deviation_surface_error"):
+        print(f"point-to-triangle deviation: {res['deviation_surface_error']}", file=sys.stderr)
     if args.window and not args.output_dir:
         print("note: window images are written only with -o DIR", file=sys.stderr)
     if args.output_dir:
@@ -1422,7 +1431,19 @@ def cmd_fit(args):
     res["pose"].update(pose_info)
     if nominals and res.get("windows"):
         res["verdicts"] = fitmod.judge_windows(res["windows"], nominals)
-    print(f"interference {res['interference_mm3']:.4g} mm^3; clearance {res['clearance_mm']:.4g} mm")
+    for side, m in (res.get("mesh_sides") or {}).items():
+        print(f"  part {side.upper()} is a mesh: {m['triangles']} triangles, mean edge {m['mean_edge_mm']:.3g} mm")
+    if res.get("interference_unresolved"):
+        print(f"interference UNRESOLVED (ESTIMATED: {res['interference_note']}); clearance {res['clearance_mm']:.4g} mm "
+              f"(to {res['clearance_spacing_mm']:.3g} mm)")
+    elif res.get("interference_estimated"):
+        spacing = res.get("interference_spacing_mm")
+        how = (f"lattice {spacing:.3g} mm, uncertainty +/- {res['interference_uncertainty_mm3']:.3g} mm^3"
+               if spacing else res.get("interference_note", "no overlap"))
+        print(f"interference ~{res['interference_mm3']:.4g} mm^3 (ESTIMATED: {how}); clearance {res['clearance_mm']:.4g} mm "
+              f"(to {res['clearance_spacing_mm']:.3g} mm)")
+    else:
+        print(f"interference {res['interference_mm3']:.4g} mm^3; clearance {res['clearance_mm']:.4g} mm")
     if "contacts" in res:
         regions = res["contacts"]
         print(f"  contacts within {res['contact_mm']:.3g} mm: {len(regions) or 'none'}"
@@ -1446,7 +1467,8 @@ def cmd_fit(args):
         if v["verdict"] == "fail":
             failed_windows.append(name)
     for row in res.get("insertion") or []:
-        print(f"  insertion at {row['offset_mm']:.3g} mm out: interference {row['interference_mm3']:.4g} mm^3")
+        mark = "~" if row.get("estimated") else ""
+        print(f"  insertion at {row['offset_mm']:.3g} mm out: interference {mark}{row['interference_mm3']:.4g} mm^3")
     for name, path in (res.get("renders") or {}).items():
         print(f"  render {name}: {path}")
     if args.output_dir:
@@ -1470,7 +1492,8 @@ def cmd_fit(args):
         print(f"fit: BELOW NOMINAL CLEARANCE in {', '.join(failed_windows)}", file=sys.stderr)
         sys.exit(1)
     if res["interference_mm3"] and res["interference_mm3"] > (args.allow or 0.0):
-        print("fit: INTERFERENCE (the bodies overlap)", file=sys.stderr)
+        print("fit: INTERFERENCE (the bodies overlap" + (", by estimate" if res.get("interference_estimated") else "") + ")",
+              file=sys.stderr)
         sys.exit(1)
 
 

@@ -326,6 +326,13 @@ def deviation(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> Dic
 
     A, B = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     d, _ = cKDTree(B).query(A)
+    return deviation_stats(A, d)
+
+
+def deviation_stats(A, d) -> Dict[str, Any]:
+    """The summary of distances ``d`` measured at points ``A``: p50, p95, max, rms, n and the worst 5%."""
+    import numpy as np
+
     return {"p50": float(np.percentile(d, 50)), "p95": float(np.percentile(d, 95)), "max": float(d.max()), "n": int(len(A)),
             "rms": float(np.sqrt((d ** 2).mean())), "worst5": worst_region(A, d)}
 
@@ -413,6 +420,10 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     Exact sources (STEP, build123d) are sectioned; a mesh candidate or
     original is compared in the sampled compartment only, and ``result["planes"]``
     says so instead of pretending.
+
+    Two sampled deviations are reported. ``deviation`` is vertex to nearest vertex (its floor is the vertex
+    spacing: on a large flat face it reads the spacing, not the gap). ``deviation_surface`` is point to triangle:
+    the points of a lattice on one surface to the other surface's triangles (see ``fit.surface_deviation``).
     """
     result: Dict[str, Any] = {"original": str(original), "candidate": str(candidate), "planes": [], "gate": None}
     exact = all(Path(p).suffix.lower() in (".step", ".stp", ".py") for p in (original, candidate))
@@ -450,6 +461,12 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
         result["deviation"] = {"candidate_to_original": deviation(pc, po), "original_to_candidate": deviation(po, pc)}
     except ImportError as e:
         result["deviation_error"] = f"scipy unavailable: {e}"
+    try:
+        from maceff_agentcad import fit as fitmod
+        result["deviation_surface"] = fitmod.surface_deviation(
+            fitmod.load_part(original, require_closed=False), fitmod.load_part(candidate, defines, require_closed=False))
+    except ImportError as e:
+        result["deviation_surface_error"] = f"scipy unavailable: {e}"
     return result
 
 

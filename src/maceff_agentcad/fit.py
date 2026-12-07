@@ -17,6 +17,11 @@ with its own defines), poses the second, and reports:
 * with an output directory, assembled, exploded and cutaway views and two
   sections through the mate's axis, overlapping material in red.
 
+Either part may be an STL instead (a vendor mesh, an OpenSCAD export): the mesh must be closed,
+and then interference is ESTIMATED by point containment on a lattice inside the overlap of the two
+bounding boxes (reported with its spacing and an uncertainty, never as an exact volume) while clearance,
+windows and contacts use exact point-to-triangle distances.
+
 The pose comes from the datums each part declares for a mate
 (``maceff_agentcad.mates``), from ``--map``, or from an offset and spin. A fit
 record (time, both parts' parameter snapshots, verdict) goes into the print
@@ -35,8 +40,114 @@ def _b3d():
     return _bootstrap()
 
 
+# --- mesh parts ---------------------------------------------------------------------------------
+
+class _Vec:
+    def __init__(self, v):
+        self.X, self.Y, self.Z = (float(x) for x in v)
+
+
+class _Box:
+    """The part of a build123d bounding box that fit reads: ``size`` and ``center()``."""
+
+    def __init__(self, lo, hi):
+        self.lo, self.hi = lo, hi
+        self.size = _Vec(hi - lo)
+
+    def center(self):
+        return _Vec((self.lo + self.hi) / 2.0)
+
+
+class MeshPart:
+    """A closed triangle mesh (an STL) standing where fit expects a build123d shape: it has a bounding box,
+    a surface lattice, and can be moved. ``tri`` is (N, 3, 3), already in the pose it has."""
+    kind = "mesh"
+
+    def __init__(self, path, tri):
+        import numpy as np
+        self.path = Path(path)
+        self.tri = np.ascontiguousarray(tri, dtype=float)
+        pts = self.tri.reshape(-1, 3)
+        self.lo, self.hi = pts.min(axis=0), pts.max(axis=0)
+        edges = np.concatenate([np.linalg.norm(self.tri[:, 1] - self.tri[:, 0], axis=1),
+                                np.linalg.norm(self.tri[:, 2] - self.tri[:, 1], axis=1),
+                                np.linalg.norm(self.tri[:, 0] - self.tri[:, 2], axis=1)])
+        self.mean_edge_mm = float(edges.mean())
+        centre = (self.lo + self.hi) / 2.0
+        a, b, c = self.tri[:, 0] - centre, self.tri[:, 1] - centre, self.tri[:, 2] - centre
+        self.orient = -1.0 if float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) < 0 else 1.0
+
+    @classmethod
+    def load(cls, path: Path, require_closed: bool = True) -> "MeshPart":
+        from maceff_agentcad.meshprobe import load_mesh
+        mesh = load_mesh(Path(path))
+        if require_closed:
+            _require_closed(mesh)
+        return cls(path, mesh.tri)
+
+    def bounding_box(self) -> _Box:
+        return _Box(self.lo, self.hi)
+
+    def transformed(self, matrix: Sequence[Sequence[float]]) -> "MeshPart":
+        import numpy as np
+        M = np.asarray(matrix, dtype=float)
+        tri = self.tri.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        return MeshPart(self.path, tri.reshape(-1, 3, 3))
+
+    def lattice(self, step: float):
+        """The surface lattice of :func:`_lattice` for this mesh (welded vertices, triangles covered at ``step``)."""
+        from maceff_agentcad.meshprobe import Mesh
+        V, T = Mesh(self.path, self.tri).welded()
+        return _tri_lattice(V, T, step)
+
+    def summary(self) -> Dict[str, Any]:
+        return {"kind": "mesh", "source": str(self.path), "triangles": int(len(self.tri)),
+                "mean_edge_mm": self.mean_edge_mm}
+
+
+def _require_closed(mesh) -> None:
+    """Refuse a mesh that is not a closed surface: interference by containment is meaningless on it.
+    Names how many edges belong to one triangle (open) or to more than two (non-manifold), and where."""
+    import numpy as np
+    pts, tris = mesh.welded()
+    e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
+    keys, counts = np.unique(e[:, 0].astype(np.int64) * len(pts) + e[:, 1], return_counts=True)
+    open_, many = keys[counts == 1], keys[counts > 2]
+    if len(open_) or len(many):
+        bits = []
+        if len(open_):
+            i, j = open_[0] // len(pts), open_[0] % len(pts)
+            bits.append(f"{len(open_)} open edge(s) (each belongs to one triangle; the first runs from "
+                        f"({', '.join(f'{x:.4g}' for x in pts[i])}) to ({', '.join(f'{x:.4g}' for x in pts[j])}))")
+        if len(many):
+            bits.append(f"{len(many)} non-manifold edge(s) (shared by more than two triangles)")
+        raise ValueError(f"{mesh.path}: the mesh is not a closed surface: {'; '.join(bits)}. fit estimates interference "
+                         f"by testing points for containment, which needs a closed mesh; repair the mesh or export a "
+                         f"STEP from the source")
+
+
+def load_part(source: Path, defines=None, require_closed: bool = True):
+    """A part for fit and compare: a build123d shape (STEP or program) or a ``MeshPart`` (STL)."""
+    from maceff_agentcad.probe import load_shape
+    source = Path(source)
+    if source.suffix.lower() == ".stl":
+        return MeshPart.load(source, require_closed=require_closed)
+    return load_shape(source, defines)
+
+
+def _is_mesh(x) -> bool:
+    return isinstance(x, MeshPart)
+
+
+def _matrix_of(offset, spin_deg, axis):
+    from maceff_agentcad.mates import map_transform
+    return map_transform(axis, spin_deg, offset)
+
+
 def pose(shape, offset: Sequence[float] = (0, 0, 0), spin_deg: float = 0.0, axis: str = "z"):
     """The shape moved by ``offset`` after a rotation of ``spin_deg`` about ``axis``."""
+    if _is_mesh(shape):
+        return shape.transformed(_matrix_of(offset, spin_deg, axis))
     b3d = _b3d()
     rot = {"x": (spin_deg, 0, 0), "y": (0, spin_deg, 0), "z": (0, 0, spin_deg)}[axis.lower()]
     return b3d.Pos(*offset) * (b3d.Rot(*rot) * shape)
@@ -44,6 +155,8 @@ def pose(shape, offset: Sequence[float] = (0, 0, 0), spin_deg: float = 0.0, axis
 
 def pose_matrix(shape, matrix: Sequence[Sequence[float]]):
     """The shape moved by a row-major 4x4 rigid transform (``maceff_agentcad.mates.pose_from_datums``)."""
+    if _is_mesh(shape):
+        return shape.transformed(matrix)
     b3d = _b3d()
     from OCP.gp import gp_Trsf
     trsf = gp_Trsf()
@@ -52,6 +165,10 @@ def pose_matrix(shape, matrix: Sequence[Sequence[float]]):
 
 
 def interference(a, b) -> float:
+    """The volume both bodies occupy: exact for two shapes, an estimate (see :func:`estimate_interference`)
+    when either is a mesh."""
+    if _is_mesh(a) or _is_mesh(b):
+        return estimate_interference(a, b)["mm3"]
     try:
         common = a & b
         return float(common.volume) if common is not None else 0.0
@@ -60,12 +177,267 @@ def interference(a, b) -> float:
         return float("nan")
 
 
-def clearance(a, b) -> float:
+SWEEP_REFINE_POINTS = 500_000   # the boundary refinement allowed at each position of a sweep
+LATTICE_POINTS = 6_000_000     # points in the containment lattice of one estimate
+SWEEP_LATTICE_POINTS = 1_500_000  # and in each position of an insertion sweep (it runs many)
+
+
+def _tri_of(part):
+    """(N, 3, 3) triangles of a part: a mesh's own, a shape's tessellation (sag at most diagonal / 2000)."""
+    import numpy as np
+    if _is_mesh(part):
+        return part.tri
+    bb = part.bounding_box()
+    tol = max(math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2) / 2000.0, 1e-6)
+    verts, tris = part.tessellate(tolerance=tol, angular_tolerance=0.1)
+    V = np.array([[v.X, v.Y, v.Z] for v in verts], dtype=float).reshape(-1, 3)
+    return V[np.array(tris, dtype=int).reshape(-1, 3)]
+
+
+def _orient_of(part) -> float:
+    return part.orient if _is_mesh(part) else 1.0
+
+
+def _extent(part):
+    import numpy as np
+    bb = part.bounding_box()
+    if _is_mesh(part):
+        return part.lo, part.hi
+    return (np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z]))
+
+
+def _lattice_axes(lo, hi, points: int):
+    """Cell-centre coordinates per axis for about ``points`` cells in the box, never fewer than 4 along an
+    axis (a thin overlap is still resolved) nor more than 400; and the spacing per axis."""
+    import numpy as np
+    ext = np.maximum(hi - lo, 1e-9)
+    counts = lambda h: np.clip(np.ceil(ext / h), 4, 400)
+    a, b = 1e-9, float(ext.max())
+    for _ in range(60):          # the coarsest spacing that still gives the budget
+        h = math.sqrt(a * b)
+        a, b = (h, b) if counts(h).prod() > points else (a, h)
+    n = counts(b).astype(int)
+    h = ext / n
+    return [lo[i] + (np.arange(n[i]) + 0.5) * h[i] for i in range(3)], h
+
+
+def _inside_grid(tri, orient: float, axes, h):
+    """Which lattice points lie inside the closed triangle mesh ``tri``: a +z line through each (x, y) column
+    is crossed with every triangle, and the winding number at each lattice z says inside (> 0). The columns are
+    moved by a hair, so a line never lies on an edge."""
+    import numpy as np
+    xs, ys, zs = axes
+    nx, ny, nz = len(xs), len(ys), len(zs)
+    x0, y0 = xs[0] + h[0] * 1.234e-7, ys[0] + h[1] * 2.718e-7
+    P = tri[:, :, :2]
+    ax_, ay_ = P[:, 0, 0], P[:, 0, 1]
+    bx_, by_ = P[:, 1, 0], P[:, 1, 1]
+    cx_, cy_ = P[:, 2, 0], P[:, 2, 1]
+    area2 = (bx_ - ax_) * (cy_ - ay_) - (by_ - ay_) * (cx_ - ax_)           # > 0: normal points up
+    i0 = np.clip(np.ceil((P[:, :, 0].min(axis=1) - x0) / h[0]), 0, nx).astype(np.int64)
+    i1 = np.clip(np.floor((P[:, :, 0].max(axis=1) - x0) / h[0]), -1, nx - 1).astype(np.int64)
+    j0 = np.clip(np.ceil((P[:, :, 1].min(axis=1) - y0) / h[1]), 0, ny).astype(np.int64)
+    j1 = np.clip(np.floor((P[:, :, 1].max(axis=1) - y0) / h[1]), -1, ny - 1).astype(np.int64)
+    wi, wj = np.maximum(i1 - i0 + 1, 0), np.maximum(j1 - j0 + 1, 0)
+    live = np.nonzero((area2 != 0) & (wi > 0) & (wj > 0))[0]
+    cols, zs_hit, wts = [], [], []
+    done = 0
+    while done < len(live):               # chunks bound the number of (triangle, column) pairs in memory
+        size = np.cumsum((wi * wj)[live[done:]])
+        take = max(1, int(np.searchsorted(size, 4_000_000)))
+        k = live[done:done + take]
+        done += take
+        n_pairs = wi[k] * wj[k]
+        t = np.repeat(k, n_pairs)
+        within = np.arange(int(n_pairs.sum())) - np.repeat(np.cumsum(n_pairs) - n_pairs, n_pairs)
+        ii = i0[t] + within // wj[t]
+        jj = j0[t] + within % wj[t]
+        px, py = x0 + ii * h[0], y0 + jj * h[1]
+        w0 = ((bx_[t] - px) * (cy_[t] - py) - (by_[t] - py) * (cx_[t] - px)) / area2[t]
+        w1 = ((cx_[t] - px) * (ay_[t] - py) - (cy_[t] - py) * (ax_[t] - px)) / area2[t]
+        w2 = 1.0 - w0 - w1
+        hit = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+        t, ii, jj, w0, w1, w2 = t[hit], ii[hit], jj[hit], w0[hit], w1[hit], w2[hit]
+        cols.append(ii * ny + jj)
+        zs_hit.append(w0 * tri[t, 0, 2] + w1 * tri[t, 1, 2] + w2 * tri[t, 2, 2])
+        wts.append(-np.sign(area2[t]) * orient)                           # +1 where the line enters
+    ncol = nx * ny
+    if not cols:
+        return np.zeros((nx, ny, nz), dtype=bool)
+    col, z, w = np.concatenate(cols), np.concatenate(zs_hit), np.concatenate(wts)
+    if z.size == 0:                       # every column missed every triangle
+        return np.zeros((nx, ny, nz), dtype=bool)
+    zmin = min(float(z.min()), float(zs[0])) - 1.0
+    big = max(float(z.max()), float(zs[-1])) - zmin + 1.0
+    key = col * big + (z - zmin)
+    order = np.argsort(key, kind="stable")
+    key, w = key[order], w[order]
+    wind = np.concatenate([[0.0], np.cumsum(w)])
+    cc = np.arange(ncol)
+    start = np.searchsorted(key, cc * big - 0.5)                             # hits in the columns before this one
+    query = (cc[:, None] * big + (zs[None, :] - zmin)).ravel()
+    before = np.searchsorted(key, query)
+    inside = (wind[before] - np.repeat(wind[start], nz)) > 0.5
+    return inside.reshape(nx, ny, nz)
+
+
+REFINE_POINTS = 12_000_000     # points the boundary refinement of one estimate may add
+REFINE_LEVELS = 8              # at most this many refinements, each cutting the spacing by REFINE_FACTOR
+REFINE_FACTOR = 2
+REFINE_BLOCK = 4               # cells per side of the block refined together
+
+
+def _edge_cells(inside):
+    """Cells whose neighbour along some axis is on the other side of the containment test: the cells the
+    boundary of the overlap passes through."""
+    import numpy as np
+    edge = np.zeros(inside.shape, dtype=bool)
+    for ax in range(3):
+        d = np.diff(inside.astype(np.int8), axis=ax) != 0
+        lo_sl = [slice(None)] * 3
+        hi_sl = [slice(None)] * 3
+        lo_sl[ax], hi_sl[ax] = slice(0, -1), slice(1, None)
+        edge[tuple(lo_sl)] |= d
+        edge[tuple(hi_sl)] |= d
+    return edge
+
+
+def _split(inside, off, shape, glo, B):
+    """Read a block's core out of ``inside`` (the core and a one-cell margin; ``off`` is where the core starts):
+    (cells inside, boundary cells, the B-cell tiles of the core that hold boundary cells). A tile is
+    (global index of its first cell, its shape, its cells inside, its boundary cells)."""
+    import numpy as np
+    core = tuple(slice(o, o + n) for o, n in zip(off, shape))
+    ins_c = inside[core]
+    edge = _edge_cells(inside)[core]
+    tiles = []
+    for t in (np.unique(np.argwhere(edge) // B, axis=0) if edge.any() else []):
+        t0 = t * B
+        t1 = np.minimum(t0 + B, shape)
+        sl = tuple(slice(x, y) for x, y in zip(t0, t1))
+        tiles.append((glo + t0, t1 - t0, int(ins_c[sl].sum()), int(edge[sl].sum())))
+    return int(ins_c.sum()), int(edge.sum()), tiles
+
+
+def _refine(ctx, inside, glo, shape):
+    """(volume, uncertainty) of the whole lattice, refined breadth first: every block the boundary passes
+    through is tested again on a lattice REFINE_FACTOR times finer, then the boundary blocks of that, level by
+    level while the point budget lasts. A block that is refined replaces its coarse reading; one that is not
+    keeps it, and its boundary cells stay in the uncertainty. Interior and exterior blocks keep theirs."""
+    import numpy as np
+    k, B = ctx["k"], ctx["B"]
+    h = ctx["h"]
+    cell = float(np.prod(h))
+    n_in, n_edge, work = _split(inside, (0, 0, 0), shape, glo, B)
+    vol, unc = n_in * cell, n_edge * cell
+    for level in range(ctx["levels"]):
+        hf = h / k ** (level + 1)
+        cf = float(np.prod(hf))
+        nxt = []
+        for tlo, tshape, t_in, t_edge in work:
+            fl, fh = tlo * k, (tlo + tshape) * k
+            pl = np.maximum(fl - 1, 0)
+            ph = np.minimum(fh + 1, ctx["n"] * k ** (level + 1))
+            cost = int(np.prod(ph - pl))
+            if ctx["used"] + cost > ctx["budget"]:
+                return vol, unc                              # budget spent: the rest keeps its coarse reading
+            ctx["used"] += cost
+            ctx["deepest"] = level + 1
+            axes = [ctx["lo"][i] + (np.arange(pl[i], ph[i]) + 0.5) * hf[i] for i in range(3)]
+            x0, x1 = axes[0][0] - hf[0], axes[0][-1] + hf[0]
+            y0, y1 = axes[1][0] - hf[1], axes[1][-1] + hf[1]
+            fine = None
+            for tri, orient, box in ctx["bodies"]:
+                keep = ~((box[:, 1] < x0) | (box[:, 0] > x1) | (box[:, 3] < y0) | (box[:, 2] > y1))
+                part = _inside_grid(tri[keep], orient, axes, hf) if keep.any() else np.zeros([len(q) for q in axes], bool)
+                fine = part if fine is None else fine & part
+            f_in, f_edge, kids = _split(fine, fl - pl, fh - fl, fl, B)
+            vol += (f_in * cf) - (t_in * ctx["cell_of"](level))
+            unc += (f_edge * cf) - (t_edge * ctx["cell_of"](level))
+            nxt.extend(kids)
+        work = nxt
+        if not work:
+            break
+    return vol, unc
+
+
+def estimate_interference(a, b, points: int = LATTICE_POINTS, refine_points: int = REFINE_POINTS) -> Dict[str, Any]:
+    """The overlap volume of two bodies, either of which may be a mesh, by point containment.
+
+    A lattice of cell centres covers the overlap of the two bounding boxes (about ``points`` of them, at least
+    4 along each axis so a thin overlap is still resolved); each is tested against each body (a +z line
+    through its column crossed with the triangles; a shape is tessellated to a sag of diagonal / 2000). The
+    volume is the count of points inside both times the cell volume. Blocks of cells the overlap's boundary
+    passes through (those whose neighbour along an axis differs) are then tested again on a lattice twice as fine
+    finer, and the boundary cells of that again, level by level while ``refine_points`` extra points last;
+    interior and exterior cells keep their reading. It is an estimate: ``spacing_mm`` is the coarse lattice
+    spacing, ``refined_spacing_mm`` the finest used, and ``uncertainty_mm3`` the volume of the finest boundary
+    cells, an upper bound on what the count can be wrong by; an overlap thinner than the spacing can be
+    missed or read high."""
+    import numpy as np
+    out: Dict[str, Any] = {"estimated": True,
+                           "method": "point containment on a lattice inside the overlap of the bounding boxes, "
+                                     "refined where the boundary passes"}
+    lo_a, hi_a = _extent(a)
+    lo_b, hi_b = _extent(b)
+    lo, hi = np.maximum(lo_a, lo_b), np.minimum(hi_a, hi_b)
+    if (hi <= lo).any():
+        out.update(mm3=0.0, spacing_mm=None, uncertainty_mm3=0.0, points=0, note="the bounding boxes do not overlap")
+        return out
+    axes, h = _lattice_axes(lo, hi, points)
+    bodies = []
+    for part in (a, b):
+        tri = _tri_of(part)
+        box = np.stack([tri[:, :, 0].min(axis=1), tri[:, :, 0].max(axis=1),
+                        tri[:, :, 1].min(axis=1), tri[:, :, 1].max(axis=1)], axis=1)
+        bodies.append((tri, _orient_of(part), box))
+    inside = _inside_grid(bodies[0][0], bodies[0][1], axes, h) & _inside_grid(bodies[1][0], bodies[1][1], axes, h)
+    n = np.array(inside.shape)
+    levels = REFINE_LEVELS if refine_points > 0 else 0
+    ctx = {"h": h, "lo": lo, "n": n, "k": REFINE_FACTOR, "B": REFINE_BLOCK, "levels": levels,
+           "used": 0, "deepest": 0, "budget": refine_points, "bodies": bodies}
+    ctx["cell_of"] = lambda level: float(np.prod(h / REFINE_FACTOR ** level))
+    mm3, unc = _refine(ctx, inside, np.zeros(3, dtype=int), tuple(n))
+    out.update(mm3=mm3, spacing_mm=float(h.max()), spacing_axes_mm=[float(v) for v in h],
+               refined_spacing_mm=float(h.max()) / REFINE_FACTOR ** ctx["deepest"], refine_levels=int(ctx["deepest"]),
+               uncertainty_mm3=unc, points=int(inside.size), refine_points=int(ctx["used"]))
+    return out
+
+
+def clearance(a, b, step: Optional[float] = None) -> float:
+    """The smallest distance between the bodies. Exact for two shapes; with a mesh it is the smallest exact
+    point-to-triangle distance from the points of one surface lattice to the other surface, both ways (so it
+    is read to the lattice spacing); 0 is not reported for overlapping meshes here, see ``fit``."""
+    if _is_mesh(a) or _is_mesh(b):
+        try:
+            return _surface_min_distance(a, b, step)
+        except ImportError as e:
+            print(f"maceff_agentcad fit: distance needs scipy ({e})", file=sys.stderr)
+            return float("nan")
     try:
         return float(a.distance_to(b))
     except Exception as e:
         print(f"maceff_agentcad fit: distance failed ({e})", file=sys.stderr)
         return float("nan")
+
+
+def _diagonal(part) -> float:
+    bb = part.bounding_box()
+    return math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2)
+
+
+def _surface_min_distance(a, b, step: Optional[float]) -> float:
+    import numpy as np
+    from scipy.spatial import cKDTree
+    tol = _diagonal(a) / 2000.0
+    la, lb = _lattice(a, tol, step), _lattice(b, tol, step)
+    best = float("inf")
+    for p, other in ((la, lb), (lb, la)):
+        tree = cKDTree(other[0])
+        ub = tree.query(p[0])[0]
+        cand = p[0][ub <= ub.min() + other[4] + 1e-9]       # the exact minimum is within one spacing of the bound
+        best = min(best, float(_surface_distances(cand, other, tree).min()))
+    return best
 
 
 def _lattice(shape, tol: float, step: Optional[float] = None):
@@ -75,32 +447,64 @@ def _lattice(shape, tol: float, step: Optional[float] = None):
     window in the middle of a flat lip would see no points at all and a nearest-vertex distance
     overstates the true gap. Every triangle is covered by a barycentric lattice whose spacing is
     ``step`` (default: the tessellation tolerance times 20), so flat faces are sampled as densely
-    as curved ones.
+    as curved ones. A mesh part is covered the same way.
 
     Returns (points, triangle index per point, vertices, triangles, spacing), where ``spacing``
     bounds the distance from any point of a triangle to the nearest lattice point on it.
     """
     import numpy as np
+    step = step or tol * 20.0
+    if _is_mesh(shape):
+        return shape.lattice(step)
     verts, tris = shape.tessellate(tolerance=tol, angular_tolerance=0.1)
     V = np.array([[v.X, v.Y, v.Z] for v in verts], dtype=float).reshape(-1, 3)
     T = np.array(tris, dtype=int).reshape(-1, 3)
+    return _tri_lattice(V, T, step)
+
+
+def _tri_lattice(V, T, step: float):
+    """A lattice over every triangle, seen from the vertex opposite its longest edge: ``n1`` steps along one
+    adjacent edge and ``n2`` along the other (each at most ``step`` long, at most 256 of them), the points
+    with i/n1 + j/n2 <= 1. A sliver is then covered by about length / step points, not (length / step)^2 / 2.
+    ``spacing`` bounds the distance from any point of a triangle to the nearest lattice point on it (the
+    longest side of a lattice cell)."""
+    import numpy as np
     if len(T) == 0:
         return V, np.zeros(len(V), dtype=int), V, T, 0.0
-    step = step or tol * 20.0
     A, B, C = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
-    longest = np.maximum.reduce([np.linalg.norm(B - A, axis=1), np.linalg.norm(C - B, axis=1), np.linalg.norm(A - C, axis=1)])
-    n_per = np.clip(np.ceil(longest / step).astype(int), 1, 64)
+    lens = np.stack([np.linalg.norm(B - A, axis=1), np.linalg.norm(C - B, axis=1), np.linalg.norm(A - C, axis=1)], axis=1)
+    k = lens.argmax(axis=1)                       # the longest edge: 0 is AB, 1 is BC, 2 is CA
+    rot = np.stack([np.where(k == 0, 2, np.where(k == 1, 0, 1)), np.where(k == 0, 0, np.where(k == 1, 1, 2)),
+                    np.where(k == 0, 1, np.where(k == 1, 2, 0))], axis=1)       # vertex rows: apex, then the longest edge's ends
+    corners = np.stack([A, B, C], axis=1)
+    O = corners[np.arange(len(T)), rot[:, 0]]
+    P = corners[np.arange(len(T)), rot[:, 1]]
+    Q = corners[np.arange(len(T)), rot[:, 2]]
+    e1, e2 = P - O, Q - O
+    n1 = np.clip(np.ceil(np.linalg.norm(e1, axis=1) / step), 1, 256).astype(int)
+    n2 = np.clip(np.ceil(np.linalg.norm(e2, axis=1) / step), 1, 256).astype(int)
+    cell = np.maximum.reduce([np.linalg.norm(e1 / n1[:, None], axis=1), np.linalg.norm(e2 / n2[:, None], axis=1),
+                              np.linalg.norm(e1 / n1[:, None] - e2 / n2[:, None], axis=1)])
     points, owners = [], []
-    for n in np.unique(n_per):
-        sel = np.nonzero(n_per == n)[0]
-        i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
-        keep = (i + j) <= n
-        u, v = i[keep] / n, j[keep] / n           # barycentric lattice on each selected triangle
-        w = 1.0 - u - v
-        pts = (w[None, :, None] * A[sel][:, None, :] + u[None, :, None] * B[sel][:, None, :] + v[None, :, None] * C[sel][:, None, :])
+    pairs = n1.astype(np.int64) * 1000 + n2
+    for pair in np.unique(pairs):
+        sel = np.nonzero(pairs == pair)[0]
+        m1, m2 = int(pair // 1000), int(pair % 1000)
+        i, j = np.meshgrid(np.arange(m1 + 1), np.arange(m2 + 1), indexing="ij")
+        keep = (i / m1 + j / m2) <= 1.0 + 1e-12
+        u, v = i[keep] / m1, j[keep] / m2
+        pts = O[sel][:, None, :] + u[None, :, None] * e1[sel][:, None, :] + v[None, :, None] * e2[sel][:, None, :]
         points.append(pts.reshape(-1, 3))
         owners.append(np.repeat(sel, len(u)))
-    return np.concatenate(points), np.concatenate(owners), V, T, float((longest / n_per).max())
+    # the lattice reaches the two edges at the apex; the longest edge is sampled on its own, so every edge
+    # of the triangle carries points at ``step`` (a window on a rim or a slot edge needs them)
+    m = np.clip(np.ceil(np.linalg.norm(Q - P, axis=1) / step), 1, 1024).astype(int)
+    for count in np.unique(m):
+        sel = np.nonzero(m == count)[0]
+        f = (np.arange(count + 1) / count)[None, :, None]
+        points.append((P[sel][:, None, :] + f * (Q[sel] - P[sel])[:, None, :]).reshape(-1, 3))
+        owners.append(np.repeat(sel, count + 1))
+    return np.concatenate(points), np.concatenate(owners), V, T, float(cell.max())
 
 
 def _points(shape, tol: float, step: Optional[float] = None):
@@ -161,6 +565,23 @@ def _surface_distances(P, lattice, tree=None):
     Q = _closest_on_triangles(P[pair_point], V[tri[:, 0]], V[tri[:, 1]], V[tri[:, 2]])
     out = upper.copy()
     np.minimum.at(out, pair_point, np.linalg.norm(Q - P[pair_point], axis=1))
+    return out
+
+
+def surface_deviation(original, candidate, step: Optional[float] = None) -> Dict[str, Any]:
+    """Deviation point to triangle, both ways: the points of a lattice on one surface (spacing ``step``,
+    default: the larger bounding-box diagonal / 150) to the other surface's triangles, each distance the
+    exact distance to the nearest triangle. Unlike nearest-vertex, a flat face with distant vertices does not
+    read as its vertex spacing. The floor is the tessellation of an exact source (its sag, a thousandth of the
+    diagonal here) and a mesh's own faceting. Parts are shapes or ``MeshPart``s."""
+    from maceff_agentcad.probe import deviation_stats
+    step = step or max(_diagonal(original), _diagonal(candidate)) / 150.0
+    tol = step / 20.0
+    lo, lc = _lattice(original, tol, step), _lattice(candidate, tol, step)
+    out: Dict[str, Any] = {"method": "point to triangle: lattice points of one surface to the other's triangles",
+                           "step_mm": step}
+    for name, (src, dst) in (("candidate_to_original", (lc, lo)), ("original_to_candidate", (lo, lc))):
+        out[name] = deviation_stats(src[0], _surface_distances(src[0], dst))
     return out
 
 
@@ -252,15 +673,28 @@ def judge_windows(results: Dict[str, Any], nominals: Dict[str, Sequence[Optional
     return verdicts
 
 
-def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10) -> List[Dict[str, float]]:
-    """Interference of ``b`` at each step as it slides ``travel`` along ``axis`` into place (from out to in)."""
+def _moved(part, vec):
+    if _is_mesh(part):
+        return part.transformed([[1, 0, 0, vec[0]], [0, 1, 0, vec[1]], [0, 0, 1, vec[2]], [0, 0, 0, 1]])
     b3d = _b3d()
+    return b3d.Pos(*vec) * part
+
+
+def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10) -> List[Dict[str, Any]]:
+    """Interference of ``b`` at each step as it slides ``travel`` along ``axis`` into place (from out to in).
+    With a mesh on either side each row is an estimate (``estimated`` true, with its ``spacing_mm``)."""
     unit = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis.lower()]
-    rows = []
+    estimated = _is_mesh(a) or _is_mesh(b)
+    rows: List[Dict[str, Any]] = []
     for i in range(steps, -1, -1):
         s = travel * i / steps
-        moved = b3d.Pos(unit[0] * s, unit[1] * s, unit[2] * s) * b
-        rows.append({"offset_mm": s, "interference_mm3": interference(a, moved)})
+        moved = _moved(b, [unit[0] * s, unit[1] * s, unit[2] * s])
+        if estimated:
+            e = estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS)
+            rows.append({"offset_mm": s, "interference_mm3": e["mm3"], "estimated": True, "spacing_mm": e["spacing_mm"],
+                         "uncertainty_mm3": e["uncertainty_mm3"]})
+        else:
+            rows.append({"offset_mm": s, "interference_mm3": interference(a, moved)})
     return rows
 
 
@@ -286,20 +720,38 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         sweep_axis: Optional[str] = None, sweep_travel: float = 10.0, sweep_steps: int = 10,
         sample_step: Optional[float] = None, contact_mm: Optional[float] = 0.05,
         out_dir: Optional[Path] = None, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, Any]:
-    from maceff_agentcad.probe import load_shape
-
     a_defines, b_defines = _assembly_frame(a_source, a_defines), _assembly_frame(b_source, b_defines)
-    a = load_shape(Path(a_source), a_defines)
-    b_shape = load_shape(Path(b_source), b_defines)
+    a = load_part(Path(a_source), a_defines)
+    b_shape = load_part(Path(b_source), b_defines)
     b = pose_matrix(b_shape, transform) if transform is not None else pose(b_shape, offset, spin_deg, spin_axis)
     result: Dict[str, Any] = {
         "a": str(a_source), "b": str(b_source),
         "a_defines": dict(a_defines or {}), "b_defines": dict(b_defines or {}),
         "pose": ({"transform": [list(map(float, r)) for r in transform]} if transform is not None
                  else {"offset": list(offset), "spin_deg": spin_deg, "spin_axis": spin_axis}),
-        "interference_mm3": interference(a, b),
-        "clearance_mm": clearance(a, b),
     }
+    meshes = {side: part.summary() for side, part in (("a", a), ("b", b)) if _is_mesh(part)}
+    if meshes:
+        result["mesh_sides"] = meshes
+    if meshes:
+        est = estimate_interference(a, b)
+        result.update(interference_mm3=est["mm3"], interference_estimated=True, interference_method=est["method"],
+                      interference_spacing_mm=est["spacing_mm"], interference_uncertainty_mm3=est["uncertainty_mm3"])
+        if est.get("note"):
+            result["interference_note"] = est["note"]
+        c = clearance(a, b, sample_step)
+        result["clearance_mm"] = 0.0 if est["mm3"] > 0 else c
+        result["clearance_spacing_mm"] = sample_step or _diagonal(a) / 100.0
+        finest = est.get("refined_spacing_mm") or est.get("spacing_mm")
+        if est["mm3"] <= 0 and finest and c < finest:
+            # no lattice point fell inside both, yet the surfaces come closer than the lattice can see: an overlap
+            # thinner than its spacing would read the same, so the interference is unresolved, not zero
+            result.update(interference_mm3=None, interference_unresolved=True, interference_estimate_mm3=est["mm3"],
+                          interference_note=f"no overlap resolved, but the surfaces come within {c:.3g} mm, closer "
+                                            f"than the finest lattice spacing {finest:.3g} mm: an overlap thinner than "
+                                            f"that cannot be told from a gap")
+    else:
+        result.update(interference_mm3=interference(a, b), interference_estimated=False, clearance_mm=clearance(a, b))
     if windows:
         try:
             result["windows"] = window_clearances(a, b, windows, step=sample_step)
@@ -361,6 +813,10 @@ def _section_triangles(shape, b3d, origin, normal, x_dir, tol):
 def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, str]:
     """A cutaway of the pair through the mate's axis and two section overlays in the planes that
     contain the axis; overlapping material is filled in PENETRATION_RGB in all three."""
+    if _is_mesh(a) or _is_mesh(b):
+        print("maceff_agentcad fit: cut views skipped (they cut exact shapes; a mesh side has only the assembled and exploded views)",
+              file=sys.stderr)
+        return {}
     try:
         import numpy as np
         import matplotlib
@@ -448,11 +904,13 @@ def _render_pair(a, b, out_dir: Path) -> Dict[str, str]:
     except ImportError as e:
         print(f"maceff_agentcad fit: renders skipped (pyvista unavailable: {e})", file=sys.stderr)
         return {}
-    b3d = _b3d()
     out_dir.mkdir(parents=True, exist_ok=True)
     pv.OFF_SCREEN = True
 
     def mesh_of(shape):
+        if _is_mesh(shape):
+            V = shape.tri.reshape(-1, 3); F = np.arange(len(V)).reshape(-1, 3)
+            return pv.PolyData(V, np.hstack([np.full((len(F), 1), 3), F]).ravel())
         bb = shape.bounding_box()
         tol = max(math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2) / 1000.0, 1e-4)
         verts, tris = shape.tessellate(tolerance=tol, angular_tolerance=0.1)
@@ -460,13 +918,13 @@ def _render_pair(a, b, out_dir: Path) -> Dict[str, str]:
         return pv.PolyData(V, np.hstack([np.full((len(F), 1), 3), F]).ravel())
 
     renders = {}
-    bb = (a + b).bounding_box() if True else a.bounding_box()
-    explode = max(bb.size.X, bb.size.Y, bb.size.Z) * 0.6
+    (alo, ahi), (blo, bhi) = _extent(a), _extent(b)
+    explode = float((np.maximum(ahi, bhi) - np.minimum(alo, blo)).max()) * 0.6
     for name, shift in (("assembled", 0.0), ("exploded", explode)):
         plotter = pv.Plotter(off_screen=True, window_size=[900, 900])
         plotter.set_background("white")
         plotter.add_mesh(mesh_of(a), color="#cfd8e3", smooth_shading=True, specular=0.15)
-        plotter.add_mesh(mesh_of(b3d.Pos(0, 0, shift) * b), color="#e94560", smooth_shading=True, specular=0.15, opacity=0.85)
+        plotter.add_mesh(mesh_of(_moved(b, [0, 0, shift])), color="#e94560", smooth_shading=True, specular=0.15, opacity=0.85)
         plotter.camera_position = "iso"
         plotter.reset_camera()
         path = out_dir / f"fit_{name}.png"
@@ -524,7 +982,9 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     parameter snapshots), the pose, the numbers, and the verdict."""
     from datetime import datetime
     keep = ("a", "b", "a_defines", "b_defines", "pose", "interference_mm3", "clearance_mm",
-            "windows", "verdicts", "contact_mm")
+            "windows", "verdicts", "contact_mm", "mesh_sides", "interference_estimated", "interference_spacing_mm",
+            "interference_uncertainty_mm3", "clearance_spacing_mm", "interference_unresolved",
+            "interference_estimate_mm3", "interference_note")
     record: Dict[str, Any] = {"recorded": datetime.now().astimezone().isoformat(timespec="seconds"),
                               "mate": mate or res.get("pose", {}).get("mate")}
     record.update({k: res[k] for k in keep if k in res})

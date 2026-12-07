@@ -148,6 +148,10 @@ Commands: `maceff_agentcad compare`
 - What does the deviation measure, in both directions?
 - What sets its floor, and what does it not show?
 
+**4.1 Point to Triangle**
+- How does the point-to-triangle deviation differ from the vertex one, and which keys carry each?
+- When do the two numbers disagree, and which one is read?
+
 **5 Reading a Comparison**
 - In which order are the numbers read, and what does each prove?
 
@@ -337,6 +341,11 @@ Commands: `maceff_agentcad fit`
 **3.1 The Insertion Sweep**
 - How is a part that binds on the way in found?
 
+**3.2 A Mesh on Either Side**
+- What does fit require of an STL, and what happens when it is open?
+- Which numbers stay exact with a mesh on a side, and which become estimates?
+- What does the fit record say about a mesh side and its resolution?
+
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?
 - What does the overall verdict say, and when does the command exit non-zero?
@@ -350,6 +359,7 @@ Commands: `maceff_agentcad fit`
 
 **7 Recipes**
 - What does a declared mate look like when it passes, and when the parts overlap?
+- What does a fit against a mate that exists only as a mesh look like?
 
 **8 Constraints to Probe**
 - Which limits of a fit are found by a command before its verdict is trusted?
