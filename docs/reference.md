@@ -395,7 +395,17 @@ python tools/acceptance.py run tools/acceptance_cases.toml --out acceptance-out
 python tools/acceptance.py judge tools/acceptance_cases.toml --out acceptance-out
 ```
 
-A file a case expects (a render, say) counts only if the session made it: `run` records the files each work folder starts with, and the repository copy already holds rendered images. `run` takes `--only NAME ...`, `--jobs N`, `--model M` and `--timeout S`; `summarize acceptance-out/runs/NAME.jsonl` shows what a session did. The sessions cost model usage and take a while, so the harness is not part of CI: run it once before each release. Its own tests (`tests/test_acceptance.py`) use a fake `claude` and check that every command the expectations name exists.
+What counts, by rule:
+
+- Commands: a `commands_any` pattern matches only a command that ran and succeeded (its tool result is not an error) and that was not a request for help (`--help`, `-h`). Commands are matched after splitting them as a shell does, so extra spaces change nothing.
+- Files: a file a case expects must be non-empty and made by the run: `run` records the files each work folder starts with, and the repository copy already holds rendered images. A `.png` must carry the PNG signature and a `.jpg` the JPEG one.
+- A case must expect something: at least one of `skills_any`, `commands_any`, `files`, `final_matches`, each entry non-empty. An empty pattern, or one that matches the empty string, is refused when the cases load.
+- `commands_none` lists patterns no command may match, whether or not the command succeeded. The policy cases use it to allow only `policy list`, `policy navigate` and `policy read`, under both `maceff_agentcad` and the older console name `agentcad`.
+- Status: `run` writes a status per case (`exit`, `timeout` or `stopped`) beside the transcript. `judge` fails a case that timed out, was stopped, ended without a result event, exited non-zero, reported an error or a result subtype other than success, has transcript lines that are not JSON, or was changed after it ran (a comment-only edit does not count as a change).
+- Signals and timeouts: a timeout, or INT, TERM or HUP to the tool, sends TERM to the session's whole process group, waits once for a short grace and then sends KILL. A stop does this for every running session together, ignores further signals while it does, starts no queued case and exits 128 plus the first signal's number.
+- `--out` must be a new or empty folder, or one `run` made earlier (it holds a `.acceptance-out` marker): `run` deletes work folders inside it.
+
+`run` takes `--only NAME ...`, `--jobs N`, `--model M` and `--timeout S`; `summarize acceptance-out/runs/NAME.jsonl` shows what a session did. The sessions cost model usage and take a while, so the harness is not part of CI: run it once before each release. Its own tests (`tests/test_acceptance.py`) use a fake `claude` and check that every command the expectations name exists.
 
 ## Configuration
 

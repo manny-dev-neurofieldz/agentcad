@@ -47,11 +47,13 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -61,6 +63,7 @@ KNOWN_KEYS = {"name", "mode", "question", "timeout", "max_turns", "skills_any", 
 LIST_KEYS = ("skills_any", "commands_any", "files", "final_matches", "commands_none")
 POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
 OUT_MARKER = ".acceptance-out"
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
 HELP_RX = re.compile(r"(?:^|\s)(?:--help|-h)(?:\s|$)")
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
@@ -123,9 +126,15 @@ def load_cases(path: Path):
         for key in ("commands_any", "commands_none", "final_matches"):
             for rx in c.get(key, []):
                 try:
-                    re.compile(rx)
+                    compiled = re.compile(rx)
                 except re.error as exc:
                     raise Refused(f"{path}: case '{name}': bad regex in {key}: {rx!r} ({exc})")
+                if compiled.search(""):
+                    raise Refused(f"{path}: case '{name}': {key} pattern {rx!r} matches the empty string, "
+                                  "so it expects nothing: write a pattern that needs some text")
+        for key in ("skills_any", "files"):
+            if any(not x.strip() for x in c.get(key, [])):
+                raise Refused(f"{path}: case '{name}': {key} has an empty entry, which expects nothing")
     return cases
 
 
@@ -191,11 +200,19 @@ class Fleet:
             self.procs.discard(proc)
 
     def stop(self):
+        """TERM to every running group at once, one wait for the grace, KILL to every group, wait for the leaders."""
         with self.lock:
             self.stopping = True
             procs = list(self.procs)
         for proc in procs:
-            kill_group(proc)
+            _signal_group(proc, signal.SIGTERM)
+        end = time.monotonic() + KILL_GRACE
+        while time.monotonic() < end and any(p.poll() is None for p in procs):
+            time.sleep(0.05)
+        for proc in procs:
+            _signal_group(proc, signal.SIGKILL)
+        for proc in procs:
+            proc.wait()
 
 
 def _signal_group(proc, sig):
@@ -301,10 +318,14 @@ def cmd_run(args):
     fleet = Fleet()
 
     def _handler(signum, frame):
-        if not fleet.stopping:
-            raise Stopped(signum)
+        if fleet.stopping:                       # a second signal while stopping must not abandon the kill
+            return
+        fleet.stopping = True
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
+        raise Stopped(signum)
 
-    old = {s: signal.signal(s, _handler) for s in (signal.SIGTERM, signal.SIGHUP)}
+    old = {s: signal.signal(s, _handler) for s in STOP_SIGNALS}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
     stopped = None
     try:
@@ -315,6 +336,8 @@ def cmd_run(args):
     except (Stopped, KeyboardInterrupt) as exc:
         stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
         fleet.stopping = True
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
         pool.shutdown(wait=False, cancel_futures=True)       # no queued case starts
         fleet.stop()                                         # every running group dies
     finally:
@@ -348,6 +371,14 @@ def read_events(path: Path):
         else:
             bad += 1
     return events, bad
+
+
+def norm_command(command: str) -> str:
+    """The command with its words split as a shell would and joined by single spaces: extra blanks decide nothing."""
+    try:
+        return " ".join(shlex.split(command))
+    except ValueError:
+        return " ".join(command.split())
 
 
 def is_help(command: str) -> bool:
@@ -475,10 +506,10 @@ def judge_case(case, out: Path):
         if not any(s == w or s.endswith(":" + w) or s.endswith("/" + w) for s in rec["skills"] for w in wanted):
             reasons.append(f"none of the skills {wanted} was invoked (invoked: {rec['skills'] or 'none'})")
     for rx in case.get("commands_any", []):
-        if not any(re.search(rx, c) for c in rec["ok_commands"]):
+        if not any(re.search(rx, norm_command(c)) for c in rec["ok_commands"]):
             reasons.append(f"no command that ran and succeeded (help does not count) matched /{rx}/")
     for rx in case.get("commands_none", []):
-        hit = next((c for c in rec["commands"] if re.search(rx, c)), None)
+        hit = next((c for c in rec["commands"] if re.search(rx, norm_command(c))), None)
         if hit is not None:
             reasons.append(f"a forbidden command ran, matching /{rx}/: {hit.strip()[:120]}")
     work = out / "work" / name

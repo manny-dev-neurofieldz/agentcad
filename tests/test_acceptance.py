@@ -34,6 +34,11 @@ if mode == "pidsleep":
     note("FAKE_PID_DIR", str(os.getpid()))
     time.sleep(60)
     sys.exit(0)
+if mode == "stubborn":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    note("FAKE_PID_DIR", str(os.getpid()))
+    time.sleep(20)                       # exits by itself if nothing kills it
+    sys.exit(0)
 if mode == "grandchild":
     gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     note("FAKE_PID_DIR", str(gc.pid))
@@ -592,3 +597,69 @@ def test_a_system_event_whose_message_is_text_is_read_not_a_crash(tmp_path):
         '{"type": "result", "subtype": "success", "result": "done", "is_error": false}\n')
     rec = acceptance.summarize_run(run)
     assert rec["ended"] and rec["result"] == "done" and rec["bad_lines"] == 0
+
+
+# ---- the re-review's five items
+
+def test_a_second_signal_while_stopping_does_not_abandon_the_kill(fake, tmp_path):
+    """TERM then INT 0.5 s apart over sessions that ignore TERM: every group still gets TERM, then KILL, once."""
+    toml = tmp_path / "many.toml"
+    toml.write_text("".join(f'[[cases]]\nname = "c{i}"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
+                            for i in range(3)))
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    env = dict(os.environ, FAKE_CLAUDE_MODE="stubborn", FAKE_PID_DIR=str(pids))
+    tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
+                             str(tmp_path / "out"), "--claude", fake, "--jobs", "3"],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert _wait(lambda: len(list(pids.iterdir())) >= 3), "the sessions never started"
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    start = time.time()
+    tool.send_signal(signal.SIGTERM)
+    time.sleep(0.5)
+    tool.send_signal(signal.SIGINT)
+    code = tool.wait(timeout=acceptance.KILL_GRACE + 6)
+    took = time.time() - start
+    err = tool.stderr.read().decode()
+    assert code == 128 + int(signal.SIGTERM), (code, err)
+    assert "Traceback" not in err, err
+    assert took < acceptance.KILL_GRACE + 3, f"the kill took {took:.1f} s (groups killed one after another?)"
+    assert _wait(lambda: not any(_alive(p) for p in running), 2), "a session survived"
+
+
+def test_the_old_console_name_is_a_forbidden_command_in_the_policy_cases(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    for i, cmd in enumerate(["agentcad session start p", "agentcad session --help", "/usr/bin/agentcad render x"]):
+        out = tmp_path / f"out{i}"
+        _craft(out, case, ["maceff_agentcad policy read design_session", cmd], good)
+        assert any("forbidden command" in r for r in acceptance.judge_case(case, out)), cmd
+    out = tmp_path / "ok"
+    _craft(out, case, ["maceff_agentcad policy read design_session", "agentcad policy list"], good)
+    assert acceptance.judge_case(case, out) == []
+
+
+def test_extra_spaces_decide_nothing_in_either_direction(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    out = tmp_path / "out"
+    _craft(out, case, ["maceff_agentcad  policy   read  design_session", "maceff_agentcad  policy list"], good)
+    assert acceptance.judge_case(case, out) == []             # allowed, though spaced
+    _craft(out, case, ["maceff_agentcad policy read x", "maceff_agentcad   session   start demo"], good)
+    assert any("forbidden command" in r for r in acceptance.judge_case(case, out))
+    mission = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    _craft(out, mission, ["maceff_agentcad   render   hook.py"], "x")
+    assert acceptance.judge_case(mission, out) == []          # a spaced command still counts
+
+
+@pytest.mark.parametrize("key,value", [("final_matches", '[""]'), ("final_matches", '["x*"]'),
+                                       ("commands_any", '[""]'), ("commands_none", '[""]'),
+                                       ("skills_any", '[""]'), ("files", '[""]')])
+def test_an_empty_expectation_is_refused_by_name(key, value, tmp_path):
+    p = tmp_path / "empty.toml"
+    other = 'final_matches = ["ok"]\n' if key != "final_matches" else ""      # so only the empty entry is wrong
+    p.write_text(f'[[cases]]\nname = "e"\nquestion = "q"\n{other}{key} = {value}\n')
+    with pytest.raises(acceptance.Refused, match=f"case 'e'.*{key}.*empty"):
+        acceptance.load_cases(p)
