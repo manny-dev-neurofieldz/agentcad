@@ -691,8 +691,13 @@ def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10
         moved = _moved(b, [unit[0] * s, unit[1] * s, unit[2] * s])
         if estimated:
             e = estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS)
-            rows.append({"offset_mm": s, "interference_mm3": e["mm3"], "estimated": True, "spacing_mm": e["spacing_mm"],
-                         "uncertainty_mm3": e["uncertainty_mm3"]})
+            row = {"offset_mm": s, "interference_mm3": e["mm3"], "estimated": True, "spacing_mm": e["spacing_mm"],
+                   "uncertainty_mm3": e["uncertainty_mm3"]}
+            finest = e.get("refined_spacing_mm") or e.get("spacing_mm")
+            # as at a single pose: no point inside both, but the surfaces closer than the lattice can see, is not zero
+            if e["mm3"] <= 0 and finest and clearance(a, moved) < finest:
+                row.update(interference_mm3=None, unresolved=True, estimate_mm3=e["mm3"])
+            rows.append(row)
         else:
             rows.append({"offset_mm": s, "interference_mm3": interference(a, moved)})
     return rows

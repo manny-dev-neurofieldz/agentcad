@@ -218,3 +218,17 @@ def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys)
     cli.main(["fit", str(sa), str(sb)])
     out = capsys.readouterr().out
     assert "UNRESOLVED" in out and "interference ~0 " not in out
+
+
+def test_a_sweep_row_with_an_overlap_thinner_than_its_lattice_is_unresolved(tmp_path, capsys):
+    from maceff_agentcad import fit
+    sa, sb, exact = _edge_into_face(tmp_path, 0.01)
+    a, b = fit.MeshPart.load(sa), fit.MeshPart.load(sb)
+    rows = fit.insertion_sweep(a, b, "z", travel=1.0, steps=2)         # 1 and 0.5 mm out, then in place
+    out, last = rows[:-1], rows[-1]
+    assert all(r["interference_mm3"] == 0.0 and not r.get("unresolved") for r in out)   # boxes apart: no overlap
+    assert last["offset_mm"] == 0 and last["interference_mm3"] is None and last["unresolved"] is True
+    assert last["estimate_mm3"] == 0.0
+    cli.main(["fit", str(sa), str(sb), "--sweep", "z", "--travel", "1", "--sweep-steps", "2"])
+    printed = capsys.readouterr().out
+    assert "insertion at 0 mm out: interference UNRESOLVED" in printed
