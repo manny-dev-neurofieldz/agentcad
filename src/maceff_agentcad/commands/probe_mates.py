@@ -34,7 +34,7 @@ def cmd_probe_mates(args):
     from maceff_agentcad import census
 
     if not args.with_:
-        print("Error: --with: name at least one member of the assembly (PATH, PATH?KEY=VAL, PATH@DX,DY,DZ, A|B)",
+        print("Error: --with: name at least one member of the assembly (PATH, PATH?KEY=VAL, PATH@DX,DY,DZ[/RX,RY,RZ], A|B)",
               file=sys.stderr)
         return 2
     try:
@@ -67,9 +67,10 @@ def register(subparsers, groups):
     pm = sub.add_parser("mates", help="The census: each bore and window of a part with the member that occupies it, "
                                       "or 'no counterpart found'; interference, layers, unposed members")
     pm.add_argument("part", help="The part whose voids are counted: build123d program or STEP file")
-    pm.add_argument("--with", dest="with_", action="append", metavar="PATH[?KEY=VAL&...][@DX,DY,DZ][|ALT]",
-                    help="A member of the assembly, as modelled or moved by @DX,DY,DZ; A|B names alternatives for one "
-                         "slot, each judged against the same features (repeatable)")
+    pm.add_argument("--with", dest="with_", action="append", metavar="PATH[?KEY=VAL&...][@DX,DY,DZ[/RX,RY,RZ]][|ALT]",
+                    help="A member of the assembly, as modelled, moved by @DX,DY,DZ, or turned first by /RX,RY,RZ "
+                         "(degrees about X, then Y, then Z); A|B names alternatives for one slot, each judged against "
+                         "the same features (repeatable)")
     pm.add_argument("--near", type=float, default=1.0,
                     help="A member within this distance of a feature's walls with nothing inside it is listed beside "
                          "the feature; only material inside counts as its counterpart (mm, default 1)")
