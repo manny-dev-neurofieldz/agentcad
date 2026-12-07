@@ -15,7 +15,7 @@ Twelve hexagonal pockets, 14 mm across their flats, 10 mm deep, in three stagger
 # recipe: examples
 $ maceff_agentcad session start examples/hex_tray
 Session started for project 'hex_tray'
-$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
 Iteration v1 recorded
 bbox       [66, 50.57, 12]
 counts     solids 1
@@ -40,7 +40,7 @@ qc: 0 error(s), 27 warning(s)
 # recipe: examples
 $ maceff_agentcad session start examples/hex_tray
 Session started
-$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
 Iteration v1 recorded
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
 Iteration v2 recorded
@@ -64,7 +64,7 @@ qc: 0 error(s), 6 warning(s)
 # recipe: examples
 $ maceff_agentcad session start examples/hex_tray
 Session started
-$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
 Iteration v1 recorded
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v2.scad
 Iteration v2 recorded

@@ -7,13 +7,14 @@ wall = 2;
 floor_t = 2;
 rim = 1;         // chamfer on the top edge
 
-pitch_x = across + wall;
-pitch_y = (across + wall) * 0.866;
-size_x = cols * pitch_x + wall;
-size_y = rows * pitch_y + across * 0.5 + wall;
+corner = across / cos(30);          // pocket across corners
+pitch_x = across + wall;            // neighbours in a row meet flat to flat
+pitch_y = pitch_x * cos(30);        // and so do neighbours in the next row
+size_x = (cols - 1) * pitch_x + pitch_x / 2 + across + 2 * wall;   // odd rows sit half a pitch over
+size_y = (rows - 1) * pitch_y + corner + 2 * wall;
 
 module pocket() {
-    cylinder(d = across / 0.866, h = depth + 1, $fn = 6);
+    rotate([0, 0, 30]) cylinder(d = corner, h = depth + 1, $fn = 6);   // flats facing along x
 }
 
 difference() {
@@ -22,6 +23,6 @@ difference() {
         translate([rim, rim, 0]) cube([size_x - 2 * rim, size_y - 2 * rim, depth + floor_t]);
     }
     for (r = [0 : rows - 1]) for (c = [0 : cols - 1])
-        translate([wall + across / 2 + c * pitch_x + (r % 2) * pitch_x / 2, wall + across / 2 + r * pitch_y, floor_t])
+        translate([wall + across / 2 + c * pitch_x + (r % 2) * pitch_x / 2, wall + corner / 2 + r * pitch_y, floor_t])
             pocket();
 }

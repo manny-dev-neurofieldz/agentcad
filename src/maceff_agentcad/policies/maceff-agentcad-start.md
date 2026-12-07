@@ -170,7 +170,7 @@ counts     solids 1
 # a knob turned without editing the source: two rows instead of three
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/source/hex_tray.scad -D rows=2
 Iteration v2 recorded
-bbox       [66, 36.71, 12]
+bbox       [74, 34.02, 12]
 $ maceff_agentcad session status examples/hex_tray
 Iterations: 2/10
 ```

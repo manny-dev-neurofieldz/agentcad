@@ -14,6 +14,7 @@ Run `maceff_agentcad policy navigate NAME` for each policy below. Read its Reach
 3. `probe-inspect` - the inventory, rays and knobs.
 4. `compare` - judging the rebuild against the original.
 5. `design-practice` - what a replication is faithful to.
+6. `probe-mates` - what the original's voids hold in its assembly.
 
 ## Questions to Extract from Policy Reading
 
@@ -32,10 +33,11 @@ Run `maceff_agentcad policy navigate NAME` for each policy below. Read its Reach
 
 1. May the original's source be read for this work, and is the rebuild faithful to the outline or to the intent?
 2. `maceff_agentcad probe inventory ORIGINAL`: what does the census say about how the part was made?
-3. `maceff_agentcad probe sketches DUMP --against ORIGINAL`, when a design record exists: which drawn numbers does the part still carry?
-4. `maceff_agentcad probe section ORIGINAL --planes ... --arcs`, and `--chain N` for a loop to build from: which fits are good, and which loops hold two features?
-5. Which parameters do the hypotheses predict? Build them forward in a session (the design-session skill) and assert them.
-6. `maceff_agentcad compare ORIGINAL CANDIDATE --planes ... --window NAME=... -o DIR`: the gate first, then the windows, then the deviation.
+3. `maceff_agentcad probe mates ORIGINAL --with MEMBER ...` with every neighbour on hand: which windows and bores hold a member, so the rebuild keeps them?
+4. `maceff_agentcad probe sketches DUMP --against ORIGINAL`, when a design record exists: which drawn numbers does the part still carry?
+5. `maceff_agentcad probe section ORIGINAL --planes ... --arcs`, and `--chain N` for a loop to build from: which fits are good, and which loops hold two features?
+6. Which parameters do the hypotheses predict? Build them forward in a session (the design-session skill) and assert them.
+7. `maceff_agentcad compare ORIGINAL CANDIDATE --planes ... --window NAME=... -o DIR`: the gate first, then the windows, then the deviation.
 
 ## Critical Meta-Pattern
 
