@@ -165,26 +165,48 @@ def _cap_case(tmp_path):
 
 
 def test_the_mesh_estimate_bounds_its_own_error_tightly(tmp_path):
-    """The uncertainty must contain the exact overlap, be a small part of it, and shrink against the coarse lattice
-    alone (the boundary cells are tested again on finer lattices)."""
+    """The overlap is exact along z (intervals per column), so the bound is only the XY outline's: it must contain
+    the exact overlap and be a small part of it. Before (lattice with refinement, 6 M points): 51.593 +/- 4.990
+    for the exact 51.563, 4.6 s; now 51.417 +/- 0.859 (the 0.146 gap is the STL's own facets), 2 s."""
     from maceff_agentcad import fit
     sa, sb, exact = _cap_case(tmp_path)
     a, b = fit.MeshPart.load(sa), fit.MeshPart.load(sb)
-    coarse = fit.estimate_interference(a, b, 300_000, refine_points=0)
-    est = fit.estimate_interference(a, b, 300_000)
-    for e in (coarse, est):
-        assert abs(e["mm3"] - exact) <= e["uncertainty_mm3"]          # a bound that holds, not a cosmetic one
-    assert est["uncertainty_mm3"] <= 0.12 * exact                     # coarse alone: about 0.43 * exact
-    assert est["uncertainty_mm3"] <= coarse["uncertainty_mm3"] / 3
-    assert est["refine_levels"] >= 2 and est["refined_spacing_mm"] < est["spacing_mm"] / 3
-    assert est["spacing_mm"] == coarse["spacing_mm"] and est["points"] == coarse["points"]
+    est = fit.estimate_interference(a, b)
+    assert abs(est["mm3"] - exact) <= est["uncertainty_mm3"]          # a bound that holds, not a cosmetic one
+    assert est["uncertainty_mm3"] <= 0.02 * exact                     # about 0.017 * exact; was 0.097
+    assert est["uncertainty_mm3"] <= 4.99 / 5
+    coarse = fit.estimate_interference(a, b, 300_000)                 # fewer columns: a looser bound that still holds
+    assert abs(coarse["mm3"] - exact) <= coarse["uncertainty_mm3"] and coarse["uncertainty_mm3"] > est["uncertainty_mm3"]
+    assert est["refine_levels"] == 0 and est["refined_spacing_mm"] == est["spacing_mm"] < coarse["spacing_mm"]
 
 
-def _edge_into_face(tmp_path, depth):
+def _tilted_boxes(tmp_path):
+    a = b3d.Box(20, 20, 20)
+    b = b3d.Pos(3, 2, 8) * b3d.Rot(3, 0, 0) * b3d.Box(12, 12, 12)       # turned 3 deg, 2 mm into a's top face
+    sa, sb = tmp_path / "ta.stl", tmp_path / "tb.stl"
+    b3d.export_stl(a, str(sa))
+    b3d.export_stl(b, str(sb))
+    return sa, sb, float((a & b).volume)
+
+
+def test_the_column_bound_holds_on_known_volumes_through_stl(tmp_path):
+    """Exact B-rep volumes, both sides read through STL: a tilted box in a box, and the edge pressed 1 mm into a
+    face (and 0.01 mm, which the old lattice could not see at all: it read 0 for the exact 0.001)."""
+    from maceff_agentcad import fit
+    # (case, the largest bound as a part of the exact volume): measured 0.0021, 0.011 and 1.3
+    cases = [(_tilted_boxes(tmp_path), 0.005), (_edge_into_face(tmp_path, 1.0), 0.03), (_edge_into_face(tmp_path, 0.01), 2.0)]
+    for (sa, sb, exact), part in cases:
+        e = fit.estimate_interference(fit.MeshPart.load(sa), fit.MeshPart.load(sb))
+        assert e["mm3"] > 0 and abs(e["mm3"] - exact) <= e["uncertainty_mm3"]
+        assert e["uncertainty_mm3"] <= part * exact and e["columns_unreadable"] == 0
+
+
+def _edge_into_face(tmp_path, depth, turn=0.0):
     """A cube turned 45 deg about x, its lower edge pressed `depth` mm into the top face of another cube: the
-    overlap is a thin wedge, 10 * depth^2 mm^3, read through STL as fit reads a mesh."""
+    overlap is a thin wedge, 10 * depth^2 mm^3, read through STL as fit reads a mesh. With ``turn`` the cube is
+    then turned about z, so the wedge runs across the face on a diagonal and its box is not thin."""
     a = b3d.Box(10, 10, 10)
-    c = b3d.Rot(45, 0, 0) * b3d.Box(10, 10, 10)
+    c = b3d.Rot(0, 0, turn) * b3d.Rot(45, 0, 0) * b3d.Box(10, 10, 10)
     c = b3d.Pos(0, 0, 5 - depth - c.bounding_box().min.Z) * c
     sa, sb = tmp_path / "a.stl", tmp_path / f"b{depth}.stl"
     b3d.export_stl(a, str(sa))
@@ -192,8 +214,23 @@ def _edge_into_face(tmp_path, depth):
     return sa, sb, float((a & c).volume)
 
 
-def test_an_overlap_thinner_than_the_lattice_is_unresolved_not_zero(tmp_path):
+def _blind(monkeypatch):
+    """The estimator as if its columns missed the overlap: its own result with the volume and bound set to zero.
+    The rule under test is the caller's (no volume, but surfaces closer than the spacing is not zero), so it is
+    tested on a real near-contact pair without depending on where the columns happen to fall."""
     from maceff_agentcad import fit
+    real = fit.estimate_interference
+
+    def blind(a, b, *args, **kw):
+        e = real(a, b, *args, **kw)
+        e.update(mm3=0.0, uncertainty_mm3=0.0)
+        return e
+    monkeypatch.setattr(fit, "estimate_interference", blind)
+
+
+def test_an_overlap_thinner_than_the_columns_is_unresolved_not_zero(tmp_path, monkeypatch):
+    from maceff_agentcad import fit
+    _blind(monkeypatch)
     sa, sb, exact = _edge_into_face(tmp_path, 0.01)
     assert exact > 0
     res = fit.fit(sa, sb)
@@ -213,15 +250,17 @@ def test_an_overlap_the_lattice_resolves_and_a_real_gap_stay_measured(tmp_path):
     assert fit.overall_verdict(res) == "measured"
 
 
-def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys):
+def test_the_cli_says_an_unresolved_interference_is_unresolved(tmp_path, capsys, monkeypatch):
+    _blind(monkeypatch)
     sa, sb, _ = _edge_into_face(tmp_path, 0.01)
     cli.main(["fit", str(sa), str(sb)])
     out = capsys.readouterr().out
     assert "UNRESOLVED" in out and "interference ~0 " not in out
 
 
-def test_a_sweep_row_with_an_overlap_thinner_than_its_lattice_is_unresolved(tmp_path, capsys):
+def test_a_sweep_row_with_an_overlap_thinner_than_its_lattice_is_unresolved(tmp_path, capsys, monkeypatch):
     from maceff_agentcad import fit
+    _blind(monkeypatch)
     sa, sb, exact = _edge_into_face(tmp_path, 0.01)
     a, b = fit.MeshPart.load(sa), fit.MeshPart.load(sb)
     rows = fit.insertion_sweep(a, b, "z", travel=1.0, steps=2)         # 1 and 0.5 mm out, then in place
