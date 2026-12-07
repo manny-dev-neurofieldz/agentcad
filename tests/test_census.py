@@ -301,3 +301,13 @@ def test_datums_lists_whole_holes_and_counts_corner_rounds_as_outline(tmp_path, 
     assert sum(c["outline"] for c in d["cylinders"]) == 4            # the four r 2 corners, each 90 deg
     rc, out, err = run_cli(capsys, "probe", "datums", tmp_path / "rounded.py")
     assert rc == 0 and "bore r 3" in out and "boss r 2" not in out and "4 round(s)" in out and "outline" in out
+
+
+def test_datums_folds_a_slots_round_ends_into_the_window_as_the_census_does(assembly, capsys):
+    (assembly / "slotted.py").write_text(SLOTTED)
+    from maceff_agentcad import probe
+    d = census.datums(probe.load_shape(assembly / "slotted.py"))
+    ends = [c for c in d["cylinders"] if c.get("window_end")]
+    assert len(ends) == 2 and all(not c["outline"] for c in ends)
+    rc, out, err = run_cli(capsys, "probe", "datums", assembly / "slotted.py")
+    assert rc == 0 and "bore r 3" not in out and out.count("window") >= 1 and "2 round end(s)" in out

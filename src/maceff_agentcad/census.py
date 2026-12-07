@@ -198,12 +198,18 @@ def datums(shape) -> Dict[str, Any]:
     """The posing facts of one part: cylinder axes by line (bores and bosses), windows, and the box."""
     bb = shape.bounding_box()
     problems: List[str] = []
-    cylinders = [_public(c) for c in _cylinders(shape, problems)]
-    for c in cylinders:   # a round sweeping under SEAT_DEG is outline (a corner, a fillet), as the census counts it
-        c["outline"] = c.get("arc_deg", 360.0) < SEAT_DEG
+    windows = _windows(shape)
+    cylinders = []
+    for raw in _cylinders(shape, problems):
+        c = _public(raw)
+        # as the census counts them: a round sweeping under SEAT_DEG is outline (a corner, a fillet), and a round
+        # end of a window (an obround slot's half rounds) belongs to that window, not a bore of its own
+        c["window_end"] = raw["kind"] == "bore" and _in_window(raw, windows)
+        c["outline"] = not c["window_end"] and c.get("arc_deg", 360.0) < SEAT_DEG
+        cylinders.append(c)
     return {"box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)),
             "cylinders": cylinders, "seat_deg": SEAT_DEG,
-            "windows": [_public(w) for w in _windows(shape)], "problems": problems}
+            "windows": [_public(w) for w in windows], "problems": problems}
 
 
 # --- the census ------------------------------------------------------------------------------------------
@@ -430,7 +436,7 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
 
 def render_datums(d: Dict[str, Any]) -> List[str]:
     lines = [f"box {d['box']}"]
-    whole = [c for c in d["cylinders"] if not c.get("outline")]
+    whole = [c for c in d["cylinders"] if not c.get("outline") and not c.get("window_end")]
     for c in whole:
         lines.append(f"{c['kind']} r {c['radius']:g}: axis through {c['axis_point']} along {c['axis_direction']}, "
                      f"length {c['length']:g}")
@@ -439,7 +445,11 @@ def render_datums(d: Dict[str, Any]) -> List[str]:
                      + (f", through {w['depth']:g}" if "depth" in w else ""))
     if not whole and not d["windows"]:
         lines.append("no bores, bosses or windows")
-    outline = len(d["cylinders"]) - len(whole)
+    ends = sum(1 for c in d["cylinders"] if c.get("window_end"))
+    if ends:
+        lines.append(f"{ends} round end(s) of windows are part of their window, not listed as bores; "
+                     f"--json has them, marked window_end")
+    outline = sum(1 for c in d["cylinders"] if c.get("outline"))
     if outline:
         lines.append(f"{outline} round(s) sweeping under {d['seat_deg']:g} deg are outline (corners, fillets), "
                      f"not listed; --json has them, marked outline")
