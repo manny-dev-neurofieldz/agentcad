@@ -286,6 +286,12 @@ def judge_case(case, out: Path):
 
 def cmd_judge(args):
     cases = load_cases(args.cases)
+    if args.only:
+        names = {c["name"] for c in cases}
+        for n in args.only:
+            if n not in names:
+                raise Refused(f"no case named '{n}' (cases: {', '.join(sorted(names))})")
+        cases = [c for c in cases if c["name"] in args.only]
     out = Path(args.out).resolve()
     failed = 0
     for c in cases:
@@ -322,6 +328,7 @@ def build_parser():
     j = sub.add_parser("judge", help="apply each case's expectations to its run")
     j.add_argument("cases", help="the cases file (TOML)")
     j.add_argument("--out", required=True, help="the folder `run` wrote")
+    j.add_argument("--only", nargs="+", metavar="NAME", help="judge only these cases (those a partial run ran)")
     j.set_defaults(func=cmd_judge)
     return p
 

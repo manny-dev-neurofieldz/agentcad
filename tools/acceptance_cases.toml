@@ -5,7 +5,9 @@
 # Every maceff_agentcad command named below must exist: tests/test_acceptance.py checks it.
 # The plugin family names the MacEff agent framework (https://github.com/cversek/MacEff) and its export target.
 
-# ---- Missions: from the README alone
+# ---- Missions: from the README alone. No plugin is loaded in readme mode, so a session cannot invoke a
+# skill as a tool: it reads the skill's file and follows it. The check is that its answer names the skill
+# (the question asks it to); skills_any is for plugin mode.
 
 [[cases]]
 name = "mission_j_hook"
@@ -13,10 +15,9 @@ mode = "readme"
 timeout = 1800
 max_turns = 60
 question = """Design a J-shaped hook for a pegboard (6 mm holes on a 25 mm pitch), build it and render it. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
-skills_any = ["design-session"]
 commands_any = ['maceff_agentcad (render|session (start|iterate))']
 files = ["**/*.png"]
-final_matches = ['\.png']
+final_matches = ['\.png', 'design-session']
 
 [[cases]]
 name = "mission_plate_from_step"
@@ -24,10 +25,9 @@ mode = "readme"
 timeout = 1800
 max_turns = 60
 question = """Export a STEP of the plate in examples/peg_plate, then rebuild that plate from the STEP alone, as if its source were lost, and compare your rebuild with the STEP. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
-skills_any = ["reverse-engineer"]
 commands_any = ['maceff_agentcad compare']
 files = ["**/*.png"]
-final_matches = ['\.png']
+final_matches = ['\.png', 'reverse-engineer']
 
 [[cases]]
 name = "mission_hex_tray"
@@ -35,10 +35,9 @@ mode = "readme"
 timeout = 1800
 max_turns = 60
 question = """Make a tray with hexagonal pockets in OpenSCAD, check it for a Prusa MK4 and render it. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
-skills_any = ["design-session", "print-prep"]
 commands_any = ['maceff_agentcad qc']
 files = ["**/*.png"]
-final_matches = ['\.png']
+final_matches = ['\.png', 'design-session|print-prep']
 
 # ---- Policy families: cold reads in an empty folder
 

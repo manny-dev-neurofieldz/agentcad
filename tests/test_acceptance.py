@@ -282,3 +282,13 @@ def test_a_render_must_be_made_by_the_run_not_found_in_the_copied_repository(fak
     assert any((out / "work" / "copy").glob("**/*.png"))           # the copy holds images the run did not make
     assert _judge(cases, out) == 1
     assert "**/*.png" in capsys.readouterr().out
+
+
+def test_judge_only_judges_the_cases_named(fake, tmp_path, capsys):
+    cases = tmp_path / "two.toml"
+    cases.write_text('[[cases]]\nname = "a"\nmode = "bare"\nquestion = "q"\n\n'
+                     '[[cases]]\nname = "b"\nmode = "bare"\nquestion = "q"\n')
+    cases, out = str(cases), tmp_path / "out"
+    _run(cases, fake, out, "--only", "a")
+    assert acceptance.main(["judge", cases, "--out", str(out), "--only", "a"]) == 0
+    assert acceptance.main(["judge", cases, "--out", str(out)]) == 1           # b never ran
