@@ -9,7 +9,8 @@ feature which member puts material inside it, by how much and how near its walls
 
 Members are exact shapes (STEP files or build123d programs), placed as modelled unless a member spec moves them.
 A member spec is ``PATH``, ``PATH?KEY=VAL&KEY=VAL`` to set a program's parameters, and ``@DX,DY,DZ`` after either to
-move it; ``A|B`` names alternatives for one slot, each judged against the same features.
+move it, or ``@DX,DY,DZ/RX,RY,RZ`` to turn it first: degrees about the X, then the Y, then the Z axis through the
+origin, then the move. ``A|B`` names alternatives for one slot, each judged against the same features.
 """
 import math
 from dataclasses import dataclass, field
@@ -31,10 +32,21 @@ class Member:
     defines: Dict[str, str] = field(default_factory=dict)
     offset: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     moved: bool = False
+    rotation: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+def _three(spec: str, text: str, what: str, unit: str) -> Tuple[float, float, float]:
+    try:
+        vals = tuple(float(v) for v in text.split(","))
+    except ValueError:
+        raise ValueError(f"--with {spec!r}: the {what} is {unit}, not {text!r}") from None
+    if len(vals) != 3:
+        raise ValueError(f"--with {spec!r}: the {what} is three numbers, {unit.split(' ')[0]}")
+    return vals
 
 
 def parse_member(spec: str) -> Member:
-    """``PATH[?KEY=VAL&...][@DX,DY,DZ]`` -> Member. ValueError names what is malformed."""
+    """``PATH[?KEY=VAL&...][@DX,DY,DZ[/RX,RY,RZ]]`` -> Member. ValueError names what is malformed."""
     rest, _, at = spec.partition("@")
     path, _, query = rest.partition("?")
     if not path:
@@ -45,16 +57,14 @@ def parse_member(spec: str) -> Member:
         if not eq or not key:
             raise ValueError(f"--with {spec!r}: {item!r} is not KEY=VAL")
         defines[key] = val
-    offset = (0.0, 0.0, 0.0)
+    offset, rotation = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
     if at:
-        try:
-            offset = tuple(float(v) for v in at.split(","))
-        except ValueError:
-            raise ValueError(f"--with {spec!r}: the offset after @ is DX,DY,DZ in mm, not {at!r}") from None
-        if len(offset) != 3:
-            raise ValueError(f"--with {spec!r}: the offset after @ is three numbers, DX,DY,DZ")
+        move, slash, turn = at.partition("/")
+        offset = _three(spec, move, "offset after @", "DX,DY,DZ in mm")
+        if slash:
+            rotation = _three(spec, turn, "turn after /", "RX,RY,RZ in degrees")
     label = Path(path).stem + "".join(f"[{k}={v}]" for k, v in defines.items())
-    return Member(spec, label, Path(path), defines, offset, moved=bool(at))
+    return Member(spec, label, Path(path), defines, offset, moved=bool(at), rotation=rotation)
 
 
 def parse_slot(spec: str) -> List[Member]:
@@ -68,7 +78,9 @@ def _load(member: Member):
     shape = probe.load_shape(member.path, member.defines or None)
     if member.moved:
         b3d = probe._b3d()
-        shape = b3d.Pos(*member.offset) * shape
+        rx, ry, rz = member.rotation
+        # turns about the fixed axes, X first: the rightmost location acts first
+        shape = b3d.Pos(*member.offset) * b3d.Rot(Z=rz) * b3d.Rot(Y=ry) * b3d.Rot(X=rx) * shape
     return shape
 
 
@@ -186,8 +198,11 @@ def datums(shape) -> Dict[str, Any]:
     """The posing facts of one part: cylinder axes by line (bores and bosses), windows, and the box."""
     bb = shape.bounding_box()
     problems: List[str] = []
+    cylinders = [_public(c) for c in _cylinders(shape, problems)]
+    for c in cylinders:   # a round sweeping under SEAT_DEG is outline (a corner, a fillet), as the census counts it
+        c["outline"] = c.get("arc_deg", 360.0) < SEAT_DEG
     return {"box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)),
-            "cylinders": [_public(c) for c in _cylinders(shape, problems)],
+            "cylinders": cylinders, "seat_deg": SEAT_DEG,
             "windows": [_public(w) for w in _windows(shape)], "problems": problems}
 
 
@@ -339,6 +354,14 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
     span = ((bb.min.X, bb.max.X), (bb.min.Y, bb.max.Y), (bb.min.Z, bb.max.Z))[thin]
     regions = [(f, _region(b3d, f), _walls(b3d, f)) for f in feats]
 
+    # one file in several poses would print as one name: then each moved copy is named with its pose
+    seen: Dict[str, int] = {}
+    for m in (m for slot in slots for m in slot):
+        seen[m.label] = seen.get(m.label, 0) + 1
+
+    def shown(m: Member) -> str:
+        return m.label + "@" + m.spec.partition("@")[2] if m.moved and seen[m.label] > 1 else m.label
+
     members: List[Dict[str, Any]] = []
     for slot_no, slot in enumerate(slots, 1):
         for m in slot:
@@ -347,7 +370,7 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
             mspan = ((mb.min.X, mb.max.X), (mb.min.Y, mb.max.Y), (mb.min.Z, mb.max.Z))[thin]
             before = len(problems)
             overlap = _common(part, shape, problems, f"{m.label}'s interference with the part")
-            rec: Dict[str, Any] = {"slot": slot_no, "alternatives": len(slot), "member": m.label, "spec": m.spec,
+            rec: Dict[str, Any] = {"slot": slot_no, "alternatives": len(slot), "member": shown(m), "spec": m.spec,
                                    # None when the boolean failed: not measured is not no interference
                                    "interference_mm3": None if len(problems) > before else round(overlap, 4),
                                    "layer": {"axis": "xyz"[thin], "part": _round(span, 3), "member": _round(mspan, 3),
@@ -407,14 +430,19 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
 
 def render_datums(d: Dict[str, Any]) -> List[str]:
     lines = [f"box {d['box']}"]
-    for c in d["cylinders"]:
+    whole = [c for c in d["cylinders"] if not c.get("outline")]
+    for c in whole:
         lines.append(f"{c['kind']} r {c['radius']:g}: axis through {c['axis_point']} along {c['axis_direction']}, "
                      f"length {c['length']:g}")
     for w in d["windows"]:
         lines.append(f"window centred {w['centre']}, normal {w['normal']}, box {w['box']}"
                      + (f", through {w['depth']:g}" if "depth" in w else ""))
-    if not d["cylinders"] and not d["windows"]:
+    if not whole and not d["windows"]:
         lines.append("no bores, bosses or windows")
+    outline = len(d["cylinders"]) - len(whole)
+    if outline:
+        lines.append(f"{outline} round(s) sweeping under {d['seat_deg']:g} deg are outline (corners, fillets), "
+                     f"not listed; --json has them, marked outline")
     for p in d.get("problems", []):
         lines.append(f"measurement failed: {p}")
     return lines

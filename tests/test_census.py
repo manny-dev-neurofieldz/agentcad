@@ -137,8 +137,51 @@ def test_outline_arcs_are_not_voids_and_a_half_round_seat_is(assembly):
     assert res["outline_arcs"] >= 1
 
 
+PINS_ALONG_Y = '''from build123d import *
+
+def build():
+    base = Pos(0, 0, -6) * Box(30, 60, 4)
+    for y in (-15, 15):
+        base += Pos(0, y, -2) * Box(5.8, 5.8, 8)
+    return base
+'''
+
+
+def test_a_member_turned_by_its_spec_fills_the_windows_it_missed_as_modelled(assembly):
+    """A STEP or program modelled in another orientation is posed by @DX,DY,DZ/RX,RY,RZ, with no wrapper program."""
+    (assembly / "pins_y.py").write_text(PINS_ALONG_Y)
+    as_modelled = census.census(assembly / "plate.py", [census.parse_slot(str(assembly / "pins_y.py"))])
+    rows = _rows(as_modelled)
+    assert not rows[("window", -15)]["counterparts"] and not rows[("window", 15)]["counterparts"]
+    assert as_modelled["members"][0]["interference_mm3"] > 1
+    turned = census.census(assembly / "plate.py", [census.parse_slot(str(assembly / "pins_y.py") + "@0,0,0/0,0,90")])
+    rows = _rows(turned)
+    for x in (-15, 15):
+        assert rows[("window", x)]["counterparts"][0]["clearance_mm"] == pytest.approx(0.1, abs=1e-3)
+    assert turned["members"][0]["interference_mm3"] == 0
+
+
+def test_one_file_in_two_poses_is_named_by_its_pose(assembly):
+    pins = str(assembly / "pins_y.py")
+    (assembly / "pins_y.py").write_text(PINS_ALONG_Y)
+    res = census.census(assembly / "plate.py", [census.parse_slot(f"{pins}@0,0,0/0,0,90|{pins}"),
+                                                census.parse_slot(str(assembly / "shaft.py"))])
+    assert [m["member"] for m in res["members"]] == ["pins_y@0,0,0/0,0,90", "pins_y", "shaft"]
+
+
+def test_the_turns_apply_x_then_y_then_z_before_the_move(tmp_path):
+    m = census.parse_member("a.step@1,2,3/90,0,180")
+    assert m.offset == (1.0, 2.0, 3.0) and m.rotation == (90.0, 0.0, 180.0) and m.moved
+    (tmp_path / "brick.py").write_text("from build123d import *\n\ndef build():\n    return Box(1, 2, 3)\n")
+    bb = census._load(census.parse_member(str(tmp_path / "brick.py") + "@10,0,0/90,0,90")).bounding_box()
+    # X first: 1 x 2 x 3 -> 1 x 3 x 2 -> 3 x 1 x 2 (Z first would give 2 x 3 x 1); then moved 10 along X
+    assert (round(bb.size.X, 6), round(bb.size.Y, 6), round(bb.size.Z, 6)) == (3, 1, 2)
+    assert round(bb.center().X, 6) == 10
+
+
 @pytest.mark.parametrize("spec, said", [("", "no path"), ("a.py?k", "is not KEY=VAL"), ("a.py@1,2", "three numbers"),
-                                        ("a.py@x,y,z", "DX,DY,DZ")])
+                                        ("a.py@x,y,z", "DX,DY,DZ"), ("a.py@0,0,0/90,0", "three numbers, RX,RY,RZ"),
+                                        ("a.py@0,0,0/a,b,c", "RX,RY,RZ in degrees")])
 def test_a_malformed_member_is_refused_by_what_is_wrong(spec, said):
     with pytest.raises(ValueError, match=said):
         census.parse_member(spec)
@@ -239,3 +282,22 @@ def test_an_interference_that_cannot_be_measured_is_not_read_as_none(assembly, m
     assert member["interference_mm3"] is None
     text = "\n".join(census.render_census(res))
     assert "interference not measured" in text and "no interference" not in text
+
+
+ROUNDED = '''from build123d import *
+
+def build():
+    plate = fillet(Box(40, 20, 4).edges().filter_by(Axis.Z), radius=2)
+    return plate - Cylinder(3, 10)
+'''
+
+
+def test_datums_lists_whole_holes_and_counts_corner_rounds_as_outline(tmp_path, capsys):
+    (tmp_path / "rounded.py").write_text(ROUNDED)
+    from maceff_agentcad import probe
+    d = census.datums(probe.load_shape(tmp_path / "rounded.py"))
+    whole = [c for c in d["cylinders"] if not c["outline"]]
+    assert [(c["kind"], c["radius"]) for c in whole] == [("bore", 3.0)]
+    assert sum(c["outline"] for c in d["cylinders"]) == 4            # the four r 2 corners, each 90 deg
+    rc, out, err = run_cli(capsys, "probe", "datums", tmp_path / "rounded.py")
+    assert rc == 0 and "bore r 3" in out and "boss r 2" not in out and "4 round(s)" in out and "outline" in out
