@@ -18,8 +18,9 @@ with its own defines), poses the second, and reports:
   sections through the mate's axis, overlapping material in red.
 
 Either part may be an STL instead (a vendor mesh, an OpenSCAD export): the mesh must be closed,
-and then interference is ESTIMATED by point containment on a lattice inside the overlap of the two
-bounding boxes (reported with its spacing and an uncertainty, never as an exact volume) while clearance,
+and then interference is ESTIMATED (reported with its column spacing and an uncertainty, never as an
+exact volume): exact along z, sampled on an XY grid of columns over the overlap of the two bounding boxes,
+while clearance,
 windows and contacts use exact point-to-triangle distances.
 
 The pose comes from the datums each part declares for a mate
@@ -177,9 +178,12 @@ def interference(a, b) -> float:
         return float("nan")
 
 
-SWEEP_REFINE_POINTS = 500_000   # the boundary refinement allowed at each position of a sweep
-LATTICE_POINTS = 6_000_000     # points in the containment lattice of one estimate
-SWEEP_LATTICE_POINTS = 1_500_000  # and in each position of an insertion sweep (it runs many)
+SWEEP_REFINE_POINTS = 0           # kept for callers: the column method has no refinement budget (see estimate_interference)
+REFINE_POINTS = 0
+LATTICE_POINTS = 4_000_000        # columns in one estimate
+SWEEP_LATTICE_POINTS = 1_000_000  # and in each position of an insertion sweep (it runs many)
+MAX_COLUMNS_PER_AXIS = 4000       # a long thin overlap is not given more columns than this along its length
+_JITTER = (1.234e-7, 2.718e-7)    # fraction of a cell the column positions are moved by, per axis
 
 
 def _tri_of(part):
@@ -206,29 +210,24 @@ def _extent(part):
     return (np.array([bb.min.X, bb.min.Y, bb.min.Z]), np.array([bb.max.X, bb.max.Y, bb.max.Z]))
 
 
-def _lattice_axes(lo, hi, points: int):
-    """Cell-centre coordinates per axis for about ``points`` cells in the box, never fewer than 4 along an
-    axis (a thin overlap is still resolved) nor more than 400; and the spacing per axis."""
+def _column_grid(lo, hi, columns: int):
+    """Columns per axis (n) and cell size (h) for about ``columns`` square-ish XY cells over the box, never fewer
+    than 4 along an axis (a thin overlap is still resolved) nor more than MAX_COLUMNS_PER_AXIS."""
     import numpy as np
-    ext = np.maximum(hi - lo, 1e-9)
-    counts = lambda h: np.clip(np.ceil(ext / h), 4, 400)
-    a, b = 1e-9, float(ext.max())
-    for _ in range(60):          # the coarsest spacing that still gives the budget
-        h = math.sqrt(a * b)
-        a, b = (h, b) if counts(h).prod() > points else (a, h)
-    n = counts(b).astype(int)
-    h = ext / n
-    return [lo[i] + (np.arange(n[i]) + 0.5) * h[i] for i in range(3)], h
+    ext = np.maximum(np.asarray(hi[:2], dtype=float) - np.asarray(lo[:2], dtype=float), 1e-9)
+    side = math.sqrt(float(ext[0] * ext[1]) / max(columns, 1))
+    n = np.clip(np.ceil(ext / side), 4, MAX_COLUMNS_PER_AXIS).astype(int)
+    return n, ext / n
 
 
-def _inside_grid(tri, orient: float, axes, h):
-    """Which lattice points lie inside the closed triangle mesh ``tri``: a +z line through each (x, y) column
-    is crossed with every triangle, and the winding number at each lattice z says inside (> 0). The columns are
-    moved by a hair, so a line never lies on an edge."""
+def _crossings(tri, orient: float, origin, n, h):
+    """Where the +z line through each column crosses the triangles: (column index, z, weight) arrays, the weight
+    +1 where the line enters the body and -1 where it leaves. Column (i, j) is at origin + (i, j) * h and has
+    index i * ny + j. ``origin`` is the cell centre moved by a hair (see _JITTER), so a line never runs along
+    an edge or through a vertex of a mesh whose coordinates sit on round numbers."""
     import numpy as np
-    xs, ys, zs = axes
-    nx, ny, nz = len(xs), len(ys), len(zs)
-    x0, y0 = xs[0] + h[0] * 1.234e-7, ys[0] + h[1] * 2.718e-7
+    nx, ny = int(n[0]), int(n[1])
+    x0, y0 = origin
     P = tri[:, :, :2]
     ax_, ay_ = P[:, 0, 0], P[:, 0, 1]
     bx_, by_ = P[:, 1, 0], P[:, 1, 1]
@@ -260,147 +259,109 @@ def _inside_grid(tri, orient: float, axes, h):
         t, ii, jj, w0, w1, w2 = t[hit], ii[hit], jj[hit], w0[hit], w1[hit], w2[hit]
         cols.append(ii * ny + jj)
         zs_hit.append(w0 * tri[t, 0, 2] + w1 * tri[t, 1, 2] + w2 * tri[t, 2, 2])
-        wts.append(-np.sign(area2[t]) * orient)                           # +1 where the line enters
-    ncol = nx * ny
+        wts.append(-np.sign(area2[t]) * orient)
     if not cols:
-        return np.zeros((nx, ny, nz), dtype=bool)
-    col, z, w = np.concatenate(cols), np.concatenate(zs_hit), np.concatenate(wts)
-    if z.size == 0:                       # every column missed every triangle
-        return np.zeros((nx, ny, nz), dtype=bool)
-    zmin = min(float(z.min()), float(zs[0])) - 1.0
-    big = max(float(z.max()), float(zs[-1])) - zmin + 1.0
-    key = col * big + (z - zmin)
-    order = np.argsort(key, kind="stable")
-    key, w = key[order], w[order]
-    wind = np.concatenate([[0.0], np.cumsum(w)])
-    cc = np.arange(ncol)
-    start = np.searchsorted(key, cc * big - 0.5)                             # hits in the columns before this one
-    query = (cc[:, None] * big + (zs[None, :] - zmin)).ravel()
-    before = np.searchsorted(key, query)
-    inside = (wind[before] - np.repeat(wind[start], nz)) > 0.5
-    return inside.reshape(nx, ny, nz)
+        return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
+    return np.concatenate(cols), np.concatenate(zs_hit), np.concatenate(wts)
 
 
-REFINE_POINTS = 12_000_000     # points the boundary refinement of one estimate may add
-REFINE_LEVELS = 8              # at most this many refinements, each cutting the spacing by REFINE_FACTOR
-REFINE_FACTOR = 2
-REFINE_BLOCK = 4               # cells per side of the block refined together
-
-
-def _edge_cells(inside):
-    """Cells whose neighbour along some axis is on the other side of the containment test: the cells the
-    boundary of the overlap passes through."""
+def _intervals(col, z, w, ncol: int):
+    """The z-intervals a body fills in each column, from its crossings: (column, z_in, z_out) arrays sorted by
+    column and z, and a mask of the columns whose crossings do not close (they enter more often than they leave,
+    which a closed surface never does except by a missed or doubled hit; their intervals are dropped)."""
     import numpy as np
-    edge = np.zeros(inside.shape, dtype=bool)
-    for ax in range(3):
-        d = np.diff(inside.astype(np.int8), axis=ax) != 0
-        lo_sl = [slice(None)] * 3
-        hi_sl = [slice(None)] * 3
-        lo_sl[ax], hi_sl[ax] = slice(0, -1), slice(1, None)
-        edge[tuple(lo_sl)] |= d
-        edge[tuple(hi_sl)] |= d
-    return edge
+    order = np.lexsort((z, col))
+    col, z, w = col[order], z[order], np.rint(w[order]).astype(np.int64)
+    colsum = np.bincount(col, weights=w, minlength=ncol).astype(np.int64)
+    bad = colsum != 0
+    keep = ~bad[col]
+    col, z, w = col[keep], z[keep], w[keep]
+    wind = np.cumsum(w)                    # each kept column sums to zero, so the running sum is its own winding
+    prev = wind - w
+    start, end = (prev <= 0) & (wind > 0), (prev > 0) & (wind <= 0)
+    return col[start], z[start], z[end], bad
 
 
-def _split(inside, off, shape, glo, B):
-    """Read a block's core out of ``inside`` (the core and a one-cell margin; ``off`` is where the core starts):
-    (cells inside, boundary cells, the B-cell tiles of the core that hold boundary cells). A tile is
-    (global index of its first cell, its shape, its cells inside, its boundary cells)."""
+def _column_overlap(ia, ib, ncol: int):
+    """Total length per column of the intersection of two interval sets (each: column, z_in, z_out, intervals of
+    one set disjoint within a column): a sweep over both sets' endpoints, counting the bodies a point is inside."""
     import numpy as np
-    core = tuple(slice(o, o + n) for o, n in zip(off, shape))
-    ins_c = inside[core]
-    edge = _edge_cells(inside)[core]
-    tiles = []
-    for t in (np.unique(np.argwhere(edge) // B, axis=0) if edge.any() else []):
-        t0 = t * B
-        t1 = np.minimum(t0 + B, shape)
-        sl = tuple(slice(x, y) for x, y in zip(t0, t1))
-        tiles.append((glo + t0, t1 - t0, int(ins_c[sl].sum()), int(edge[sl].sum())))
-    return int(ins_c.sum()), int(edge.sum()), tiles
+    ecol = np.concatenate([ia[0], ia[0], ib[0], ib[0]])
+    ez = np.concatenate([ia[1], ia[2], ib[1], ib[2]])
+    ed = np.concatenate([np.ones(len(ia[0]), np.int64), -np.ones(len(ia[0]), np.int64),
+                         np.ones(len(ib[0]), np.int64), -np.ones(len(ib[0]), np.int64)])
+    order = np.lexsort((ez, ecol))
+    ecol, ez, ed = ecol[order], ez[order], ed[order]
+    depth = np.cumsum(ed)                  # bodies the line is inside just after each event
+    both = (depth[:-1] == 2) & (ecol[:-1] == ecol[1:])
+    return np.bincount(ecol[:-1][both], weights=(ez[1:] - ez[:-1])[both], minlength=ncol)
 
 
-def _refine(ctx, inside, glo, shape):
-    """(volume, uncertainty) of the whole lattice, refined breadth first: every block the boundary passes
-    through is tested again on a lattice REFINE_FACTOR times finer, then the boundary blocks of that, level by
-    level while the point budget lasts. A block that is refined replaces its coarse reading; one that is not
-    keeps it, and its boundary cells stay in the uncertainty. Interior and exterior blocks keep theirs."""
+def _outline_error(L, cell: float):
+    """Bound on what reading the overlap at column centres can be wrong by: for every cell, its area times the
+    larger of (largest - own) and (own - smallest) column length over the cell and its 8 neighbours, outside the
+    box counting as zero. If the true mean length over a cell lies between its neighbourhood's extremes, that is
+    the most the cell's own reading can be off. A cell on the overlap's outline (a neighbour at zero) contributes
+    at least its own length or its neighbours' largest, whichever is more."""
     import numpy as np
-    k, B = ctx["k"], ctx["B"]
-    h = ctx["h"]
-    cell = float(np.prod(h))
-    n_in, n_edge, work = _split(inside, (0, 0, 0), shape, glo, B)
-    vol, unc = n_in * cell, n_edge * cell
-    for level in range(ctx["levels"]):
-        hf = h / k ** (level + 1)
-        cf = float(np.prod(hf))
-        nxt = []
-        for tlo, tshape, t_in, t_edge in work:
-            fl, fh = tlo * k, (tlo + tshape) * k
-            pl = np.maximum(fl - 1, 0)
-            ph = np.minimum(fh + 1, ctx["n"] * k ** (level + 1))
-            cost = int(np.prod(ph - pl))
-            if ctx["used"] + cost > ctx["budget"]:
-                return vol, unc                              # budget spent: the rest keeps its coarse reading
-            ctx["used"] += cost
-            ctx["deepest"] = level + 1
-            axes = [ctx["lo"][i] + (np.arange(pl[i], ph[i]) + 0.5) * hf[i] for i in range(3)]
-            x0, x1 = axes[0][0] - hf[0], axes[0][-1] + hf[0]
-            y0, y1 = axes[1][0] - hf[1], axes[1][-1] + hf[1]
-            fine = None
-            for tri, orient, box in ctx["bodies"]:
-                keep = ~((box[:, 1] < x0) | (box[:, 0] > x1) | (box[:, 3] < y0) | (box[:, 2] > y1))
-                part = _inside_grid(tri[keep], orient, axes, hf) if keep.any() else np.zeros([len(q) for q in axes], bool)
-                fine = part if fine is None else fine & part
-            f_in, f_edge, kids = _split(fine, fl - pl, fh - fl, fl, B)
-            vol += (f_in * cf) - (t_in * ctx["cell_of"](level))
-            unc += (f_edge * cf) - (t_edge * ctx["cell_of"](level))
-            nxt.extend(kids)
-        work = nxt
-        if not work:
-            break
-    return vol, unc
+    nx, ny = L.shape
+    pad = np.zeros((nx + 2, ny + 2))
+    pad[1:-1, 1:-1] = L
+    hi = lo = L
+    for di in (0, 1, 2):
+        for dj in (0, 1, 2):
+            view = pad[di:di + nx, dj:dj + ny]
+            hi, lo = np.maximum(hi, view), np.minimum(lo, view)
+    return float(np.maximum(hi - L, L - lo).sum()) * cell
 
 
 def estimate_interference(a, b, points: int = LATTICE_POINTS, refine_points: int = REFINE_POINTS) -> Dict[str, Any]:
-    """The overlap volume of two bodies, either of which may be a mesh, by point containment.
+    """The overlap volume of two bodies, either of which may be a mesh: exact along z, sampled in x and y.
 
-    A lattice of cell centres covers the overlap of the two bounding boxes (about ``points`` of them, at least
-    4 along each axis so a thin overlap is still resolved); each is tested against each body (a +z line
-    through its column crossed with the triangles; a shape is tessellated to a sag of diagonal / 2000). The
-    volume is the count of points inside both times the cell volume. Blocks of cells the overlap's boundary
-    passes through (those whose neighbour along an axis differs) are then tested again on a lattice twice as fine
-    finer, and the boundary cells of that again, level by level while ``refine_points`` extra points last;
-    interior and exterior cells keep their reading. It is an estimate: ``spacing_mm`` is the coarse lattice
-    spacing, ``refined_spacing_mm`` the finest used, and ``uncertainty_mm3`` the volume of the finest boundary
-    cells, an upper bound on what the count can be wrong by; an overlap thinner than the spacing can be
-    missed or read high."""
+    A grid of about ``points`` columns (square-ish XY cells, at least 4 along each axis, over the overlap of the
+    two bounding boxes) is laid out. A +z line through each column centre is crossed with the triangles of each
+    body (a shape is tessellated to a sag of diagonal / 2000); between the crossings, where the running count of
+    entries minus exits is positive, the line is inside, so each body fills a union of z-intervals in the column.
+    The overlap in the column is the total length of the intersection of the two unions, computed exactly, and the
+    volume is the sum over columns of that length times the cell area. The columns are moved by a hair
+    (about 1e-7 of a cell) so no line runs along an edge or through a vertex of a mesh with round coordinates.
+
+    What remains is the error of reading each cell at its centre. ``uncertainty_mm3`` bounds it: for every cell,
+    its area times the larger of (largest - own) and (own - smallest) column length over the cell and its 8
+    neighbours (outside the box counts as zero), summed; a column that did not close (see _intervals) adds its cell's area times the
+    box's height. The bound holds when the length across a cell stays between its neighbours' extremes, as it does
+    for a surface that bends more slowly than the cell size; it does not cover the tessellation of a shape, and an
+    overlap whose outline is thinner than a cell and lies between column centres can be missed entirely (then
+    nothing is counted, and ``fit`` calls an overlap the surfaces come closer than ``spacing_mm`` to unresolved).
+    ``spacing_mm`` is the larger cell side; ``refined_spacing_mm`` equals it and ``refine_levels`` and
+    ``refine_points`` are 0: ``points`` is a column count here and ``refine_points`` is accepted and unused."""
     import numpy as np
     out: Dict[str, Any] = {"estimated": True,
-                           "method": "point containment on a lattice inside the overlap of the bounding boxes, "
-                                     "refined where the boundary passes"}
+                           "method": "exact z-intervals per column of the XY grid over the overlap of the "
+                                     "bounding boxes; error bounded from the column lengths of neighbouring cells"}
     lo_a, hi_a = _extent(a)
     lo_b, hi_b = _extent(b)
     lo, hi = np.maximum(lo_a, lo_b), np.minimum(hi_a, hi_b)
     if (hi <= lo).any():
         out.update(mm3=0.0, spacing_mm=None, uncertainty_mm3=0.0, points=0, note="the bounding boxes do not overlap")
         return out
-    axes, h = _lattice_axes(lo, hi, points)
-    bodies = []
+    n, h = _column_grid(lo, hi, points)
+    ncol = int(n[0] * n[1])
+    origin = (lo[0] + h[0] * (0.5 + _JITTER[0]), lo[1] + h[1] * (0.5 + _JITTER[1]))
+    sets, bad = [], np.zeros(ncol, dtype=bool)
     for part in (a, b):
-        tri = _tri_of(part)
-        box = np.stack([tri[:, :, 0].min(axis=1), tri[:, :, 0].max(axis=1),
-                        tri[:, :, 1].min(axis=1), tri[:, :, 1].max(axis=1)], axis=1)
-        bodies.append((tri, _orient_of(part), box))
-    inside = _inside_grid(bodies[0][0], bodies[0][1], axes, h) & _inside_grid(bodies[1][0], bodies[1][1], axes, h)
-    n = np.array(inside.shape)
-    levels = REFINE_LEVELS if refine_points > 0 else 0
-    ctx = {"h": h, "lo": lo, "n": n, "k": REFINE_FACTOR, "B": REFINE_BLOCK, "levels": levels,
-           "used": 0, "deepest": 0, "budget": refine_points, "bodies": bodies}
-    ctx["cell_of"] = lambda level: float(np.prod(h / REFINE_FACTOR ** level))
-    mm3, unc = _refine(ctx, inside, np.zeros(3, dtype=int), tuple(n))
-    out.update(mm3=mm3, spacing_mm=float(h.max()), spacing_axes_mm=[float(v) for v in h],
-               refined_spacing_mm=float(h.max()) / REFINE_FACTOR ** ctx["deepest"], refine_levels=int(ctx["deepest"]),
-               uncertainty_mm3=unc, points=int(inside.size), refine_points=int(ctx["used"]))
+        col, z, w = _crossings(_tri_of(part), _orient_of(part), origin, n, h)
+        c, z0, z1, b_ = _intervals(col, z, w, ncol)
+        sets.append((c, z0, z1))
+        bad |= b_
+    length = _column_overlap(sets[0], sets[1], ncol)
+    length[bad] = 0.0
+    cell = float(h[0] * h[1])
+    mm3 = float(length.sum()) * cell
+    unc = _outline_error(length.reshape(int(n[0]), int(n[1])), cell) + int(bad.sum()) * cell * float(hi[2] - lo[2])
+    out.update(mm3=mm3, spacing_mm=float(h.max()), spacing_axes_mm=[float(h[0]), float(h[1])],
+               refined_spacing_mm=float(h.max()), refine_levels=0, uncertainty_mm3=unc, points=ncol,
+               refine_points=0, columns_unreadable=int(bad.sum()))
     return out
 
 
