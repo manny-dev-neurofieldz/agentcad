@@ -2,7 +2,7 @@
 
 Knobs asks whether a parameter matters, by one step either side of its base. A sweep asks how it matters: the
 program is built at each value of one parameter, every build is measured the same six ways (volume, area,
-bounding-box size, solid count, centroid, moments of inertia about the centroid; maceff_agentcad.knobs), and each measure is
+bounding-box size, solid count, centroid, the inertia tensor about the centroid (moments and products); maceff_agentcad.knobs), and each measure is
 read along the sweep: does it move at all, and does it move one way (rising or falling with the parameter) or not.
 
 A sweep in which no measure moves is refused: every value builds the same part, so exporting or printing the
@@ -43,8 +43,10 @@ def _vectors(run: Dict[str, Any], measure: str) -> List[float]:
 def _same(a: List[float], b: List[float], ref: List[float], measure: str, size: float) -> bool:
     if len(a) != len(b):
         return False
+    iscale = max([abs(x) for x in ref[:3]] + [1.0])           # the inertia tensor's own scale, its largest moment
     for x, y, r in zip(a, b, ref):
-        tol = 1e-6 * size if measure == "centroid" else 1e-6 * max(1.0, abs(r))
+        tol = (1e-6 * size if measure == "centroid" else 1e-6 * iscale if measure == "inertia"
+               else 1e-6 * max(1.0, abs(r)))
         if abs(x - y) > tol:
             return False
     return True

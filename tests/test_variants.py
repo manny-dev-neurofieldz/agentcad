@@ -70,3 +70,37 @@ def test_a_value_that_does_not_build_is_shown_and_too_few_builds_is_said(tmp_pat
     src.write_text("from build123d import *\n\ndef build(r=2.0):\n    return Cylinder(r, 5)\n")
     rc, out, err = run_cli(capsys, "variants", src, "--sweep", "r=-1,0,2")
     assert rc == 1 and "does not build" in out and "empty solid" in out and "TOO FEW BUILDS" in out
+
+
+DIAGONAL = '''from build123d import *
+
+def build(diag=0):
+    plate = Box(40, 40, 4)
+    s = 1 if diag == 0 else -1
+    for x, y in ((10, 10 * s), (-10, -10 * s)):          # two holes on one diagonal, or on the other
+        plate -= Pos(x, y, 0) * Cylinder(3, 10)
+    return plate
+'''
+
+
+def test_holes_moved_to_the_other_diagonal_are_a_different_part(tmp_path):
+    """Volume, area, box, centroid and the moments on the axes are all equal; only the product of inertia Ixy
+    changes sign. The inertia measure is the whole tensor, so the sweep moves and the knob is live."""
+    p = tmp_path / "diag.py"
+    p.write_text(DIAGONAL)
+    res = variants.sweep(p, "diag=0,1")
+    assert res["moves"] and not res["same_part"] and res["trends"]["inertia"] != "does not move"
+    from maceff_agentcad import knobs, probe
+    a, b = (knobs._measure(probe.load_shape(p, {"diag": v})) for v in ("0", "1"))
+    assert len(a["inertia"]) == 6 and abs(a["inertia"][3]) > 1 and a["inertia"][3] == pytest.approx(-b["inertia"][3], rel=1e-6)
+
+
+def test_probe_knobs_calls_the_diagonal_knob_live(tmp_path):
+    """From diag=0, the knob's one step (+1) moves the holes to the other diagonal: only Ixy changes, and that
+    is enough for the knob to be live, not dead."""
+    from maceff_agentcad import knobs
+    p = tmp_path / "diag.py"
+    p.write_text(DIAGONAL.replace("s = 1 if diag == 0 else -1", "s = 1 if diag <= 0 else -1"))
+    res = knobs.knob_sweep(p, ["diag=1"])
+    (k,) = [k for k in res["knobs"] if k["name"] == "diag"] if isinstance(res["knobs"], list) else [res["knobs"]["diag"]]
+    assert k["verdict"] != "dead", k

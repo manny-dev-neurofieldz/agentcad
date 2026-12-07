@@ -6,7 +6,7 @@ that never runs, one was left over from an earlier design. A sweep finds out by
 building: the program runs at its base values and, for each knob, at the base
 plus and minus a delta, which is two builds per knob and one for the base and
 never more. Each run is measured (volume, area, bounding-box size, solid count, centroid and the
-moments of inertia about it) and each side is compared with the base:
+inertia tensor about it, moments and products) and each side is compared with the base:
 
 ``live``       both sides change the part.
 ``saturated``  one side changes it and the other does nothing: the knob is at a
@@ -20,7 +20,8 @@ can see (the depth of an engraving that is not built, a feature swapped for its
 mirror image across the centroid) reads as dead, so a dead verdict names the
 measures and not a certainty. The centroid sees a feature moved one way; the
 moments of inertia see features spread or gathered symmetrically, which leave
-every aggregate and the centroid as they were. The record is schema ``maceff_agentcad.probe.knobs/1``.
+every aggregate and the centroid as they were, and the products a symmetric move the moments cannot
+(two holes moved from one diagonal of a plate to the other). The record is schema ``maceff_agentcad.probe.knobs/1``.
 """
 
 import inspect
@@ -75,13 +76,15 @@ def _base_values(build, names: Sequence[str], defines: Dict[str, str]) -> Dict[s
 
 
 def _measure(shape) -> Dict[str, Any]:
-    """Volume, area, box size, solid count, the centroid, and the principal-axis moments of inertia about it
-    (unit density, mm^5): the last two see a feature that moves without changing any aggregate."""
+    """Volume, area, box size, solid count, the centroid, and the inertia tensor about it (unit density, mm^5):
+    the three moments Ixx, Iyy, Izz and the three products Ixy, Ixz, Iyz. The last two see a feature that moves
+    without changing any aggregate; the products see a move the moments cannot (two holes moved from one
+    diagonal of a plate to the other change only Ixy)."""
     bb = shape.bounding_box()
     c = shape.center()
     try:
         m = shape.matrix_of_inertia
-        inertia = [float(m[0][0]), float(m[1][1]), float(m[2][2])]
+        inertia = [float(m[0][0]), float(m[1][1]), float(m[2][2]), float(m[0][1]), float(m[0][2]), float(m[1][2])]
     except Exception:  # noqa: BLE001 - a shape without mass properties keeps the other measures
         inertia = None
     return {"volume": float(shape.volume), "area": float(shape.area),
@@ -114,9 +117,12 @@ def _side(base: Dict[str, Any], run: Dict[str, Any], value: float) -> Dict[str, 
     size = max(base["bbox_size"]) or 1.0
     dc = [r - b for r, b in zip(run.get("centroid") or [0, 0, 0], base.get("centroid") or [0, 0, 0])]
     di = ([r - b for r, b in zip(run["inertia"], base["inertia"])]
-          if run.get("inertia") and base.get("inertia") else [0.0, 0.0, 0.0])
+          if run.get("inertia") and base.get("inertia") else [0.0] * 6)
     dc = [d if abs(d) > 1e-6 * size else 0.0 for d in dc]                    # below these, numerical noise
-    di = [d if abs(d) > 1e-6 * max(1.0, abs(b)) else 0.0 for d, b in zip(di, base.get("inertia") or [0, 0, 0])]
+    # one scale for the whole tensor, its largest moment: a product near zero on a symmetric part has no scale
+    # of its own, and noise on it is relative to the moments
+    iscale = max([abs(x) for x in (base.get("inertia") or [0.0])[:3]] + [1.0])
+    di = [d if abs(d) > 1e-6 * iscale else 0.0 for d in di]
     moved, spread = any(dc), any(di)
     changed = (abs(dv) > scale(base["volume"]) or abs(da) > scale(base["area"]) or dsolids != 0
                or any(abs(d) > scale(b) for d, b in zip(dbox, base["bbox_size"])) or moved or spread)
