@@ -345,8 +345,11 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
             shape = _load(m)
             mb = shape.bounding_box()
             mspan = ((mb.min.X, mb.max.X), (mb.min.Y, mb.max.Y), (mb.min.Z, mb.max.Z))[thin]
+            before = len(problems)
+            overlap = _common(part, shape, problems, f"{m.label}'s interference with the part")
             rec: Dict[str, Any] = {"slot": slot_no, "alternatives": len(slot), "member": m.label, "spec": m.spec,
-                                   "interference_mm3": round(_common(part, shape, problems, f"{m.label}'s interference with the part"), 4),
+                                   # None when the boolean failed: not measured is not no interference
+                                   "interference_mm3": None if len(problems) > before else round(overlap, 4),
                                    "layer": {"axis": "xyz"[thin], "part": _round(span, 3), "member": _round(mspan, 3),
                                              "overlaps": mspan[0] < span[1] and span[0] < mspan[1]}}
             if not _boxes_near(part, shape, near):
@@ -417,6 +420,12 @@ def render_datums(d: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def _interference(v: Optional[float]) -> str:
+    if v is None:
+        return "interference not measured"
+    return f"interference {v:g} mm^3" if v > OCCUPIED_MM3 else "no interference"
+
+
 def render_census(res: Dict[str, Any]) -> List[str]:
     lines = [f"{res['part']}: {len(res['features'])} feature(s) that leave room for a counterpart; "
              f"a counterpart puts material inside the feature; a member within {res['near_mm']:g} mm "
@@ -452,7 +461,7 @@ def render_census(res: Dict[str, Any]) -> List[str]:
             lines.append(f"{head}: unposed: nowhere near the part. Candidates: {cand}")
             continue
         lay = m["layer"]
-        lines.append(f"{head}: {'interference ' + format(m['interference_mm3'], 'g') + ' mm^3' if m['interference_mm3'] > OCCUPIED_MM3 else 'no interference'}; "
+        lines.append(f"{head}: {_interference(m['interference_mm3'])}; "
                      f"along {lay['axis']} it spans {lay['member']} against the part's {lay['part']}"
                      + ("" if lay["overlaps"] else ": not in the part's layer"))
     return lines

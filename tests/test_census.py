@@ -224,3 +224,18 @@ def test_a_cylinder_whose_axis_cannot_be_read_is_reported_by_datums(assembly, mo
     assert any("no axis" in p for p in d["problems"])
     assert any(line.startswith("measurement failed") for line in census.render_datums(d))
     monkeypatch.setattr(Face, "axis_of_rotation", real)
+
+
+def test_an_interference_that_cannot_be_measured_is_not_read_as_none(assembly, monkeypatch):
+    real = census._common
+
+    def broken(a, b, said=None, what=""):
+        if said is not None and "interference" in what:
+            return census._failed(said, what, RuntimeError("boolean failed"), 0.0)
+        return real(a, b, said, what)
+    monkeypatch.setattr(census, "_common", broken)
+    res = census.census(assembly / "plate.py", [census.parse_slot(str(assembly / "pins.py"))])
+    (member,) = res["members"]
+    assert member["interference_mm3"] is None
+    text = "\n".join(census.render_census(res))
+    assert "interference not measured" in text and "no interference" not in text
