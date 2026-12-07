@@ -50,7 +50,7 @@ A part's bores and windows are where its neighbours meet it. A redesign that fil
 
 ## 1 Datums
 
-`maceff_agentcad probe datums SOURCE` reads a build123d program (with `-D`/`--define VAR=VAL` for its parameters) or a STEP file and prints its box, its cylindrical features and its windows; `--json` prints the record. A cylindrical feature is every cylindrical face on one axis line with one radius, joined: a bore when the material is outside it, a boss when inside, with the point where it starts on its axis and its length along it. A window is an opening that is not round: an inner loop of a planar face, the loop on the far face of a through opening counted once, with its depth.
+`maceff_agentcad probe datums SOURCE` reads a build123d program (with `-D`/`--define VAR=VAL` for its parameters) or a STEP file and prints its box, its cylindrical features and its windows; `--json` prints the record. A cylindrical feature is every cylindrical face on one axis line with one radius, joined: a bore when the material is outside it, a boss when inside, with the point where it starts on its axis and its length along it. A round that sweeps less than 135 deg (a corner, a fillet) is outline, as the census counts it: the printed list leaves it out and says how many there are, and `--json` keeps it, marked `"outline": true`. The round ends of a window (an obround slot's half rounds) are part of the window, likewise left out of the list and marked `"window_end": true`. A window is an opening that is not round: an inner loop of a planar face, the loop on the far face of a through opening counted once, with its depth.
 
 ## 2 The Census
 
@@ -62,11 +62,11 @@ Each member is also reported on its own: its interference with the part in mm^3 
 
 ### 2.1 Members
 
-A member is `PATH`, a STEP file or a build123d program, placed as modelled. `PATH?KEY=VAL&KEY=VAL` sets a program's parameters (one source can build several parts). `PATH@DX,DY,DZ` moves it, in mm. `A|B` names alternatives for one slot: each is judged against the same features and reported with its slot, so the census says which alternative occupies which void and which overlaps.
+A member is `PATH`, a STEP file or a build123d program, placed as modelled. `PATH?KEY=VAL&KEY=VAL` sets a program's parameters (one source can build several parts). `PATH@DX,DY,DZ` moves it, in mm. `PATH@DX,DY,DZ/RX,RY,RZ` turns it first, in degrees about the X, then the Y, then the Z axis through the origin, then moves it, so a STEP modelled upside down or on its side is posed in the spec, with no program written only to turn it. `A|B` names alternatives for one slot: each is judged against the same features and reported with its slot, so the census says which alternative occupies which void and which overlaps.
 
 ### 2.2 Unposed Members
 
-A member whose box does not come within `--near` of the part's is **unposed**: it was modelled in another frame, or not placed at all, and no feature is judged against it. The census never drops it silently. It lists the candidates instead: each boss of the member, parallel to a bore of the part and no wider, that could sit in it, so the member can be moved there (`@DX,DY,DZ`) or posed from declared datums by `maceff_agentcad fit`.
+A member whose box does not come within `--near` of the part's is **unposed**: it was modelled in another frame, or not placed at all, and no feature is judged against it. The census never drops it silently. It lists the candidates instead: each boss of the member, parallel to a bore of the part and no wider, that could sit in it, so the member can be moved there (`@DX,DY,DZ`, with `/RX,RY,RZ` when it must also turn) or posed from declared datums by `maceff_agentcad fit`.
 
 ## 3 Recipes
 
