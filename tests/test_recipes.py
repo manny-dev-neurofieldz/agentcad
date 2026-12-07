@@ -80,6 +80,9 @@ def test_a_recipe_runs_and_shows_what_it_says(recipe, workspace, capsys):
         assert rc == step.exit, f"{said} ended with {rc}, the recipe says {step.exit}:\n{out}\n{err}"
         missing = pol.expect_matches(step.expect, out + "\n" + err)
         assert missing is None, f"{said} did not show {missing!r}:\n{out}\n{err}"
+        for stream, lines, text in (("stdout", step.expect_out, out), ("stderr", step.expect_err, err)):
+            missing = pol.expect_matches(lines, text)
+            assert missing is None, f"{said} did not show {missing!r} on {stream}:\n{stream}: {text}"
 
 
 @pytest.mark.parametrize("body, said", [
@@ -108,3 +111,12 @@ def test_expected_lines_match_in_order_with_dots_for_any_text():
     assert pol.expect_matches(["staged 2 part(s)", "asm.3mf", "note: ... differs"], out) is None
     assert pol.expect_matches(["note:", "staged"], out) == "staged", "order matters"
     assert pol.expect_matches(["staged 3"], out) == "staged 3"
+
+
+def test_a_recipe_can_say_which_stream_a_line_goes_to():
+    text = ("# P\n\n```console\n# recipe: empty\n$ maceff_agentcad info\nmaceff-agentcad\n# on stderr:\nan error\n# on stdout:\n"
+            "Registered engines\n```\n")
+    (r,) = pol.recipes(pol.Policy("maceff-agentcad-x", text))
+    step = r.steps[0]
+    assert step.expect == ["maceff-agentcad"] and step.expect_err == ["an error"] and step.expect_out == ["Registered engines"]
+    assert pol.expect_matches(step.expect_err, "maceff-agentcad v1") == "an error"     # not found on the stream named

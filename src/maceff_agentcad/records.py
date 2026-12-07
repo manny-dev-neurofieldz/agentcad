@@ -414,6 +414,22 @@ def sum_verdicts(verdicts: List[Optional[str]]) -> Optional[str]:
     return verdicts[0] if len(set(verdicts)) == 1 else "partial"
 
 
+def stale_jobs(records: Records, days: int, as_of: date) -> List[Problem]:
+    """A warning for each job staged more than ``days`` days before ``as_of`` that has no print date and
+    is not cancelled (by its own verdict, or by every item's). The check on a job's own fields cannot say
+    this, since it depends on the day asked about; so it is separate from :func:`load`."""
+    found = []
+    for job in records.jobs:
+        staged = day_of(parse_when(job.staged))
+        cancelled = (job.verdict or sum_verdicts([i.verdict for i in job.items])) == "cancelled"
+        if staged is None or job.printed or cancelled or (as_of - staged).days <= days:
+            continue
+        found.append(Problem("warning", job.path, "[job] date",
+                             f"staged {staged.isoformat()}, {(as_of - staged).days} day(s) before {as_of.isoformat()}, "
+                             "and neither printed ([outcome] date_printed) nor cancelled ([outcome] verdict)"))
+    return found
+
+
 def _short(value: Any, limit: int = 60) -> Any:
     if isinstance(value, str) and len(value) > limit:
         return value[:limit - 3] + "..."
