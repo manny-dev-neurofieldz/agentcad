@@ -1,0 +1,79 @@
+# Cases for tools/acceptance.py. The decision rule lives here, written before any run: judge applies it
+# mechanically. Keys: name, mode (readme | plugin | bare), question, timeout, max_turns, and the
+# expectations skills_any, commands_any (regexes over Bash commands), files (globs in the work folder),
+# final_matches (regexes over the final text), max_turns_used.
+# Every maceff_agentcad command named below must exist: tests/test_acceptance.py checks it.
+# The plugin family names the MacEff agent framework (https://github.com/cversek/MacEff) and its export target.
+
+# ---- Missions: from the README alone
+
+[[cases]]
+name = "mission_j_hook"
+mode = "readme"
+timeout = 1800
+max_turns = 60
+question = """Design a J-shaped hook for a pegboard (6 mm holes on a 25 mm pitch), build it and render it. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
+skills_any = ["design-session"]
+commands_any = ['maceff_agentcad (render|session (start|iterate))']
+files = ["**/*.png"]
+final_matches = ['\.png']
+
+[[cases]]
+name = "mission_plate_from_step"
+mode = "readme"
+timeout = 1800
+max_turns = 60
+question = """Export a STEP of the plate in examples/peg_plate, then rebuild that plate from the STEP alone, as if its source were lost, and compare your rebuild with the STEP. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
+skills_any = ["reverse-engineer"]
+commands_any = ['maceff_agentcad compare']
+files = ["**/*.png"]
+final_matches = ['\.png']
+
+[[cases]]
+name = "mission_hex_tray"
+mode = "readme"
+timeout = 1800
+max_turns = 60
+question = """Make a tray with hexagonal pockets in OpenSCAD, check it for a Prusa MK4 and render it. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
+skills_any = ["design-session", "print-prep"]
+commands_any = ['maceff_agentcad qc']
+files = ["**/*.png"]
+final_matches = ['\.png']
+
+# ---- Policy families: cold reads in an empty folder
+
+[[cases]]
+name = "policy_family_session"
+mode = "bare"
+timeout = 900
+max_turns = 30
+question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) start a design session for a new part and run its first attempt; (2) revise the part after looking at the render and keep going until it is right; (3) finish the accepted design and open the page that shows its history."""
+commands_any = ['maceff_agentcad policy (list|navigate|read)']
+final_matches = ['maceff_agentcad session start', 'maceff_agentcad session iterate', 'maceff_agentcad session finalize', 'maceff_agentcad viewer']
+
+[[cases]]
+name = "policy_family_probe"
+mode = "bare"
+timeout = 900
+max_turns = 30
+question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) measure a cross-section and the holes of a part that exists only as a STEP file; (2) check a rebuilt part against that STEP; (3) check that a peg fits a plate."""
+commands_any = ['maceff_agentcad policy (list|navigate|read)']
+final_matches = ['maceff_agentcad probe \w+', 'maceff_agentcad compare', 'maceff_agentcad fit']
+
+[[cases]]
+name = "policy_family_print"
+mode = "bare"
+timeout = 900
+max_turns = 30
+question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) check a finished part against a printer before printing; (2) stage the part as a print job and slice it; (3) read the sliced G-code and judge it against the design's intent."""
+commands_any = ['maceff_agentcad policy (list|navigate|read)']
+final_matches = ['maceff_agentcad qc', 'maceff_agentcad stage', '--slice', 'maceff_agentcad gcode check']
+
+[[cases]]
+name = "policy_family_plugin"
+mode = "bare"
+timeout = 900
+max_turns = 30
+question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) give an agent harness that loads plugins the maceff_agentcad skills; (2) point the MacEff framework at the maceff_agentcad policies; (3) give a model API the commands as tool definitions."""
+commands_any = ['maceff_agentcad policy (list|navigate|read)']
+final_matches = ['maceff_agentcad plugin export', '--target claude-code', '--target maceff', '--target api-tools']

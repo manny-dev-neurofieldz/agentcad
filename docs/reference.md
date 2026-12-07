@@ -386,6 +386,17 @@ with its length, midpoint and the error; edges a neighbour's feature made
 unfindable are counted as lost, never dropped, so applied + refused + lost
 equals the candidates. `exclude` keeps a coin path or a thread sharp.
 
+## Cold-start acceptance (before a release)
+
+`tools/acceptance.py` tests the one thing unit tests cannot: that an agent arriving with no memory of maceff-agentcad can use it. For each case in `tools/acceptance_cases.toml` it starts a headless `claude -p` session in a fresh folder holding only what a stranger would have (a copy of the repository, the same plus the exported plugin (the `claude-code` target), or an empty folder), records the transcript, and judges it against expectations written in the cases file before any run: the skill invoked, the commands run, the files left (a render), the words of the final answer, the turns used. A run that is missing or ends without a result fails by that reason.
+
+```
+python tools/acceptance.py run tools/acceptance_cases.toml --out acceptance-out
+python tools/acceptance.py judge tools/acceptance_cases.toml --out acceptance-out
+```
+
+A file a case expects (a render, say) counts only if the session made it: `run` records the files each work folder starts with, and the repository copy already holds rendered images. `run` takes `--only NAME ...`, `--jobs N`, `--model M` and `--timeout S`; `summarize acceptance-out/runs/NAME.jsonl` shows what a session did. The sessions cost model usage and take a while, so the harness is not part of CI: run it once before each release. Its own tests (`tests/test_acceptance.py`) use a fake `claude` and check that every command the expectations name exists.
+
 ## Configuration
 
 Each project folder carries an `maceff-agentcad.toml`. Engine tuning lives in a
