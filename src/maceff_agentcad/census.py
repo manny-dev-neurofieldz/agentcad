@@ -90,7 +90,7 @@ def _round(v, n=4):
     return [round(float(x), n) for x in v]
 
 
-def _cylinders(shape) -> List[Dict[str, Any]]:
+def _cylinders(shape, said: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """Cylindrical faces grouped into features by axis line and radius: a bore (material outside) or a boss
     (material inside), with its extent along the axis."""
     found: List[Dict[str, Any]] = []
@@ -100,7 +100,8 @@ def _cylinders(shape) -> List[Dict[str, Any]]:
         try:
             ax = f.axis_of_rotation
             r = float(f.radius)
-        except Exception:
+        except Exception as e:
+            _failed(said, f"a cylindrical face at {_round(_vec(f.center()))} (its axis)", e, None)
             continue
         o, d = _vec(ax.position), _vec(ax.direction)
         n = math.sqrt(_dot(d, d)) or 1.0
@@ -119,8 +120,8 @@ def _cylinders(shape) -> List[Dict[str, Any]]:
         lo, hi = min(ts), max(ts)
         try:
             area = float(f.area)
-        except Exception:
-            area = 0.0
+        except Exception as e:
+            area = _failed(said, f"a cylindrical face at {_round(c)} (its area, so the arc it sweeps)", e, 0.0)
         for g in found:
             same_dir = abs(abs(_dot(g["direction"], d)) - 1.0) < 1e-6
             off = _sub(o, g["origin"])
@@ -184,32 +185,41 @@ def _windows(shape) -> List[Dict[str, Any]]:
 def datums(shape) -> Dict[str, Any]:
     """The posing facts of one part: cylinder axes by line (bores and bosses), windows, and the box."""
     bb = shape.bounding_box()
+    problems: List[str] = []
     return {"box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)),
-            "cylinders": [_public(c) for c in _cylinders(shape)],
-            "windows": [_public(w) for w in _windows(shape)]}
+            "cylinders": [_public(c) for c in _cylinders(shape, problems)],
+            "windows": [_public(w) for w in _windows(shape)], "problems": problems}
 
 
 # --- the census ------------------------------------------------------------------------------------------
 
-def _volume(shape) -> float:
+def _failed(said: Optional[List[str]], what: str, e: Exception, value):
+    """Record a geometry operation that raised, naming what it was measuring, and return the stand-in value.
+    A failure is never a measurement: the census reports it, and a feature it touches is not settled."""
+    if said is not None:
+        said.append(f"{what}: {type(e).__name__}: {e}" if what else f"{type(e).__name__}: {e}")
+    return value
+
+
+def _volume(shape, said: Optional[List[str]] = None, what: str = "") -> float:
     try:
         return float(shape.volume)
-    except Exception:
-        return 0.0
+    except Exception as e:
+        return _failed(said, what, e, 0.0)
 
 
-def _common(a, b) -> float:
+def _common(a, b, said: Optional[List[str]] = None, what: str = "") -> float:
     try:
-        return _volume(a & b)
-    except Exception:
-        return 0.0
+        return _volume(a & b, said, what)
+    except Exception as e:
+        return _failed(said, what, e, 0.0)
 
 
-def _distance(a, b) -> Optional[float]:
+def _distance(a, b, said: Optional[List[str]] = None, what: str = "") -> Optional[float]:
     try:
         return float(a.distance_to(b))
-    except Exception:
-        return None
+    except Exception as e:
+        return _failed(said, what, e, None)
 
 
 #: A bore whose faces sweep at least this angle (deg) is a whole hole; less is an arc of an outline.
@@ -275,12 +285,12 @@ def _slab(b3d, feature, size: float) -> Any:
     return plane * b3d.Box(size, size, length, align=(b3d.Align.CENTER, b3d.Align.CENTER, b3d.Align.MIN))
 
 
-def _clip(shape, slab):
+def _clip(shape, slab, said: Optional[List[str]] = None, what: str = ""):
     try:
         out = shape & slab
-        return out if _volume(out) > OCCUPIED_MM3 else None
-    except Exception:
-        return None
+        return out if _volume(out, said, what) > OCCUPIED_MM3 else None
+    except Exception as e:
+        return _failed(said, what, e, None)
 
 
 def _in_window(feature: Dict[str, Any], windows: List[Dict[str, Any]]) -> bool:
@@ -316,12 +326,14 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
 
     b3d = probe._b3d()
     part = probe.load_shape(part_path, part_defines)
-    bores = [f for f in _cylinders(part) if f["kind"] == "bore"]
+    problems: List[str] = []
+    cylinders = _cylinders(part, problems)
+    bores = [f for f in cylinders if f["kind"] == "bore"]
     windows = _windows(part)
     bores = [f for f in bores if not _in_window(f, windows)]
     outline = [f for f in bores if f["arc_deg"] < SEAT_DEG]
     feats = [f for f in bores if f["arc_deg"] >= SEAT_DEG] + windows
-    bosses = [f for f in _cylinders(part) if f["kind"] == "boss"]
+    bosses = [f for f in cylinders if f["kind"] == "boss"]
     bb = part.bounding_box()
     thin = min(range(3), key=lambda i: (bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z)[i])
     span = ((bb.min.X, bb.max.X), (bb.min.Y, bb.max.Y), (bb.min.Z, bb.max.Z))[thin]
@@ -333,12 +345,15 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
             shape = _load(m)
             mb = shape.bounding_box()
             mspan = ((mb.min.X, mb.max.X), (mb.min.Y, mb.max.Y), (mb.min.Z, mb.max.Z))[thin]
+            before = len(problems)
+            overlap = _common(part, shape, problems, f"{m.label}'s interference with the part")
             rec: Dict[str, Any] = {"slot": slot_no, "alternatives": len(slot), "member": m.label, "spec": m.spec,
-                                   "interference_mm3": round(_common(part, shape), 4),
+                                   # None when the boolean failed: not measured is not no interference
+                                   "interference_mm3": None if len(problems) > before else round(overlap, 4),
                                    "layer": {"axis": "xyz"[thin], "part": _round(span, 3), "member": _round(mspan, 3),
                                              "overlaps": mspan[0] < span[1] and span[0] < mspan[1]}}
             if not _boxes_near(part, shape, near):
-                mcyl = _cylinders(shape)
+                mcyl = _cylinders(shape, problems)
                 rec["posed"] = False
                 rec["candidates"] = [
                     {"part_feature": f"bore r {f['radius']:g} at {f['axis_point']}", "member_feature":
@@ -357,31 +372,37 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
     for f, region, walls in regions:
         slab = _slab(b3d, f, size)
         row = _public(f)
-        row["counterparts"], row["beside"] = [], []
+        row["counterparts"], row["beside"], row["unmeasured"] = [], [], []
+        where = f.get("axis_point") or f.get("centre")
         for rec in members:
             shape = rec["_shape"]
             if shape is None:
                 continue
-            occ = _common(region, shape)
-            inside = _clip(shape, slab)
-            gap = _distance(walls, inside) if inside is not None else None
+            what = f"{rec['member']} in the {f['kind']} at {where}"
+            before = len(problems)
+            occ = _common(region, shape, problems, what)
+            inside = _clip(shape, slab, problems, what)
+            gap = _distance(walls, inside, problems, what) if inside is not None else None
             entry = {"member": rec["member"], "slot": rec["slot"], "occupies_mm3": round(occ, 4),
                      "clearance_mm": None if gap is None else round(gap, 4)}
             if occ > OCCUPIED_MM3:
                 row["counterparts"].append(entry)
             else:
                 # nothing inside: how near its walls the whole member comes (a lid resting over it, a neighbour)
-                near_gap = _distance(walls, shape)
+                near_gap = _distance(walls, shape, problems, what)
                 if near_gap is not None and near_gap <= near:
                     entry["clearance_mm"] = round(near_gap, 4)
                     row["beside"].append(entry)
-        row["verdict"] = "occupied" if row["counterparts"] else "no counterpart found"
+            if len(problems) > before:
+                row["unmeasured"].append(rec["member"])
+        row["verdict"] = ("occupied" if row["counterparts"] else
+                          "not settled" if row["unmeasured"] else "no counterpart found")
         rows.append(row)
     for rec in members:
         rec.pop("_shape", None)
     return {"part": str(part_path), "near_mm": near, "features": rows,
             "outline_arcs": len(outline), "seat_deg": SEAT_DEG,
-            "bosses": [_public(b) for b in bosses], "members": members}
+            "bosses": [_public(b) for b in bosses], "members": members, "problems": problems}
 
 
 def render_datums(d: Dict[str, Any]) -> List[str]:
@@ -394,7 +415,15 @@ def render_datums(d: Dict[str, Any]) -> List[str]:
                      + (f", through {w['depth']:g}" if "depth" in w else ""))
     if not d["cylinders"] and not d["windows"]:
         lines.append("no bores, bosses or windows")
+    for p in d.get("problems", []):
+        lines.append(f"measurement failed: {p}")
     return lines
+
+
+def _interference(v: Optional[float]) -> str:
+    if v is None:
+        return "interference not measured"
+    return f"interference {v:g} mm^3" if v > OCCUPIED_MM3 else "no interference"
 
 
 def render_census(res: Dict[str, Any]) -> List[str]:
@@ -413,10 +442,14 @@ def render_census(res: Dict[str, Any]) -> List[str]:
         else:
             name = f"window at {where}"
         said = "; ".join(f"{c['member']} (slot {c['slot']}) in it {c['occupies_mm3']:g} mm^3, {gap(c)}"
-                         for c in f["counterparts"]) or "no counterpart found"
+                         for c in f["counterparts"]) or ("not settled" if f.get("unmeasured") else "no counterpart found")
+        if f.get("unmeasured"):
+            said += "; could not measure: " + ", ".join(f["unmeasured"])
         if f.get("beside"):
             said += "; beside it: " + "; ".join(f"{c['member']} (slot {c['slot']}), {gap(c)}" for c in f["beside"])
         lines.append(f"  {name}: {said}")
+    for p in res.get("problems", []):
+        lines.append(f"  measurement failed: {p}")
     if res.get("outline_arcs"):
         lines.append(f"  {res['outline_arcs']} concave arc(s) under {res['seat_deg']:g} deg are outline "
                      f"(corners, fillets), not counted")
@@ -428,7 +461,7 @@ def render_census(res: Dict[str, Any]) -> List[str]:
             lines.append(f"{head}: unposed: nowhere near the part. Candidates: {cand}")
             continue
         lay = m["layer"]
-        lines.append(f"{head}: {'interference ' + format(m['interference_mm3'], 'g') + ' mm^3' if m['interference_mm3'] > OCCUPIED_MM3 else 'no interference'}; "
+        lines.append(f"{head}: {_interference(m['interference_mm3'])}; "
                      f"along {lay['axis']} it spans {lay['member']} against the part's {lay['part']}"
                      + ("" if lay["overlaps"] else ": not in the part's layer"))
     return lines
