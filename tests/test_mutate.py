@@ -108,3 +108,37 @@ def test_the_command_refuses_with_exit_two_and_a_message(repo, tmp_path, capsys)
                        'test = "tests/test_calc.py::test_add"\n')
     assert mutate.main([str(records), "--repo", str(repo)]) == 2
     assert "found 0 times" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("signame", ["SIGTERM", "SIGHUP"])
+def test_a_run_stopped_by_a_signal_restores_the_file_and_leaves_no_test_running(repo, tmp_path, signame):
+    import os
+    import signal
+    import time
+    pidfile = tmp_path / "pytest.pid"
+    slow = f"import os, time; open({str(pidfile)!r}, 'w').write(str(os.getpid())); time.sleep(60); return a + b"
+    mutants = tmp_path / "m.json"
+    mutants.write_text(json.dumps({"mutants": [_mutant("return a + b", slow, "test_add")]}))
+    before = _sha(repo / "src" / "calc.py")
+    tool = Path(__file__).resolve().parent.parent / "tools" / "mutate.py"
+    proc = subprocess.Popen([sys.executable, str(tool), str(mutants), "--repo", str(repo)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.time() + 60
+    while not pidfile.exists() and time.time() < deadline:
+        time.sleep(0.1)
+    assert pidfile.exists(), "the mutant never ran"
+    time.sleep(0.3)
+    child = int(pidfile.read_text())
+    proc.send_signal(getattr(signal, signame))
+    proc.wait(timeout=30)
+    assert _sha(repo / "src" / "calc.py") == before                     # the mutant is gone from the source
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):                             # and so is its test process
+        os.kill(child, 0)
+    assert proc.returncode != 0
+
+
+def test_a_leftover_mutant_is_named_as_one_with_how_to_restore_it(repo):
+    (repo / "src" / "calc.py").write_text(CALC.replace("a + b", "a - b"))
+    with pytest.raises(mutate.Refused, match="git checkout -- src/calc.py"):
+        mutate.run([_mutant("a - b", "a * b", "test_add")], repo, repo / "src")

@@ -96,12 +96,12 @@ jobs:
           # Away from the checkout, so nothing is read from src/.
           cd "$RUNNER_TEMP"
           "$SMOKE/bin/python" -c "import maceff_agentcad; assert 'site-packages' in maceff_agentcad.__file__, maceff_agentcad.__file__; print(maceff_agentcad.__file__)"
-          "$SMOKE/bin/maceff-agentcad" info
-          "$SMOKE/bin/maceff-agentcad" policy list | tee "$OUT.policies"
+          "$SMOKE/bin/maceff_agentcad" info
+          "$SMOKE/bin/maceff_agentcad" policy list | tee "$OUT.policies"
           grep -q maceff-agentcad-records "$OUT.policies"
-          xvfb-run -a "$SMOKE/bin/maceff-agentcad" render "$GITHUB_WORKSPACE/examples/j_hook/source/j_hook.py" -e build123d -v iso -o "$OUT/render"
+          xvfb-run -a "$SMOKE/bin/maceff_agentcad" render "$GITHUB_WORKSPACE/examples/j_hook/source/j_hook.py" -e build123d -v iso -o "$OUT/render"
           find "$OUT/render" -name '*.png' | grep -q .
-          "$SMOKE/bin/maceff-agentcad" plugin export --target claude-code -o "$OUT/plugin"
+          "$SMOKE/bin/maceff_agentcad" plugin export --target claude-code -o "$OUT/plugin"
           find "$OUT/plugin" -path '*skills*' -name '*.md' | grep -q .
           find "$OUT/plugin" -path '*agents*' -name '*.md' | grep -q .
           # The package's own copies, counted: policies, skills, agents, viewer templates.

@@ -18,12 +18,14 @@ Rules the runner holds itself to:
 * each mutant runs only its named test, with ``PYTHONPATH`` set to an ABSOLUTE source folder (a relative one
   lets a worker subprocess import another checkout of the package);
 * the file is restored in a ``finally`` block and its sha256 must equal the one taken before the edit, or the
-  runner stops loudly;
+  runner stops loudly; SIGTERM and SIGHUP are turned into an exception while it runs, so the ``finally`` runs
+  for them too, and each test runs in its own process group, which is killed when the runner stops;
 * every run gets its own bytecode folder, so a cached .pyc of the unmutated file cannot hide an edit;
 * a named test that fails without the edit is reported as a broken baseline, not as a caught mutant.
 
 Per mutant it says CAUGHT (the named test failed with the edit in place), MISSED (it passed), or ERROR (the
 test could not run: a collection error, no such test). Exit 0 when every mutant was caught, 1 otherwise,
+3 when a signal stopped it (the file restored, its test stopped),
 2 for a refusal to start.
 """
 
@@ -31,6 +33,7 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -41,6 +44,14 @@ CAUGHT, MISSED, ERROR, BASELINE = "CAUGHT", "MISSED", "ERROR", "BASELINE-FAILS"
 
 class Refused(Exception):
     """The runner will not start, or must stop: the message is the whole story."""
+
+
+class Stopped(BaseException):
+    """A signal asked the runner to stop: raised from the handler so every ``finally`` restores what it changed."""
+
+
+def _stop(signum, frame):
+    raise Stopped(signal.Signals(signum).name)
 
 
 def load_mutants(path: Path):
@@ -80,8 +91,19 @@ def _run_test(repo: Path, src: Path, python: str, node: str) -> int:
     # size match, and a mutant often keeps both, so a cached copy of the unmutated file would hide the edit.
     with tempfile.TemporaryDirectory() as pycache:
         env = dict(os.environ, PYTHONPATH=str(src), PYTHONPYCACHEPREFIX=pycache)
-        return subprocess.run([python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", node],
-                              cwd=repo, env=env, capture_output=True, text=True).returncode
+        # its own process group, so stopping the runner stops the test and anything it started
+        proc = subprocess.Popen([python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", node],
+                                cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            return proc.wait()
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise
 
 
 def run(mutants, repo: Path, src: Path, python: str = sys.executable):
@@ -92,9 +114,20 @@ def run(mutants, repo: Path, src: Path, python: str = sys.executable):
         if not target.is_file():
             raise Refused(f"{m['file']} is not a file under {repo}")
         if _dirty(repo, m["file"]):
-            raise Refused(f"{m['file']} has uncommitted changes: commit or stash them first, "
-                          "since the runner restores a file from what it read, not from git")
+            raise Refused(f"{m['file']} has uncommitted changes. If they are a mutant a stopped run left, restore "
+                          f"the file with `git checkout -- {m['file']}`; if they are your work, commit or stash "
+                          "it first, since the runner restores a file from what it read, not from git")
     results = []
+    handlers = {s: signal.signal(s, _stop) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        _each(mutants, repo, src, python, results)
+    finally:
+        for s, h in handlers.items():
+            signal.signal(s, h)
+    return results
+
+
+def _each(mutants, repo, src, python, results):
     for m in mutants:
         target = repo / m["file"]
         original = target.read_bytes()
@@ -114,7 +147,6 @@ def run(mutants, repo: Path, src: Path, python: str = sys.executable):
         if _sha(target) != before:
             raise Refused(f"{m['file']} was not restored: its sha256 differs from the one taken before the edit")
         results.append((m, MISSED if code == 0 else CAUGHT if code == 1 else ERROR))
-    return results
 
 
 def main(argv=None) -> int:
@@ -132,6 +164,9 @@ def main(argv=None) -> int:
     except (Refused, OSError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
+    except Stopped as e:
+        print(f"Stopped by {e}: the file being mutated was restored and its test stopped", file=sys.stderr)
+        return 3
     for m, outcome in results:
         print(f"{outcome:<14} {m['file']}: {m['old']!r} -> {m['new']!r}  [{m['test']}]")
     bad = [o for _, o in results if o != CAUGHT]
