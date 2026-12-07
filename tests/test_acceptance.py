@@ -581,3 +581,14 @@ def test_a_signal_kills_every_session_and_starts_no_queued_case(sig, group, fake
     statuses = [json.loads(f.read_text())["status"] for f in (tmp_path / "out" / "runs").glob("*.status")]
     assert statuses.count("stopped") >= 2 and "exit" not in statuses
     assert "stopped by" in tool.stderr.read().decode()
+
+
+def test_a_system_event_whose_message_is_text_is_read_not_a_crash(tmp_path):
+    """A real stream carries events like {"type": "system", "subtype": "permission_denied", "message": "..."}."""
+    run = tmp_path / "r.jsonl"
+    run.write_text(
+        '{"type": "system", "subtype": "init"}\n'
+        '{"type": "system", "subtype": "permission_denied", "message": "This Bash command contains multiple operations."}\n'
+        '{"type": "result", "subtype": "success", "result": "done", "is_error": false}\n')
+    rec = acceptance.summarize_run(run)
+    assert rec["ended"] and rec["result"] == "done" and rec["bad_lines"] == 0

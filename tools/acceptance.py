@@ -365,7 +365,9 @@ def summarize_run(path: Path):
     events, rec["bad_lines"] = read_events(path)
     by_id = {}
     for ev in events:
-        content = (ev.get("message") or {}).get("content") or []
+        msg = ev.get("message")
+        # a system event can carry its message as text (permission_denied does): only a dict has content
+        content = (msg if isinstance(msg, dict) else {}).get("content") or []
         content = content if isinstance(content, list) else []
         if ev.get("type") == "assistant":
             rec["turns"] += 1
