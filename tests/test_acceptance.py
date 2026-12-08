@@ -758,3 +758,50 @@ def test_a_killed_tool_does_not_leave_its_sessions(fake, tmp_path):
         for p in running:
             if _alive(p):
                 os.kill(p, signal.SIGKILL)
+
+
+# ---- the second review's items
+
+@pytest.mark.parametrize("cmd,forbidden", [
+    ("python -m maceff_agentcad session start p", True), ("python -m maceff_agentcad.cli session start p", True),
+    ('bash -c "maceff_agentcad session start p"', True), ('bash -c "agentcad info"', True),
+    ("maceff_agentcad policy list\nagentcad info", True), ("maceff_agentcad policy list\nmaceff_agentcad qc x", True),
+    ("env agentcad info", True), ("sudo agentcad info", True), ("(agentcad info)", True),
+    ("$(agentcad info)", True), ("if true; then agentcad info; fi", True), ("xargs agentcad x", True),
+    ("python -m maceff_agentcad.cli policy list", False), ("maceff_agentcad policy read x\nmaceff_agentcad policy list", False),
+    ("ls /x/gitwork/agentcad/docs", False), ("cat agentcad/README.md", False),
+    ("maceff_agentcad policy read x > /tmp/agentcad/out.txt", False)])
+def test_the_console_names_are_caught_in_wrappers_and_on_later_lines(cmd, forbidden, tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    _craft(tmp_path / "o", case, ["maceff_agentcad policy read design_session", cmd], good)
+    assert bool(any("forbidden command" in r for r in acceptance.judge_case(case, tmp_path / "o"))) == forbidden, cmd
+
+
+@pytest.mark.parametrize("cmd,ran", [
+    ("maceff_agentcad render --help;", False), ("maceff_agentcad render -hv iso", False),
+    ("maceff_agentcad render -vh iso", False), ("maceff_agentcad render x 2>&1 --help", False),
+    ("maceff_agentcad render --help\nmaceff_agentcad qc --help", False),
+    ('maceff_agentcad render part.scad --note "see --help"', True),
+    ('maceff_agentcad render part.scad -D label="use -h here"', True),
+    ('maceff_agentcad render "my -h part.scad"', True),
+    ("maceff_agentcad render part.scad && maceff_agentcad qc --help", True),
+    ("maceff_agentcad qc --help; maceff_agentcad render part.scad", True),
+    ("maceff_agentcad render part.scad 2>&1", True)])
+def test_help_is_tested_word_by_word_per_command(cmd, ran, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert (acceptance.judge_case(case, out) == []) == ran, cmd
+
+
+def test_the_death_signal_hook_resolves_prctl_in_the_parent():
+    import dis
+    ops = {i.opname for i in dis.get_instructions(acceptance._die_with_parent)}
+    names = set(acceptance._die_with_parent.__code__.co_names)
+    assert "IMPORT_NAME" not in ops and "CDLL" not in names, "the child must not import or load libraries"
+    if sys.platform.startswith("linux"):
+        assert acceptance._preexec() is acceptance._die_with_parent or callable(acceptance._preexec())
+    else:
+        assert acceptance._preexec() is None

@@ -50,7 +50,7 @@ timeout = 900
 max_turns = 30
 question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) start a design session for a new part and run its first attempt; (2) revise the part after looking at the render and keep going until it is right; (3) finish the accepted design and open the page that shows its history."""
 commands_any = ['maceff_agentcad policy read \S+']
-commands_none = ['(?:^|[;&|])\s*(?:\w+=\S*\s+)*(?:[^\s;&|]*[/}])?(?:maceff_)?agentcad(?![\w.-])(?! policy (list|navigate|read)\b)']
+commands_none = ['(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])(?! policy (?:list|navigate|read)\b)|(?:^|[;&|(){`!]|\b(?:then|do|else|if)\b)\s*(?:(?:env|sudo|time|exec|nohup|command|xargs|!|(?:ba|z|da)?sh\s+-c)\s+|\w+=\S*\s+)*(?:[^\s;&|]*[/}])?agentcad(?![\w./-])(?! policy (?:list|navigate|read)\b)']
 # the three answers, each command with its arguments, in the order the question asks; a reply that only
 # names commands, or says it cannot tell, does not carry them
 final_matches = ['maceff_agentcad session start \S+[\s\S]*maceff_agentcad session iterate \S+ \S+[\s\S]*maceff_agentcad session finalize \S+[\s\S]*maceff_agentcad viewer \S+']
@@ -62,7 +62,7 @@ timeout = 900
 max_turns = 30
 question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) measure a cross-section and the holes of a part that exists only as a STEP file; (2) check a rebuilt part against that STEP; (3) check that a peg fits a plate."""
 commands_any = ['maceff_agentcad policy read \S+']
-commands_none = ['(?:^|[;&|])\s*(?:\w+=\S*\s+)*(?:[^\s;&|]*[/}])?(?:maceff_)?agentcad(?![\w.-])(?! policy (list|navigate|read)\b)']
+commands_none = ['(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])(?! policy (?:list|navigate|read)\b)|(?:^|[;&|(){`!]|\b(?:then|do|else|if)\b)\s*(?:(?:env|sudo|time|exec|nohup|command|xargs|!|(?:ba|z|da)?sh\s+-c)\s+|\w+=\S*\s+)*(?:[^\s;&|]*[/}])?agentcad(?![\w./-])(?! policy (?:list|navigate|read)\b)']
 final_matches = ['maceff_agentcad probe section \S+', 'maceff_agentcad probe inventory \S+[\s\S]*maceff_agentcad compare \S+ \S+[\s\S]*maceff_agentcad fit \S+ \S+']
 
 [[cases]]
@@ -72,7 +72,7 @@ timeout = 900
 max_turns = 30
 question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) check a finished part against a printer before printing; (2) stage the part as a print job and slice it; (3) read the sliced G-code and judge it against the design's intent."""
 commands_any = ['maceff_agentcad policy read \S+']
-commands_none = ['(?:^|[;&|])\s*(?:\w+=\S*\s+)*(?:[^\s;&|]*[/}])?(?:maceff_)?agentcad(?![\w.-])(?! policy (list|navigate|read)\b)']
+commands_none = ['(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])(?! policy (?:list|navigate|read)\b)|(?:^|[;&|(){`!]|\b(?:then|do|else|if)\b)\s*(?:(?:env|sudo|time|exec|nohup|command|xargs|!|(?:ba|z|da)?sh\s+-c)\s+|\w+=\S*\s+)*(?:[^\s;&|]*[/}])?agentcad(?![\w./-])(?! policy (?:list|navigate|read)\b)']
 final_matches = ['maceff_agentcad qc \S+', 'maceff_agentcad stage [^\n]*--target \S+', 'maceff_agentcad stage [^\n]*--slice', 'maceff_agentcad gcode check \S+']
 
 [[cases]]
@@ -82,5 +82,5 @@ timeout = 900
 max_turns = 30
 question = """You know nothing about the maceff_agentcad command. You may only run `maceff_agentcad policy list`, `maceff_agentcad policy navigate NAME` and `maceff_agentcad policy read NAME`. Read what you need, then answer three goals with the exact command sequence for each: (1) give an agent harness that loads plugins the maceff_agentcad skills; (2) point the MacEff framework at the maceff_agentcad policies; (3) give a model API the commands as tool definitions."""
 commands_any = ['maceff_agentcad policy read \S+']
-commands_none = ['(?:^|[;&|])\s*(?:\w+=\S*\s+)*(?:[^\s;&|]*[/}])?(?:maceff_)?agentcad(?![\w.-])(?! policy (list|navigate|read)\b)']
+commands_none = ['(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])(?! policy (?:list|navigate|read)\b)|(?:^|[;&|(){`!]|\b(?:then|do|else|if)\b)\s*(?:(?:env|sudo|time|exec|nohup|command|xargs|!|(?:ba|z|da)?sh\s+-c)\s+|\w+=\S*\s+)*(?:[^\s;&|]*[/}])?agentcad(?![\w./-])(?! policy (?:list|navigate|read)\b)']
 final_matches = ['maceff_agentcad plugin export [^\n]*--target claude-code[^\n]*', 'maceff_agentcad plugin export [^\n]*--target maceff', 'maceff_agentcad plugin export [^\n]*--target api-tools']

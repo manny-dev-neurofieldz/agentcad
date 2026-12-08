@@ -67,7 +67,7 @@ POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
 OUT_MARKER = ".acceptance-out"
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
-HELP_RX = re.compile(r"(?:^|\s)(?:--help|-h)(?:\s|$)")
+HELP_RX = re.compile(r"--help|-[A-Za-z]*h[A-Za-z]*")      # a whole word, tested alone
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
 DEFAULT_TIMEOUT = 1800
 DEFAULT_MAX_TURNS = 40
@@ -180,17 +180,30 @@ class Stopped(BaseException):
         self.signum = signum
 
 
+_PRCTL = []                        # the resolved prctl, looked up once in the parent
+
+
 def _die_with_parent():
-    """Runs in the child before exec: on Linux the session gets SIGKILL when the tool dies, even by an
-    uncatchable SIGKILL. Other platforms skip it. Only the session's own process is covered: a grandchild
-    it started may outlive a KILLed tool (see the docs)."""
+    """Runs in the child before exec, on Linux only: the session gets SIGKILL when the tool dies, even by an
+    uncatchable SIGKILL. It makes one C call on a function the parent already resolved: no import, no library
+    load, nothing that takes a lock between fork and exec. Only the session's own process is covered: a
+    grandchild it started may outlive a KILLed tool (see the docs)."""
+    _PRCTL[0](1, 9, 0, 0, 0)       # PR_SET_PDEATHSIG, SIGKILL
+
+
+def _preexec():
+    """The preexec_fn for a session, or None where it does not apply (not Linux, or prctl cannot be found:
+    then the protection is absent, and the tool says so once on stderr)."""
     if not sys.platform.startswith("linux"):
-        return
-    try:
-        import ctypes
-        ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGKILL), 0, 0, 0)    # PR_SET_PDEATHSIG
-    except Exception:
-        pass
+        return None
+    if not _PRCTL:
+        try:
+            import ctypes
+            _PRCTL.append(ctypes.CDLL(None, use_errno=True).prctl)
+        except Exception as exc:
+            print(f"acceptance: no prctl ({exc}): a killed tool may leave its sessions running", file=sys.stderr)
+            _PRCTL.append(None)
+    return _die_with_parent if _PRCTL[0] is not None else None
 
 
 class Fleet:
@@ -205,7 +218,7 @@ class Fleet:
         with self.lock:
             if self.stopping:
                 return None
-            proc = subprocess.Popen(cmd, start_new_session=True, preexec_fn=_die_with_parent, **kw)
+            proc = subprocess.Popen(cmd, start_new_session=True, preexec_fn=_preexec(), **kw)
             self.procs.add(proc)
             return proc
 
@@ -396,8 +409,75 @@ def norm_command(command: str) -> str:
         return " ".join(command.split())
 
 
+def norm_lines(command: str) -> str:
+    """Like norm_command, line by line: a line break stays a command separator."""
+    return "\n".join(norm_command(line) for line in command.splitlines())
+
+
+def split_commands(command: str):
+    """The commands of a line as lists of words, split at ; & && | || and line breaks outside quotes, with the
+    quotes removed from the words (so a quoted argument stays one word). The & of 2>&1 or &> joins nothing."""
+    cmds, words, cur, have = [], [], [], False
+    quote, i, n = None, 0, len(command)
+
+    def end_word():
+        nonlocal cur, have
+        if have:
+            words.append("".join(cur))
+        cur, have = [], False
+
+    def end_cmd():
+        nonlocal words
+        end_word()
+        if words:
+            cmds.append(words)
+        words = []
+
+    while i < n:
+        ch = command[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            elif ch == "\\" and quote == '"' and i + 1 < n:
+                i += 1
+                cur.append(command[i])
+            else:
+                cur.append(ch)
+        elif ch in "'\"":
+            quote, have = ch, True
+        elif ch == "\\" and i + 1 < n:
+            i += 1
+            cur.append(command[i])
+            have = True
+        elif ch in ";|\n" or (ch == "&" and not (command[i - 1:i] in ("<", ">") or command[i + 1:i + 2] == ">")):
+            end_cmd()
+        elif ch in " \t\r":
+            end_word()
+        else:
+            cur.append(ch)
+            have = True
+        i += 1
+    end_cmd()
+    return cmds
+
+
+def _is_help_word(word: str) -> bool:
+    return bool(HELP_RX.fullmatch(word))
+
+
+def runs_of(command: str):
+    """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
+    nothing when every one does, else the commands that do not (each as its words joined by single spaces).
+    A command asks for help when one of its own words is exactly --help or -h (or a letter cluster with an h)."""
+    cmds = split_commands(command)
+    real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
+    if len(real) == len(cmds):
+        return [command]
+    return [" ".join(c) for c in real]
+
+
 def is_help(command: str) -> bool:
-    return bool(HELP_RX.search(norm_command(command)))        # normalised, so a quoted "--help" is still help
+    return not runs_of(command)
 
 
 def summarize_run(path: Path):
@@ -433,8 +513,8 @@ def summarize_run(path: Path):
             for item in content:
                 if isinstance(item, dict) and item.get("type") == "tool_result" and item.get("tool_use_id") in by_id:
                     cmd = by_id.pop(item["tool_use_id"])
-                    if not item.get("is_error") and not is_help(cmd):
-                        rec["ok_commands"].append(cmd)
+                    if not item.get("is_error"):
+                        rec["ok_commands"].extend(runs_of(cmd))
         elif ev.get("type") == "result":
             rec["ended"] = True
             rec["result"] = ev.get("result")
@@ -524,7 +604,7 @@ def judge_case(case, out: Path):
         if not any(re.search(rx, norm_command(c)) for c in rec["ok_commands"]):
             reasons.append(f"no command that ran and succeeded (help does not count) matched /{rx}/")
     for rx in case.get("commands_none", []):
-        hit = next((c for c in rec["commands"] if re.search(rx, norm_command(c))), None)
+        hit = next((c for c in rec["commands"] if re.search(rx, norm_lines(c), re.M)), None)
         if hit is not None:
             reasons.append(f"a forbidden command ran, matching /{rx}/: {hit.strip()[:120]}")
     work = out / "work" / name
