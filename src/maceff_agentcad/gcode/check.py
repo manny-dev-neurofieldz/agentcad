@@ -246,5 +246,6 @@ def check(config: Dict[str, str], intent: Dict[str, Any], source: str,
             severity, fix = ("ok", "") if inside else ("warning", FIX_DIFFERS)
         where = f"{source} {sources[key]['from']}" if sources and key in sources else source
         findings.append(Finding(key, severity, found, intended, why, where,
-                                rule="slice_setting", layer=where, fix=fix))
+                                rule="slice_setting", layer=where, fix=fix,
+                                overridden=list(sources[key]["overridden"]) if sources and key in sources else []))
     return findings

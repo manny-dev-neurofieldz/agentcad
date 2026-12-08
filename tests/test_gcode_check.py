@@ -256,6 +256,8 @@ def test_each_of_three_tables_wins_for_its_own_key_and_the_winner_is_named(tmp_p
     assert by["layer_height"]["source"] == "job.toml [slice]"                         # [slice] over [print]
     assert by["brim_width"]["source"] == "job.toml [slice.prusaslicer]"               # target table over [slice]
     assert by["fill_density"]["source"] == "job.toml [slice.prusaslicer]"
+    assert by["layer_height"]["overridden"] == ["[print] layer_height"]              # the --json says what lost
+    assert by["brim_width"]["overridden"] == ["[slice]"] and by["perimeters"]["overridden"] == []
     intent, _, _, sources = check.intent_for(tmp_path / "job.toml")
     assert sources["layer_height"]["overridden"] == ["[print] layer_height"]
     assert sources["brim_width"]["overridden"] == ["[slice]"]
