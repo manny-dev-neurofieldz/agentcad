@@ -8,3 +8,7 @@ print profile names in the configuration were set to generic ones before slicing
 (`gzip -9n`) to keep the repository small; the tests unpack it.
 
 `tests/test_gcode_golden_pair.py` says what is compared and what the binary format keeps differently.
+
+`peg_x1.gcode.gz` and `peg_x4.gcode.gz` are two more real slices, for layer time: a plain 14 mm peg (a 48-sided
+cylinder of radius 2.45 mm written as an STL) sliced with the same configuration as `peg.gcode.gz`, one copy and
+then four copies on the plate (`prusa-slicer --duplicate 4`). The slicer states 3m 45s and 11m 17s.

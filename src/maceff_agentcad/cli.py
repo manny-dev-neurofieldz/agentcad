@@ -988,11 +988,15 @@ def cmd_gcode_thumbnails(args):
 
 def cmd_gcode_summary(args):
     """Layers, filament, and extrusion by object and feature of a sliced file."""
-    from maceff_agentcad.gcode import sliced
+    from maceff_agentcad.gcode import layertime, sliced
 
     path = Path(args.file)
     loaded = sliced.load(path)
-    s = sliced.summary_record(loaded)
+    try:
+        s = sliced.summary_record(loaded, args.time_source, args.band_mm)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
     stated = loaded.stated.get(sliced.FILAMENT_KEY)
     if args.json:
         print(json.dumps(s, indent=2))
@@ -1015,6 +1019,7 @@ def cmd_gcode_summary(args):
         print("  supports: none")
     if s["unknown_features"]:
         print(f"  unclassified feature types: {s['unknown_features']}")
+    print("\n".join(layertime.render_text(s["layer_time"])))
 
 
 def cmd_gcode_check(args):
@@ -1708,6 +1713,11 @@ def _register_gcode(sub, groups):
     pg = sub_gcode.add_parser("summary", help="Layers, filament, extrusion by object and feature, where supports are")
     pg.add_argument("file", help=SLICED_FILE_HELP)
     pg.add_argument("--json", action="store_true", help="Print the summary record (schema maceff_agentcad.gcode.summary/1)")
+    pg.add_argument("--time-source", choices=("auto", "m73", "estimate"), default="auto",
+                    help="Where layer times come from: the slicer's M73 lines, an estimate from the moves, "
+                         "or auto (M73 on a long enough print, else the estimate; default)")
+    pg.add_argument("--band-mm", type=float, default=None,
+                    help="Height of a layer-time band in mm (default: the height over 10, rounded up to 0.1)")
     pg.set_defaults(func=cmd_gcode_summary)
     pg = sub_gcode.add_parser("check", help="Compare a sliced file's settings with the [slice] intent; exit 1 on an error")
     pg.add_argument("file", help="Sliced file (.bgcode or plain G-code), or a PrusaSlicer project 3MF whose settings to check")

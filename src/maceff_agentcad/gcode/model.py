@@ -49,6 +49,8 @@ class Layer:
     index: int
     z: float
     height: Optional[float]
+    remaining_start: Optional[float] = None   # seconds the first M73 R in the layer said were left
+    time_est: float = 0.0                     # seconds the layer's moves take from their feedrates (no acceleration)
 
 
 @dataclass
@@ -60,6 +62,7 @@ class GCodeModel:
     final_retraction: float                   # a retraction at the end never primed again (<= 0)
     features_known: bool
     unknown_features: Dict[str, int] = field(default_factory=dict)
+    final_remaining: Optional[float] = None   # the last M73 R value, in seconds (None: the file has no M73 R)
 
     @property
     def filament_used(self) -> float:
@@ -97,6 +100,16 @@ def _arc_points(x0, y0, x1, y1, i, j, clockwise, max_seg=0.5):
     return [(cx + r * math.cos(a0 + sweep * k / n), cy + r * math.sin(a0 + sweep * k / n)) for k in range(1, n)] + [(x1, y1)]
 
 
+def _arc_length(x0, y0, x1, y1, i, j, clockwise):
+    cx, cy = x0 + i, y0 + j
+    sweep = math.atan2(y1 - cy, x1 - cx) - math.atan2(y0 - cy, x0 - cx)
+    if clockwise and sweep >= 0:
+        sweep -= 2 * math.pi
+    elif not clockwise and sweep <= 0:
+        sweep += 2 * math.pi
+    return abs(sweep) * math.hypot(i, j)
+
+
 def parse(text: str) -> GCodeModel:
     """The model of one sliced file's G-code text."""
     x = y = z = 0.0
@@ -119,12 +132,18 @@ def parse(text: str) -> GCodeModel:
     trailing_retraction = 0.0                 # retraction since the last positive extrusion
     retract_len = 0.0                          # firmware retraction length when declared by the file (G10/G11)
     unknown: Dict[str, int] = {}
+    feed = 0.0                                 # modal feedrate, mm/min
+    remaining: Optional[float] = None          # seconds left per the last M73 R
+    awaiting_rem = False                       # a layer begun and no M73 R seen yet: its start value is the first
     has_layer_comments = ";LAYER_CHANGE" in text   # then extrusion before the first one is priming, layer -1
 
     def start_layer(zv: Optional[float], h: Optional[float]) -> None:
-        nonlocal layer_idx, current
+        nonlocal layer_idx, current, awaiting_rem
+        if layers and awaiting_rem:                 # the last layer saw no M73 R: it carries the value before it
+            layers[-1].remaining_start = remaining
         layer_idx += 1
         layers.append(Layer(layer_idx, zv if zv is not None else z, h))
+        awaiting_rem = True
         current = None
 
     for raw in text.split("\n"):
@@ -173,6 +192,17 @@ def parse(text: str) -> GCodeModel:
                     if sid >= 0:
                         last_selected = sid
                     current = None
+        elif head == "M73":
+            words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
+            if "R" in words and "Q" not in words:           # normal mode (P R); silent mode is Q S
+                remaining = words["R"] * 60.0
+                if layers and awaiting_rem:
+                    layers[-1].remaining_start = remaining
+                    awaiting_rem = False
+        elif head == "G4":
+            words = dict((k, float(v)) for k, v in _WORD.findall(code[2:]))
+            if layers:
+                layers[-1].time_est += words.get("P", 0.0) / 1000.0 + words.get("S", 0.0)
         elif head == "G92":
             words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
             if "E" in words:
@@ -196,6 +226,14 @@ def parse(text: str) -> GCodeModel:
                 trailing_retraction = 0.0
             elif de < 0:
                 trailing_retraction += de
+            if "F" in words:
+                feed = words["F"]
+            if feed > 0 and layers and layer_idx >= 0:
+                if head in ("G2", "G3") and ("I" in words or "J" in words):
+                    dist = _arc_length(x, y, nx, ny, words.get("I", 0.0), words.get("J", 0.0), head == "G2")
+                else:
+                    dist = math.sqrt((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2)
+                layers[-1].time_est += (dist or abs(de)) / feed * 60.0
             z = nz
             moved = (nx, ny) != (x, y)
             if de > 0 and moved:
@@ -222,7 +260,9 @@ def parse(text: str) -> GCodeModel:
             elif moved:
                 current = None
             x, y = nx, ny
-    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown)
+    if layers and awaiting_rem:
+        layers[-1].remaining_start = remaining
+    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, remaining)
 
 
 _KNOWN = {
