@@ -94,7 +94,7 @@ The summary checks itself: its filament total is computed the way the slicer rep
 
 ## 4 Settings Against Intent
 
-`maceff_agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`; one or the other, and given both the command refuses) compares the slicer settings embedded in the file with the intended values, keyed by the slicer's own setting names. The intent is read as the slicer's target sees it (`maceff-agentcad-print-intent`): the neutral `[print]` table as the target maps it (each mapped setting's reason names the `[print]` key it came from), then the bare `[slice]` table when the target is the file's default, then `[slice.<target>]`. A native value that differs from a mapped one wins, and the command prints the `conflict:`; each `[print]` key the target has no setting for is printed as `not checked:` with the reason; a `[print]` value the target cannot use is refused with exit status 2. A violated value is an error and the command exits 1; findings are sentences that name the key, both values and the declared reason. `--json` prints each finding with its key, severity, found and intended values, reason, source and sentence, and also the rule (`slice_setting`), the layer that set the limit (the intent's source) and the usual fix. With `--json`, stdout carries only the findings (`[]` when no intent is declared), and the `conflict:` and `not checked:` lines and the no-intent listing go to stderr.
+`maceff_agentcad gcode check FILE --project DIR` (or `--intent FILE.toml`; one or the other, and given both the command refuses) compares the slicer settings embedded in the file with the intended values, keyed by the slicer's own setting names. The intent is read as the slicer's target sees it (`maceff-agentcad-print-intent`): the neutral `[print]` table as the target maps it then the bare `[slice]` table when the target is the file's default, then `[slice.<target>]`. A native value that differs from a mapped one wins, and the command prints the `conflict:`; each `[print]` key the target has no setting for is printed as `not checked:` with the reason; a `[print]` value the target cannot use is refused with exit status 2. A violated value is an error and the command exits 1; findings are sentences that name the key, both values, where the intent came from and the declared reason. Where it came from is the table that supplied the winning value: `job.toml [print] layer_height`, `job.toml [print] walls -> perimeters` (the neutral key and the setting it mapped to), `job.toml [slice]` or `job.toml [slice.prusaslicer]`; a later table that overrides an earlier one is the one named. `--json` prints each finding with its key, severity, found and intended values, reason, source (that same text) and sentence, and also the rule (`slice_setting`), the layer that set the limit (the same text as the source) and the usual fix. With `--json`, stdout carries only the findings (`[]` when no intent is declared), and the `conflict:` and `not checked:` lines and the no-intent listing go to stderr.
 
 With no print or slice intent the command prints the file's key settings and says there is nothing to check against. That is not a pass. Print-host credentials in an embedded configuration are never printed.
 
@@ -142,11 +142,26 @@ $ maceff_agentcad gcode supports fixtures/golden_pair/peg.bgcode
 no support touches a part
 $ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_intent.toml
 # exit 1
-ERROR: layer_height is 0.2 in the file; peg_intent.toml [slice] asks for 0.15
+ERROR: layer_height is 0.2 in the file; peg_intent.toml [print] layer_height asks for 0.15
 1 error(s)
 ```
 
-The file was sliced at 0.2 mm where 0.15 was intended: the error says which setting, both values and the likely cause. Next: re-slice from the project, and check again before it prints.
+The file was sliced at 0.2 mm where 0.15 was intended: the error says which setting, both values, which table of the intent file asked for it (`[print] layer_height` here, not `[slice]`) and the likely cause. Next: re-slice from the project, and check again before it prints.
+
+An intent file that mixes the three tables names the table that won for each key:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_mixed_intent.toml
+# exit 1
+conflict: layer_height: [print] maps to '0.15', the native table says 0.2 (native kept)
+ok: layer_height = 0.2, as peg_mixed_intent.toml [slice] asks.
+ok: perimeters = 6, as peg_mixed_intent.toml [print] walls -> perimeters asks.
+ok: brim_width = 5, as peg_mixed_intent.toml [slice.prusaslicer] asks.
+ERROR: fill_density is 80% in the file; peg_mixed_intent.toml [slice.prusaslicer] asks for 40%
+```
+
+`layer_height` and `brim_width` are each asked for twice; the later table wins and the line names it (the bare `[slice]` over `[print]`, `[slice.prusaslicer]` over `[slice]`). Next: if the winner is not the table you meant, delete the other entry.
 
 The same slice written in both formats compares equal, the plain one gzipped:
 
