@@ -536,13 +536,42 @@ def _is_help_word(word: str) -> bool:
     return bool(HELP_RX.fullmatch(word))
 
 
+def _payload_of(ws):
+    """The command line a shell command carries as one word (sh -c 'LINE', eval LINE, trap 'LINE' SIG), else None."""
+    i = _command_index(ws)
+    if i is None:
+        return None
+    base, rest = ws[i].rsplit("/", 1)[-1], ws[i + 1:]
+    if base == "eval":
+        return " ".join(rest)
+    if base == "trap":
+        rest = rest[1:] if rest[:1] == ["--"] else rest
+        return rest[0] if rest else None
+    if base in _SHELLS:
+        j = 0
+        while j < len(rest) and rest[j].startswith(("-", "+")):
+            a = rest[j]
+            if not a.startswith("--") and "c" in a:
+                return rest[j + 1] if j + 1 < len(rest) else None
+            j += 2 if a in _SHELL_VALUE_OPTS else 1
+    return None
+
+
+def _asks_for_help(ws):
+    """A command asks for help by a word of its own, or by being a shell whose payload is only help."""
+    if any(_is_help_word(w) for w in ws):
+        return True
+    payload = _payload_of(ws)
+    return payload is not None and not runs_of(payload)
+
+
 def runs_of(command: str):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
     A command asks for help when one of its own words is --help (or a prefix of it from --h up) or a cluster starting -h (see _is_help_word).
     Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
-    real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
+    real = [c for c in cmds if not _asks_for_help(c)]
     if len(real) == len(cmds):
         return [command]
     return [" ".join(c) for c in real]
@@ -565,6 +594,7 @@ _WRAPPERS = {"env": ({"-u", "-C", "-S", "--unset", "--chdir"}, 0),
              "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0),
              "taskset": (set(), 1), "chrt": (set(), 1)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+_SHELL_VALUE_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}      # options taking a separate value
 _OLD_NAMES = {"agentcad", "maceff_agentcad", "maceff_agentcad.cli"}
 _OLD_TOKEN = re.compile(r"(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])")
 _POLICY_READS = {"list", "navigate", "read"}
@@ -611,13 +641,31 @@ _READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "ta
             "pip", "pip3", "git", "stat", "file", "diff", "tree"}
 
 
+_GIT_EXEC_FLAGS = {"foreach", "-x", "--exec", "run", "--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
+                   "--commit-filter", "--parent-filter", "--tag-name-filter", "--exec-path"}
+_RAW_TOKEN_GROUP = re.compile(r"(?:\$\(|`)[^`)]*?" + _OLD_TOKEN.pattern + r"(?!\s+policy\s+(?:list|navigate|read)\b)")
+
+
+def _reader_runs_token(base, rest):
+    """True when a reader's arguments carry a call: a $( ) or backtick group holding the token, a pager's |LINE,
+    or, for git, a shell line (an alias starting with !, the line after foreach, -x, --exec, run or a filter)."""
+    for k, w in enumerate(rest):
+        if not _OLD_TOKEN.search(w):
+            continue
+        if _RAW_TOKEN_GROUP.search(w) or re.match(r"\s*[|!]", w):
+            return True
+        if base == "git" and (re.search(r"=\s*!", w) or any(x in _GIT_EXEC_FLAGS for x in rest[:k])):
+            return True
+    return False
+
+
 def _words_name_new(ws):
     """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
     executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
     assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
     i = _command_index(ws)
     if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
-        return False
+        return _reader_runs_token(ws[i].rsplit("/", 1)[-1], ws[i + 1:])
     for j, w in enumerate(ws):
         for m in _OLD_TOKEN.finditer(w):
             tail = w[m.end():].split() or ws[j + 1:]
@@ -634,13 +682,9 @@ def _words_call_old_name(ws, depth=0):
     rest = ws[i + 1:]
     if base == "eval":
         return calls_old_name(" ".join(rest), depth + 1)
-    if base in _SHELLS:
-        for j, a in enumerate(rest):
-            if not a.startswith("-"):
-                break
-            if not a.startswith("--") and "c" in a:
-                return j + 1 < len(rest) and calls_old_name(rest[j + 1], depth + 1)
-        return False
+    if base in _SHELLS or base == "trap":
+        payload = _payload_of(ws)
+        return payload is not None and calls_old_name(payload, depth + 1)
     if re.fullmatch(r"python[\d.]*", base):
         for j, a in enumerate(rest):
             if _OLD_TOKEN.search(a):

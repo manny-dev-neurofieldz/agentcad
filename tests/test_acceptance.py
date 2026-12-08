@@ -935,6 +935,49 @@ def test_the_new_module_token_is_allowed_as_policy_reads_paths_and_patterns(cmd,
     assert not _shipped_old_name(cmd, tmp_path), cmd
 
 
+# ---- the review of the old-name hardening: readers that run, quoted help, more shell forms
+
+@pytest.mark.parametrize("cmd", [
+    "git -c alias.x='!maceff_agentcad session start p' x", "git submodule foreach 'maceff_agentcad info'",
+    'grep foo "$(maceff_agentcad info)"', 'cat "$(maceff_agentcad info)"', 'less "|maceff_agentcad info"',
+    "git rebase -x 'maceff_agentcad info' main", "git filter-branch --tree-filter 'maceff_agentcad info' HEAD"])
+def test_a_reader_cannot_carry_a_call_in_its_arguments(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rn maceff_agentcad src", "ls src/maceff_agentcad/", "git log -- src/maceff_agentcad",
+    'grep foo "$(maceff_agentcad policy list)"', "git grep maceff_agentcad -- src", "git log -S maceff_agentcad"])
+def test_a_reader_with_the_token_as_a_path_or_pattern_still_passes(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    'bash -o pipefail -c "agentcad info"', "bash +o pipefail -c 'agentcad info'", "trap 'agentcad info' EXIT",
+    "trap -- 'agentcad info' EXIT", "source <(agentcad info)", ". <(agentcad info)",
+    'bash -o pipefail -c "maceff_agentcad info"'])
+def test_more_shell_forms_that_call_the_old_name(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", ["trap 'echo bye' EXIT", 'bash -o pipefail -c "maceff-agentcad info"'])
+def test_those_shell_forms_without_the_old_name_pass(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd,ran", [
+    ('bash -c "maceff_agentcad render p.scad --help"', False), ("sh -c 'maceff_agentcad render p.scad -h'", False),
+    ('eval "maceff_agentcad render p.scad --help"', False), ('bash -lc "maceff_agentcad render p.scad"', True),
+    ("bash -c \"maceff_agentcad render p.scad --note 'see --help'\"", True),
+    ('bash -c "maceff_agentcad render --help; maceff_agentcad render p.scad"', True)])
+def test_help_inside_a_quoted_payload_is_help(cmd, ran, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert (acceptance.judge_case(case, out) == []) == ran, cmd
+    assert acceptance.is_help(cmd) == (not ran), cmd
+
+
 def _patched_tool(tmp_path, fake, jobs, ncases, first_fails=True):
     """The tool run as a child whose first Popen raises as a failing child hook does."""
     toml = tmp_path / "many.toml"
