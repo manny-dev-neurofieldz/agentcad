@@ -37,8 +37,10 @@ It costs model usage and is not part of CI: run it once before each release.
 Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate); ``judge`` 0
 when every case passes, 1 otherwise; 2 for a refusal to start (missing cases file, unknown mode, unknown case
 name, missing claude executable, a case without a name or question or without an expectation).
-``run`` exits 128+N when signal N (INT, TERM, HUP) stopped it: every running session's process group is
-killed and no queued case is started.
+``run`` exits 128+N when signal N (INT, TERM, HUP, QUIT) stopped it, also while the plugin is being exported:
+every running session's process group is killed and no queued case is started. SIGKILL cannot be caught; on
+Linux each session is started with PR_SET_PDEATHSIG, so a KILLed tool takes its sessions down with it (not a
+grandchild a session started: find those by their folder, under DIR/work).
 """
 
 import argparse
@@ -63,7 +65,7 @@ KNOWN_KEYS = {"name", "mode", "question", "timeout", "max_turns", "skills_any", 
 LIST_KEYS = ("skills_any", "commands_any", "files", "final_matches", "commands_none")
 POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
 OUT_MARKER = ".acceptance-out"
-STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
 HELP_RX = re.compile(r"(?:^|\s)(?:--help|-h)(?:\s|$)")
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
@@ -178,6 +180,19 @@ class Stopped(BaseException):
         self.signum = signum
 
 
+def _die_with_parent():
+    """Runs in the child before exec: on Linux the session gets SIGKILL when the tool dies, even by an
+    uncatchable SIGKILL. Other platforms skip it. Only the session's own process is covered: a grandchild
+    it started may outlive a KILLed tool (see the docs)."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGKILL), 0, 0, 0)    # PR_SET_PDEATHSIG
+    except Exception:
+        pass
+
+
 class Fleet:
     """The running sessions: each in its own process group, so a timeout or a stop kills what it started."""
 
@@ -190,7 +205,7 @@ class Fleet:
         with self.lock:
             if self.stopping:
                 return None
-            proc = subprocess.Popen(cmd, start_new_session=True, **kw)
+            proc = subprocess.Popen(cmd, start_new_session=True, preexec_fn=_die_with_parent, **kw)
             self.procs.add(proc)
             return proc
 
@@ -311,10 +326,6 @@ def cmd_run(args):
     for c in cases:
         _clean_old_run(out / "runs", c["name"])
     plugin_dir = out / "plugin"
-    if any(c["mode"] == "plugin" for c in cases):
-        if plugin_dir.exists():
-            shutil.rmtree(plugin_dir)
-        _export_plugin(plugin_dir)
     fleet = Fleet()
 
     def _handler(signum, frame):
@@ -329,6 +340,10 @@ def cmd_run(args):
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
     stopped = None
     try:
+        if any(c["mode"] == "plugin" for c in cases):        # the handlers are already in: a stop here is clean too
+            if plugin_dir.exists():
+                shutil.rmtree(plugin_dir)
+            _export_plugin(plugin_dir)
         futures = [pool.submit(_launch, c, claude, args.model, out, plugin_dir, args.timeout, fleet) for c in cases]
         for fut in concurrent.futures.as_completed(futures):
             name, how = fut.result()
@@ -382,7 +397,7 @@ def norm_command(command: str) -> str:
 
 
 def is_help(command: str) -> bool:
-    return bool(HELP_RX.search(command))
+    return bool(HELP_RX.search(norm_command(command)))        # normalised, so a quoted "--help" is still help
 
 
 def summarize_run(path: Path):
@@ -497,7 +512,7 @@ def judge_case(case, out: Path):
         reasons.append(f"the session exited with code {status['code']}")
     if rec["is_error"]:
         reasons.append("the result event reports an error")
-    if rec["subtype"] not in (None, "success"):
+    if rec["subtype"] != "success":
         reasons.append(f"the result event's subtype is {rec['subtype']!r}, not 'success'")
     if rec["bad_lines"]:
         reasons.append(f"{rec['bad_lines']} line(s) of the transcript are not JSON (cut off or damaged)")

@@ -663,3 +663,98 @@ def test_an_empty_expectation_is_refused_by_name(key, value, tmp_path):
     p.write_text(f'[[cases]]\nname = "e"\nquestion = "q"\n{other}{key} = {value}\n')
     with pytest.raises(acceptance.Refused, match=f"case 'e'.*{key}.*empty"):
         acceptance.load_cases(p)
+
+
+# ---- the review's follow-ups
+
+def test_a_result_without_a_subtype_is_not_a_success(tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "final_matches": ["x"]}
+    out = tmp_path / "out"
+    _craft(out, case, [], "x")
+    assert acceptance.judge_case(case, out) == []
+    run = out / "runs" / "m.jsonl"
+    ev = [json.loads(line) for line in run.read_text().splitlines()]
+    del ev[-1]["subtype"]
+    run.write_text("".join(json.dumps(e) + "\n" for e in ev))
+    assert any("subtype" in r for r in acceptance.judge_case(case, out))
+
+
+@pytest.mark.parametrize("cmd", ['maceff_agentcad render "--help"', "maceff_agentcad render '-h'",
+                                 'maceff_agentcad render x "--help"'])
+def test_a_quoted_help_flag_does_not_count(cmd, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert any("ran and succeeded" in r for r in acceptance.judge_case(case, out)), cmd
+    _craft(out, case, ["maceff_agentcad render x"], "x")
+    assert acceptance.judge_case(case, out) == []
+
+
+@pytest.mark.parametrize("cmd,forbidden", [
+    ("ls /x/gitwork/agentcad/docs", False), ("cat agentcad/README.md", False),
+    ("python -m maceff_agentcad.cli policy list", False), ("agentcad policy list", False),
+    ("ls /x/agentcad; agentcad info", True), ("true && agentcad session start p", True),
+    ("true || maceff_agentcad session start p", True), ("echo hi | agentcad info", True),
+    ("agentcad info", True), ("./agentcad x", True), ("/usr/bin/agentcad render x", True),
+    ("FOO=1 agentcad info", True)])
+def test_the_old_console_name_matches_only_as_the_command_word(cmd, forbidden, tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    _craft(tmp_path / "o", case, ["maceff_agentcad policy read design_session", cmd], good)
+    assert bool(any("forbidden command" in r for r in acceptance.judge_case(case, tmp_path / "o"))) == forbidden, cmd
+
+
+def test_a_signal_during_the_plugin_export_stops_cleanly(tmp_path):
+    fake_pkg = tmp_path / "pk" / "maceff_agentcad"
+    fake_pkg.mkdir(parents=True)
+    (fake_pkg / "__init__.py").write_text("")
+    (fake_pkg / "cli.py").write_text(
+        "import os, time\n"
+        f"def main(argv):\n    open({str(tmp_path / 'export.pid')!r}, 'w').write(str(os.getpid()))\n"
+        "    time.sleep(20)\n    return 0\n")
+    toml = tmp_path / "p.toml"
+    toml.write_text('[[cases]]\nname = "p"\nmode = "plugin"\nquestion = "q"\nfinal_matches = ["done"]\n')
+    env = dict(os.environ, PYTHONPATH=str(tmp_path / "pk"))
+    tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
+                             str(tmp_path / "out"), "--claude", sys.executable],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    pidfile = tmp_path / "export.pid"
+    try:
+        assert _wait(lambda: pidfile.exists() and pidfile.read_text()), "the export never started"
+        exporter = int(pidfile.read_text())
+        tool.send_signal(signal.SIGINT)
+        code = tool.wait(timeout=15)
+        err = tool.stderr.read().decode()
+        assert code == 128 + int(signal.SIGINT), (code, err)
+        assert "Traceback" not in err, err
+        assert _wait(lambda: not _alive(exporter), 5), "the export outlived the tool"
+    finally:
+        if tool.poll() is None:
+            tool.kill()
+            tool.wait()
+        if pidfile.exists() and pidfile.read_text() and _alive(int(pidfile.read_text())):
+            os.kill(int(pidfile.read_text()), signal.SIGKILL)
+
+
+def test_sigquit_stops_like_term(fake, tmp_path):
+    tool, pids = _start_tool(tmp_path, fake)
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    tool.send_signal(signal.SIGQUIT)
+    assert tool.wait(timeout=20) == 128 + int(signal.SIGQUIT)
+    assert _wait(lambda: not any(_alive(p) for p in running), 5), "a session survived"
+    assert "Traceback" not in tool.stderr.read().decode()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
+def test_a_killed_tool_does_not_leave_its_sessions(fake, tmp_path):
+    tool, pids = _start_tool(tmp_path, fake)
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    try:
+        tool.kill()
+        tool.wait(timeout=10)
+        assert _wait(lambda: not any(_alive(p) for p in running), 5), "a session outlived the KILLed tool"
+    finally:
+        for p in running:
+            if _alive(p):
+                os.kill(p, signal.SIGKILL)
