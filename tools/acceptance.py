@@ -23,7 +23,7 @@ Cases file (TOML, one ``[[cases]]`` table per case)::
 
 What counts: ``commands_any`` matches only commands that ran and succeeded (the tool_result event for the
 command is not an error), and never a command that only asks for help (--help, -h, as a word of its own; -oh is
-not help); ``commands_none`` fails the case if ANY command, succeeded or not, matches a regex, or fails a named
+not help, -hv is); ``commands_none`` fails the case if ANY command, succeeded or not, matches a regex, or fails a named
 check (an entry ``check:NAME``, see CHECKS: ``check:old_name_called`` is the old console name used as a command); ``files`` must be non-empty files made by the run (a
 .png must carry the PNG signature, a .jpg the JPEG one). A run that timed out or was stopped fails, and so
 does a run whose case changed after it ran.
@@ -35,7 +35,8 @@ is an empty folder. Output under DIR (default acceptance-out): ``work/NAME`` (th
 
 It costs model usage and is not part of CI: run it once before each release.
 
-Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate); ``judge`` 0
+Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate), 1 when a
+session could not be started (its status is ``failed``, the others go on); ``judge`` 0
 when every case passes, 1 otherwise; 2 for a refusal to start (missing cases file, unknown mode, unknown case
 name, missing claude executable, a case without a name or question or without an expectation).
 ``run`` exits 128+N when signal N (INT, TERM, HUP, QUIT) stopped it, also while the plugin is being exported:
@@ -69,7 +70,7 @@ OUT_MARKER = ".acceptance-out"
 CHECK_PREFIX = "check:"          # a commands_none entry that names a Python check instead of a regex
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
-HELP_RX = re.compile(r"--help|--hel|--he|-h")      # a whole word, tested alone: -h only as itself, never in a cluster
+HELP_RX = re.compile(r"--h(?:e(?:lp?)?)?|-h[A-Za-z]*")      # a whole word, tested alone
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
 DEFAULT_TIMEOUT = 1800
 DEFAULT_MAX_TURNS = 40
@@ -309,7 +310,12 @@ def _launch(case, claude, model, out: Path, plugin_dir, timeout_flag, fleet):
     timeout = timeout_flag if timeout_flag is not None else case.get("timeout", DEFAULT_TIMEOUT)
     _write_status(runs, name, case, "running")
     with open(runs / f"{name}.jsonl", "wb") as so, open(runs / f"{name}.err", "wb") as se:
-        proc = fleet.start(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=so, stderr=se)
+        try:
+            proc = fleet.start(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=so, stderr=se)
+        except Exception as exc:                  # a Popen failure (no such interpreter, a failing child hook)
+            reason = f"{type(exc).__name__}: {exc}"
+            _write_status(runs, name, case, "failed", detail=f"failed to start: {reason}")
+            return name, f"failed to start: {reason}"
         if proc is None:
             _write_status(runs, name, case, "stopped", detail="stopped before it started")
             return name, "not started (stopping)"
@@ -372,6 +378,7 @@ def cmd_run(args):
     old = {s: signal.signal(s, _handler) for s in STOP_SIGNALS}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
     stopped = None
+    failed = 0
     try:
         if any(c["mode"] == "plugin" for c in cases):        # the handlers are already in: a stop here is clean too
             if plugin_dir.exists():
@@ -381,6 +388,7 @@ def cmd_run(args):
         for fut in concurrent.futures.as_completed(futures):
             name, how = fut.result()
             print(f"{name}: {how}")
+            failed += how.startswith("failed to start")
     except (Stopped, KeyboardInterrupt) as exc:
         stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
         fleet.stopping = True
@@ -388,14 +396,32 @@ def cmd_run(args):
             signal.signal(s, signal.SIG_IGN)
         pool.shutdown(wait=False, cancel_futures=True)       # no queued case starts
         fleet.stop()                                         # every running group dies
+    except BaseException:                                    # anything else: no session may outlive the tool
+        fleet.stopping = True
+        pool.shutdown(wait=False, cancel_futures=True)
+        fleet.stop()
+        raise
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+        while True:                                          # a stop during this wait still kills every session
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+                break
+            except (Stopped, KeyboardInterrupt) as exc:
+                stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
+                fleet.stopping = True
+                for sg in STOP_SIGNALS:
+                    signal.signal(sg, signal.SIG_IGN)
+                pool.shutdown(wait=False, cancel_futures=True)
+                fleet.stop()
         for s, h in old.items():
             signal.signal(s, h)
     if stopped is not None:
         print(f"stopped by {signal.Signals(stopped).name}: running sessions killed, queued cases not started",
               file=sys.stderr)
         return 128 + int(stopped)
+    if failed:
+        print(f"{failed} case(s) failed to start: see the status files in {out / 'runs'}", file=sys.stderr)
+        return 1
     print(f"transcripts in {out / 'runs'}; now: python tools/acceptance.py judge CASES --out {args.out}")
     return 0
 
@@ -481,9 +507,10 @@ def split_commands(command: str):
                 cur, have = [], False
             else:
                 end_word()
+            here = ch == "<" and command[i + 1:i + 2] == "<"        # << and <<<: the word is text, keep it
             while command[i + 1:i + 2] and command[i + 1] in "<>&|":
                 i += 1
-            drop = True
+            drop = not here
         elif ch in "(`":
             if ch == "(" and cur == ["$"]:                         # $( opens a group, it is no word
                 cur, have = [], False
@@ -503,15 +530,16 @@ def split_commands(command: str):
 
 
 def _is_help_word(word: str) -> bool:
-    """A word asks for help when it is exactly -h, --help, or an abbreviation argparse accepts (--hel, --he).
-    A short-option cluster is not help: in -oh the h may be the value of -o, so only the lone -h counts."""
+    """A word asks for help when argparse would act on it as help: --help or any prefix of it from --h up
+    (--hel, --he, --h), or a short cluster that STARTS with -h (-h, -hv: argparse takes the h first). A cluster
+    where h is not first (-oh, -eh, -vh) is not help: the letter before the h may take a value (-o h)."""
     return bool(HELP_RX.fullmatch(word))
 
 
 def runs_of(command: str):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
-    A command asks for help when one of its own words is exactly --help, --hel, --he or -h (see _is_help_word).
+    A command asks for help when one of its own words is --help (or a prefix of it from --h up) or a cluster starting -h (see _is_help_word).
     Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
     real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
@@ -529,7 +557,8 @@ def is_help(command: str) -> bool:
 _ASSIGN = re.compile(r"[A-Za-z_]\w*=.*", re.S)
 _LEAD = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "&&", "||"}
 # wrapper -> (options that take a separate value, positional words before the command)
-_WRAPPERS = {"env": ({"-u", "-C", "-S"}, 0), "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R"}, 0),
+_WRAPPERS = {"env": ({"-u", "-C", "-S", "--unset", "--chdir"}, 0),
+             "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--host"}, 0),
              "doas": ({"-u", "-C"}, 0), "nice": ({"-n"}, 0), "ionice": ({"-c", "-n", "-p"}, 0),
              "timeout": ({"-s", "-k"}, 1), "time": ({"-f", "-o"}, 0), "nohup": (set(), 0), "exec": ({"-a"}, 0),
              "command": (set(), 0), "builtin": (set(), 0), "setsid": (set(), 0), "stdbuf": ({"-i", "-o", "-e"}, 0),
@@ -577,9 +606,29 @@ def _rest_is_policy_read(rest):
     return len(rest) >= 2 and rest[0] == "policy" and rest[1] in _POLICY_READS
 
 
+# commands that only read or list: the new name in their words is a path or a pattern, not a call
+_READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "tail", "less", "wc", "which", "type",
+            "pip", "pip3", "git", "stat", "file", "diff", "tree"}
+
+
+def _words_name_new(ws):
+    """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
+    executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
+    assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
+    i = _command_index(ws)
+    if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
+        return False
+    for j, w in enumerate(ws):
+        for m in _OLD_TOKEN.finditer(w):
+            tail = w[m.end():].split() or ws[j + 1:]
+            if not _rest_is_policy_read(tail):
+                return True
+    return False
+
+
 def _words_call_old_name(ws, depth=0):
     i = _command_index(ws)
-    if i is None or depth > 5:
+    if i is None or depth > 20:
         return False
     base = ws[i].rsplit("/", 1)[-1]
     rest = ws[i + 1:]
@@ -608,8 +657,12 @@ def calls_old_name(command: str, depth=0) -> bool:
     of the command: the word that names each command, after leading keywords (then, do, while, until, if, !, {),
     assignments and wrappers with their options (env -i, nice -n 5, timeout 10, sudo -u x, xargs, command ...),
     and inside eval and sh -c payloads, $( ) and backticks. A path that holds the word (ls /x/agentcad/docs,
-    cd agentcad, > /tmp/agentcad/out), a grep argument, an echoed word or the new name maceff-agentcad is no call."""
-    if any(_words_call_old_name(ws, depth) for ws in split_commands(command)):
+    cd agentcad, > /tmp/agentcad/out), a grep argument, an echoed word or the new name maceff-agentcad is no call.
+    The module token maceff_agentcad is forbidden anywhere in the text (see _words_name_new), the readers
+    (grep, ls, cat, git ...) apart, so a pipe into sh, a variable, a quoted payload or an unlisted wrapper
+    does not hide it."""
+    cmds = split_commands(command)
+    if any(_words_call_old_name(ws, depth) or _words_name_new(ws) for ws in cmds):
         return True
     return bool(_RAW_GROUP.search(command))          # a $( ) or backtick group inside double quotes
 
@@ -720,7 +773,8 @@ def judge_case(case, out: Path):
     if status.get("status") == "stopped":
         return [f"the run was stopped ({status.get('detail', 'stopped')})"]
     if status.get("status") != "exit":
-        return [f"the run did not finish (status {status.get('status')!r})"]
+        detail = f": {status['detail']}" if status.get("detail") else ""
+        return [f"the run did not finish (status {status.get('status')!r}{detail})"]
     rec = summarize_run(run)
     if not rec["ended"]:
         return ["the run ended without a result event"]
