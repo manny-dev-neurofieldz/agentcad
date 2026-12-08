@@ -159,6 +159,7 @@ $ maceff_agentcad compare plate.step plate.step -D pitch=3
 - A loop cap limits the overlays, never the gate: `maceff_agentcad compare ... --max-loops N` says when it applied.
 - The point-to-triangle number is the geometry and the vertex number carries the facet spacing: `maceff_agentcad compare` prints both; a source compared with a differently faceted copy of itself shows the gap between them, and `deviation_surface` in `compare.json` is the one to quote.
 - The deviation's floor is the sampling: `maceff_agentcad compare` of a source against itself reads near that floor, which is the smallest difference the number can show.
+- The cost grows with the faces and the surface triangles, not with the part's size: `maceff_agentcad compare` of two STEP files of 676 faces (about 65 thousand triangles each) peaks near 0.8 GB and takes about 15 s; the point-to-triangle step works in batches and by triangle size, and tests/test_compare_memory.py bounds its memory on a surface of tiny triangles beside large ones. Before comparing a part of many hundreds of faces, time `maceff_agentcad compare` on it with `ulimit -v` set and read the peak resident size, not the address space.
 - `-D` reaches only a candidate that is a program: `maceff_agentcad compare` names it on stderr as ignored for a STEP or STL candidate.
 
 ## 8 Integration with Other Policies
