@@ -264,6 +264,20 @@ def test_each_of_three_tables_wins_for_its_own_key_and_the_winner_is_named(tmp_p
     assert sources["perimeters"]["overridden"] == []
 
 
+def test_a_table_that_states_the_same_value_did_not_lose(tmp_path):
+    """`overridden` names only the earlier tables whose value LOST: an equal value in two tables is no override
+    (and, as before, no conflict line)."""
+    text = ('[print]\nlayer_height = 0.2\n'
+            '[slice]\nlayer_height = 0.2\nbrim_width = 3\n'
+            '[slice.prusaslicer]\nbrim_width = 3.0\n')
+    by = _check_json(tmp_path, text)
+    assert by["layer_height"]["source"] == "job.toml [slice]"
+    assert by["layer_height"]["overridden"] == []
+    assert by["brim_width"]["overridden"] == [], "3 and 3.0 are the same value"
+    _, _, conflicts, sources = check.intent_for(tmp_path / "job.toml")
+    assert sources["layer_height"]["overridden"] == [] and conflicts == []
+
+
 def test_the_peg_slice_names_the_print_key_its_intent_came_from(tmp_path):
     import gzip
     from pathlib import Path

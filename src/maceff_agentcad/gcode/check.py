@@ -153,16 +153,24 @@ def intent_for(path: Union[str, Path], target_name: str = READER_TARGET
                 pass
     settings, conflicts = targets.layer_native(mapped, native)
     sources: Dict[str, Dict[str, Any]] = {}
+    def _value(v):                                        # the compared value; None for a range-only check
+        v = v.get("value") if isinstance(v, dict) else v
+        return None if v is None else targets.canonical(v).strip()
+
     for key in settings:
         tables = []                                       # earliest table first; the last one wins
         if key in mapped:
             neutral_key = origin.get(key, key)
-            tables.append(f"[print] {neutral_key}" if neutral_key == key else f"[print] {neutral_key} -> {key}")
+            tables.append((f"[print] {neutral_key}" if neutral_key == key else f"[print] {neutral_key} -> {key}",
+                           mapped[key]))
         if use_bare and key in bare:
-            tables.append("[slice]")
+            tables.append(("[slice]", bare[key]))
         if key in own:
-            tables.append(f"[slice.{target_name}]")
-        sources[key] = {"from": tables[-1], "overridden": tables[:-1]}
+            tables.append((f"[slice.{target_name}]", own[key]))
+        won = _value(tables[-1][1])
+        # a table lost only when its value differs from the winner's, by the comparison the conflict lines use
+        lost = [label for label, v in tables[:-1] if _value(v) is not None and _value(v) != won]
+        sources[key] = {"from": tables[-1][0], "overridden": lost}
     return settings, notes, conflicts, sources
 
 
