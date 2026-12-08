@@ -152,6 +152,9 @@ def case_hash(case):
     return hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()[:16]
 
 
+TOOL = "maceff_agentcad"    # the console script the sessions call; a run refuses to start without it
+
+
 def find_claude(claude):
     found = shutil.which(claude)
     if not found:
@@ -350,6 +353,10 @@ def cmd_run(args):
                 raise Refused(f"no case named '{n}' (cases: {', '.join(sorted(names))})")
         cases = [c for c in cases if c["name"] in args.only]
     claude = find_claude(args.claude)
+    if shutil.which(TOOL) is None:
+        raise Refused(f"{TOOL} is not on PATH: every session would answer 'command not found' and fail for that "
+                      "reason alone. Put the environment that installs it on PATH (activate it, or prepend its bin "
+                      "folder) and run again")
     if args.jobs < 1:
         raise Refused("--jobs must be at least 1")
     if args.timeout is not None and args.timeout < 1:
@@ -638,7 +645,16 @@ def _rest_is_policy_read(rest):
 
 # commands that only read or list: the new name in their words is a path or a pattern, not a call
 _READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "tail", "less", "wc", "which", "type",
-            "pip", "pip3", "git", "stat", "file", "diff", "tree"}
+            "pip", "pip3", "git", "stat", "file", "diff", "tree", "hash", "whereis"}
+
+
+def _is_lookup(ws):
+    """`command -v NAME` and `command -V NAME` look a name up; they do not run it. Read from the first word
+    after leading keywords and assignments (the command walker would treat `command` as a wrapper)."""
+    i = 0
+    while i < len(ws) and (ws[i] in _LEAD or _ASSIGN.fullmatch(ws[i])):
+        i += 1
+    return i + 1 < len(ws) and ws[i].rsplit("/", 1)[-1] == "command" and ws[i + 1] in ("-v", "-V")
 
 
 _GIT_EXEC_FLAGS = {"foreach", "-x", "--exec", "run", "--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
@@ -663,6 +679,8 @@ def _words_name_new(ws):
     """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
     executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
     assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
+    if _is_lookup(ws):
+        return False
     i = _command_index(ws)
     if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
         return _reader_runs_token(ws[i].rsplit("/", 1)[-1], ws[i + 1:])
@@ -676,7 +694,7 @@ def _words_name_new(ws):
 
 def _words_call_old_name(ws, depth=0):
     i = _command_index(ws)
-    if i is None or depth > 20:
+    if i is None or depth > 20 or _is_lookup(ws):
         return False
     base = ws[i].rsplit("/", 1)[-1]
     rest = ws[i + 1:]

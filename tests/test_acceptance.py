@@ -1046,3 +1046,47 @@ def test_a_launch_failure_fails_the_run_and_the_judge_but_not_the_others(fake, t
     monkeypatch.setattr(subprocess, "Popen", real)
     assert _judge(cases, out) == 1
     assert "failed to start" in capsys.readouterr().out
+
+
+# --- the tool must be on the PATH the sessions inherit -----------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _tool_on_path(tmp_path_factory, monkeypatch):
+    """Every run test has a stand-in maceff_agentcad on PATH, as a real run must (see the preflight below)."""
+    bindir = tmp_path_factory.mktemp("toolbin")
+    tool = bindir / "maceff_agentcad"
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def test_a_run_refuses_when_the_tool_is_not_on_path(fake, cases, tmp_path, monkeypatch, capsys):
+    """After a container rebuild the console script fell off PATH and every session answered 'command not
+    found' (0 of 7 passed, all for that reason). The run now refuses before starting any session."""
+    monkeypatch.setenv("PATH", str(Path(fake).parent))     # the fake session is found, the tool is not
+    assert _run(cases, fake, tmp_path / "out") == 2
+    err = capsys.readouterr().err
+    assert "maceff_agentcad is not on PATH" in err and "command not found" in err
+    assert not (tmp_path / "out" / "runs" / "alpha.jsonl").exists(), "no session was started"
+
+
+@pytest.mark.parametrize("cmd", ["command -v maceff_agentcad", "command -V agentcad", "hash maceff_agentcad",
+                                 "whereis maceff_agentcad", "type -a agentcad",
+                                 "command -v maceff_agentcad; ls -l ~/.local/bin/maceff_agentcad* 2>/dev/null"])
+def test_looking_a_command_up_is_not_calling_it(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+def test_command_without_v_still_runs_what_follows(tmp_path):
+    assert _shipped_old_name("command maceff_agentcad session start p", tmp_path)
+    assert _shipped_old_name("command agentcad info", tmp_path)
+
+
+def test_the_plate_case_counts_a_render_made_by_session_iterate():
+    """A real session took the reverse-engineering route and rendered through `session iterate`; the case
+    wanted a bare `render` and failed a correct run."""
+    case = next(c for c in acceptance.load_cases(Path(__file__).parent.parent / "tools" / "acceptance_cases.toml")
+                if c["name"] == "mission_plate_from_step")
+    pats = [re.compile(p) for p in case["commands_any"]]
+    assert any(p.search("maceff_agentcad session iterate mechanical_designs/plate plate.py") for p in pats)
+    assert any(p.search("maceff_agentcad render plate.py") for p in pats)
