@@ -32,6 +32,7 @@ A design rule means nothing without the machine it is for: a wall that prints on
 
 **4 Printers from a Sliced File**
 - Which settings of a sliced file describe its printer?
+- Which registry fields does `gcode check` compare with the file's `M862` lines, and what does an unset one mean?
 
 **5 Recipes**
 - How are the known printers listed?
@@ -77,11 +78,26 @@ build_volume = [360, 360, 360]
 nozzle_mm = 0.6
 ```
 
+Three optional keys say what the printer's firmware is told about; `gcode check` compares them with the sliced file's `M862` lines (`maceff-agentcad-gcode`, section 13):
+
+```
+[printers.mk4]
+label = "Original Prusa MK4"
+process = "fdm"
+build_volume = [250, 210, 220]
+nozzle_mm = 0.4
+nozzle_hardened = true       # a hardened nozzle is fitted: abrasive filament (A1) is fine
+nozzle_high_flow = false     # a standard nozzle: a file written for a high-flow one (F1) is an error
+model = "MK4"                # the name the slicer writes in M862.3; a file's MK4IS matches by prefix
+```
+
+Left out, `nozzle_hardened` and `nozzle_high_flow` are unknown, and `gcode check` says `not checked` for them instead of guessing; `model` defaults to the printer's name. A value that is not `true` or `false` is reported like any malformed table key. The built-in MK4 does not claim a hardened or high-flow nozzle either way: people swap them.
+
 A table with an unknown process or a malformed build volume is reported on stderr, naming the table and the key, and skipped; the rest of the registry still loads.
 
 ## 4 Printers from a Sliced File
 
-A slicer's printer configuration describes a printer too: the bed from `bed_shape` (its corner points), the height from `max_print_height`, the nozzle from `nozzle_diameter`. A sliced file carries all three in its embedded configuration, so the printer a file was sliced for can be compared with the one the part was judged against.
+A slicer's printer configuration describes a printer too: the bed from `bed_shape` (its corner points), the height from `max_print_height`, the nozzle from `nozzle_diameter`. A sliced file carries all three in its embedded configuration, so the printer a file was sliced for can be compared with the one the part was judged against. The file's `M862.1` and `M862.3` lines (nozzle, abrasive, high flow, model) are compared with the printer's registry entry by `maceff_agentcad gcode check`; `maceff_agentcad printers --json` shows the fields it uses (`nozzle_mm`, `nozzle_hardened`, `nozzle_high_flow`, `model`).
 
 ## 5 Recipes
 
@@ -109,6 +125,7 @@ The record is what QC and staging read: the build volume the bed check uses, the
 ## 6 Constraints to Probe
 
 - A printer named by a project must exist in one of the layers: `maceff_agentcad printers` lists every printer the current folder can see, with the layer it came from.
+- A hardened or high-flow nozzle is unknown until a table says: `maceff_agentcad printers --json` shows `"nozzle_hardened": null` for a printer that does not, and `maceff_agentcad gcode check` then prints `not checked` for it.
 - A process default is a default, not a measurement of your machine: `maceff_agentcad printers --json` shows the defaults QC will use; set your own in a `[printers.NAME]` table.
 
 ## 7 Integration with Other Policies
