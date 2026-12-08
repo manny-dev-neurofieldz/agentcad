@@ -824,6 +824,8 @@ EXEMPT = {
     ("config-show",): "reads no input (the current folder's config)",
     ("printers",): "reads no input",
     ("targets",): "reads no input",
+    ("base-config",): "one kind of input: three preset names in a vendor bundle; held in test_prusaslicer_presets",
+    ("base-audit",): "one kind of input: a configuration (every kind is read by one loader); held in test_prusaslicer_presets",
     ("plugin", "export"): "reads no input: it writes the package's own skills and agent; held in test_plugin_export",
     ("plugin", "hook"): "one kind of input: a harness's JSON payload on stdin; held in test_plugin_hooks",
     ("tool", "run"): "one kind of input: a tool name with its JSON input; held in test_tool_run",

@@ -3,7 +3,7 @@
 **Type**: Capability Policy (print readiness)
 **Scope**: Any agent or person staging a part for PrusaSlicer, or reading what PrusaSlicer wrote
 **Status**: ACTIVE
-**Commands**: none
+**Commands**: maceff_agentcad base-config, maceff_agentcad base-audit
 
 ## Purpose
 
@@ -14,6 +14,7 @@ PrusaSlicer slices from a complete configuration, and a part staged for it shoul
 - Staging for PrusaSlicer, slicing headless, or reading its output: this practice, with `maceff_agentcad stage --target prusaslicer` and `maceff_agentcad gcode`.
 - Another slicer: the neutral `generic` target (`maceff-agentcad-targets`).
 - What the target maps from `[print]` and what it takes from the base configuration: section 2 below.
+- A base configuration made from named presets instead of a donor file, and the check of one for keys the presets do not give: `maceff_agentcad base-config` and `maceff_agentcad base-audit` (section 1.2).
 
 ## CEP Navigation Guide
 
@@ -24,6 +25,11 @@ PrusaSlicer slices from a complete configuration, and a part staged for it shoul
 
 **1.1 The Default**
 - How is a default base configuration set, and where must it not be kept?
+
+**1.2 A Base from Named Presets**
+- How is a base configuration derived from a printer, a print and a filament preset, and where does the slicer's default come in?
+- What does the provenance file say, and what does the audit call a leak?
+- Where does the command look for the vendor bundle, and what does it not evaluate?
 
 **2 The Settings a Project Carries**
 - In what order are the settings layered?
@@ -91,6 +97,19 @@ base_config = "profiles/my_printer.ini"
 ```
 
 The file names a path and holds no setting. The base configuration itself stays out of every project, public file and repository: an exported configuration can hold print-host credentials and local paths. With neither the flag nor the default, or with a file that cannot be read, `maceff_agentcad stage` prints one line that says how to supply one and exits with status 2.
+
+### 1.2 A Base from Named Presets
+
+A base made from a donor file (an export of another job, with a profile laid over it) keeps every key the profile does not set. In one real job two filament keys of the donor, `filament_abrasive` and `full_fan_speed_layer`, survived under a different material's profile, and the printer flagged the nozzle. `maceff_agentcad base-config` derives the base from the presets themselves, so each key has one named source:
+
+1. the slicer's default configuration: PrusaSlicer slices a small cube with one empty preset of each kind in a fresh data folder, and the settings its G-code carries are every setting there is (`--save` and a slice with no preset leave out the per-preset keys, `filament_retract_length` among them);
+2. the printer preset, then the print preset, then the filament preset, each resolved through its `inherits` chain in the vendor bundle (the `.ini` the slicer ships, `resources/profiles/PrusaResearch.ini`: later parents override earlier ones, the preset's own keys override all, a name in `*...*` is an abstract template) and each laying the keys of its own section type.
+
+`--printer`, `--print` and `--filament` name the three presets exactly as the bundle does; `-o/--output FILE.ini` writes the base and `FILE.provenance.json` beside it: per key whether the slicer default or a preset supplied it (the preset and the ancestor in its chain that held the value), the presets' chains, the bundle's file name, version line and SHA-256, and the slicer's version. `--bundle` names the bundle file (or a folder holding `<vendor>.ini`; `--vendor` picks another vendor than `PrusaResearch`); without it the command reads the folder in `MACEFF_AGENTCAD_PRUSASLICER_PROFILES`, then `resources/profiles` beside the slicer program. `--defaults FILE` supplies the default configuration (a configuration PrusaSlicer exported) instead of asking the slicer. `--target` names the output target whose presets these are; only `prusaslicer` has any. A bare number the bundle writes for a percentage (`80` for `80%`) is written as the slicer writes it, from the option help of `prusa-slicer --help-fff`.
+
+`maceff_agentcad base-audit FILE` (an `.ini`, a project 3MF, a `.gcode` or a `.bgcode`; the same three preset flags, `--bundle`, `--vendor`, `--defaults` and `--target`) rebuilds the expectation the same way and compares it with the file, for every key some preset of the bundle owns. A leak is such a key whose value in the file differs from the expectation (compared as numbers, so `0.30` and `0.3` agree); each is listed with the value found, the value expected and where the expectation came from (the preset and ancestor, or the slicer default; for a nullable per-filament override such as `filament_retract_length` the expectation is `nil` unless a preset sets it). `--json` prints the same as records. The exit status is 1 when there is a leak, 0 when there is none, 2 when it could not judge. The counts say how many owned keys the file lacks and how many keys no preset owns (never judged: the audit cannot tell a leak from a deliberate setting there). The `*_settings_id` names, the print-host family and `compatible_*_cummulative` (the slicer computes it) are not judged.
+
+Two commands and not a `targets` subcommand: `targets` is a leaf command that reads no input, and each of these reads one kind of input.
 
 ## 2 The Settings a Project Carries
 
@@ -179,10 +198,47 @@ layer_height = 0.2
 
 The project carries the configuration it was staged with, readable before anything is sliced. Next: slice it (`maceff_agentcad stage ... --slice` where PrusaSlicer is installed) and check the result.
 
+A base built from named presets, then audited. The first two commands run on a small invented bundle; the third shows the same commands on the bundle the slicer ships (the names are that bundle's; the output lines are what they print there).
+
+```console
+# recipe: fixtures
+$ maceff_agentcad base-config --printer "Test One 0.4" --print "0.20mm DRAFT" --filament "Test PLA" --bundle fixtures/base_config/TestVendor.ini --defaults fixtures/base_config/defaults.ini -o base.ini
+wrote base.ini (19 keys: 16 from presets, 3 from the slicer default) and base.provenance.json
+  filament: Test PLA (chain: Test PLA <- *PLA* <- *common*)
+$ maceff_agentcad base-audit base.ini --printer "Test One 0.4" --print "0.20mm DRAFT" --filament "Test PLA" --bundle fixtures/base_config/TestVendor.ini --defaults fixtures/base_config/defaults.ini
+base.ini: 13 preset keys checked, 0 leak(s)
+```
+
+The audit of a donor whose filament keys are another material's names both and exits 1, which a script can test:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad base-audit fixtures/base_config/donor.ini --printer "Test One 0.4" --print "0.20mm DRAFT" --filament "Test PLA" --bundle fixtures/base_config/TestVendor.ini --defaults fixtures/base_config/defaults.ini
+  leak: filament_abrasive = '1' in the file; expected '0' (from filament preset 'Test PLA' (from '*common*'))
+  leak: full_fan_speed_layer = '0' in the file; expected '4' (from filament preset 'Test PLA' (from '*PLA*'))
+donor.ini: 13 preset keys checked, 2 leak(s)
+# exit 1
+```
+
+On the real bundle, with PrusaSlicer installed (it asks the slicer for its defaults and finds the bundle beside it), then slicing with the result:
+
+```console
+$ maceff_agentcad base-config --printer "Original Prusa MK4S 0.4 nozzle" --print "0.20mm SPEED @MK4S 0.4" --filament "Generic PLA @MK4S" -o base.ini
+wrote base.ini (372 keys: 257 from presets, 115 from the slicer default) and base.provenance.json
+$ prusa-slicer --load base.ini part.stl --export-gcode -o part.gcode
+$ maceff_agentcad base-audit part.gcode --printer "Original Prusa MK4S 0.4 nozzle" --print "0.20mm SPEED @MK4S 0.4" --filament "Generic PLA @MK4S"
+part.gcode: 300 preset keys checked, 0 leak(s)
+```
+
 ## 7 Constraints to Probe
 
 - A base configuration is required: `maceff_agentcad stage PROJECT --target prusaslicer` refuses without one and names what it accepts.
 - A `[slice.prusaslicer]` key must be a setting of the base configuration: `maceff_agentcad stage` refuses an unknown key by name before writing.
+- The bundle changes between slicer versions: a preset renamed or dropped is refused by name with the near names (`maceff_agentcad base-config` with a wrong `--filament`), and the provenance file records the bundle's version line and hash so an old base can be told from a new bundle. `maceff_agentcad base-audit` against a newer bundle than the base was built from lists what moved as leaks.
+- Abstract templates (`*common*`, `*PLA*`) are resolved, not offered: a `*...*` name given to `--filament` is a preset in the bundle's sense and builds, but it is not a preset the slicer shows. `maceff_agentcad base-config` lists a preset's whole chain in its output.
+- `compatible_printers_condition` is not evaluated: `maceff_agentcad base-config` builds a base from three presets that PrusaSlicer would call incompatible (a filament for another printer) and says nothing; ask the slicer (`prusa-slicer --printer-profile ... --print-profile ... --material-profile ...`) when compatibility matters.
+- What a leak is: a key a preset of the bundle owns whose value differs from the derivation of the named presets. A key no preset of the bundle sets is not judged (`maceff_agentcad base-audit` counts them), and a deliberate change to a preset value is a leak by this definition: audit a base before the intent is layered on it, or read the listed keys as the changes.
+- The slicer's command line applies the print and filament presets but not the printer preset (PrusaSlicer 2.9.6 with `--printer-profile`), so the slicer's own resolution can only be compared for those two layers; the printer layer is held against a real slice of a configuration made in the slicer's interface (`tests/test_prusaslicer_presets.py`, the golden pair).
 - A preset chosen in the slicer after loading the project can override it: `maceff_agentcad gcode check FILE --project PROJECT` reads the sliced file's real settings against the intent.
 
 ## 8 Integration with Other Policies
