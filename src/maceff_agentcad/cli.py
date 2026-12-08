@@ -1052,9 +1052,8 @@ def cmd_gcode_check(args):
     except KeyError as e:
         print(f"Error: --printer: {e.args[0]}", file=sys.stderr)
         return 2
-    except (OSError, ValueError) as e:                      # a file that cannot be decoded for its M862 lines
-        print(f"Error: {args.file}: {e}", file=sys.stderr)
-        return 2
+    except (OSError, ValueError) as e:                      # G-code that cannot be read costs the printer checks only
+        pc = printer_check.PrinterCheck(notes=[f"printer checks: not checked: the G-code could not be read ({e})"])
     for n in pc.notes:
         print(f"  {n}", file=said)
     for c in conflicts:
@@ -1083,7 +1082,7 @@ def cmd_gcode_check(args):
             print(f"  {_MARK[f.severity]}: {f.sentence()}")
         n_err = sum(f.severity == "error" for f in findings)
         n_warn = sum(f.severity == "warning" for f in findings)
-        print(f"{Path(args.file).name}: {n_set} intended settings, {len(pc.findings)} printer checks, {n_err} error(s), {n_warn} warning(s)")
+        print(f"{Path(args.file).name}: {n_set} intended settings, {n_err} error(s), {n_warn} warning(s)")
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
