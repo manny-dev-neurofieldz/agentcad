@@ -459,8 +459,11 @@ class DesignSession:
             src_mtime = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
             if existing.exists() and export_all:
                 self.exports_made_again += 1
-            if existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime:
-                # an export at least as new as its source is the same geometry
+            if (existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime
+                    and "export_facts" in it.metadata):
+                # an export at least as new as its source is the same geometry, once a record ties it to
+                # the facts its own export reported (where its mesh sits, how fine it is); one with no
+                # such record is written again, since QC must not judge it by the iteration's facts
                 variant.stl_path = existing
                 self._attach_part_meshes(variant, it)
                 continue
@@ -468,6 +471,8 @@ class DesignSession:
                 it.source_path, stl_path, fmt="stl", defines=it.defines or self.defines or None,
             )
             if stl_result.success:
+                from maceff_agentcad.qc import export_facts
+                it.metadata["export_facts"] = export_facts(stl_result.metadata)
                 self.project.register_stl(
                     variant, stl_result.output_path,
                     filename=f"{self.name}_v{it.number}.stl",
@@ -489,10 +494,12 @@ class DesignSession:
         if qs is not None:
             latest = self.iterations[-1]
             stl = self.project.exports_dir / f"{self.name}_v{latest.number}.stl"
+            # the mesh QC reads is the finalize export's: its offset and resolution, not the iteration's
+            mesh_md = latest.metadata.get("export_facts") or latest.metadata
             self.qc_report = qcmod.run(self.config, stl, qs, annotations=latest.metadata.get("qc_annotations"),
                                        origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
-                                       resolution_mm=latest.metadata.get("resolution_mm"),
-                                       grid=qcmod.mesh_facts(latest.metadata))
+                                       resolution_mm=mesh_md.get("resolution_mm"),
+                                       grid=qcmod.mesh_facts(mesh_md))
             if self.project.variants:
                 newest = self.project.variants[0]
                 newest.findings = (newest.findings or []) + self.qc_report["findings"]

@@ -623,6 +623,18 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
     return out or None
 
 
+#: the keys of an export's metadata that say how the mesh it wrote was made and where it sits
+EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset")
+
+
+def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """What an export said about the mesh it wrote (``EXPORT_FACT_KEYS``), kept with the iteration that
+    made it: QC reads the mesh by these, not by what the iteration's render said, which may come from
+    another VoxelCAD frame or other settings."""
+    md = metadata or {}
+    return {k: md[k] for k in EXPORT_FACT_KEYS if k in md}
+
+
 def limits_in_force(lim: Dict[str, Tuple[float, str]], ann: "Annotated") -> Dict[str, List[float]]:
     """For each wall rule, every limit in force on the part: the layered one, then each feature's own."""
     out: Dict[str, List[float]] = {}

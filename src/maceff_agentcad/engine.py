@@ -51,10 +51,13 @@ Defines = Optional[Mapping[str, str]]
 #:                         engines leave it unset
 #:   mesh_offset           [x, y, z]: where the origin of the exported mesh lies in the frame the
 #:                         program builds in (add it to a vertex of the mesh to get that point of
-#:                         the part). A voxel engine writes its mesh from the corner of its grid and
-#:                         reports the corner; an engine whose mesh is where the program built it
-#:                         leaves the key unset. QC sets a program's feature boxes against the mesh
-#:                         with it
+#:                         the part). A voxel engine says it per export: a VoxelCAD that declares
+#:                         EXPORT_FRAME = "world" writes the mesh where the program built the part
+#:                         and reports [0, 0, 0]; one without that name (or with any other value)
+#:                         writes it from the corner of its grid and reports the corner. An engine
+#:                         whose mesh is where the program built it leaves the key unset. QC sets a
+#:                         program's feature boxes against the mesh with the offset of the export
+#:                         that wrote the mesh it reads
 METADATA_KEYS = frozenset({
     "bbox_min", "bbox_size", "bbox", "volume", "area", "center_of_mass", "counts",
     "is_valid", "face_census", "short_edges", "min_edge_mm", "expected_solids",

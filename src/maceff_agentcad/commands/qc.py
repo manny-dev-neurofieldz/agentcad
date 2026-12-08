@@ -53,15 +53,18 @@ def cmd_qc(args):
         return 2
     it = session.iterations[-1]
     stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
-    mesh_md = it.metadata           # what the engine said about the mesh judged: the iteration's, or the fresh export's
-    if not stl.is_file():           # not finalized yet: export the latest iteration for QC alone
+    mesh_md = it.metadata.get("export_facts")     # what the export that wrote this mesh said, or the fresh export's
+    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
+        # export the latest iteration for QC alone
         stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
         result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
         if not result.success:
             print(f"maceff_agentcad qc: no mesh of v{it.number} ({'; '.join(result.errors)}); nothing measured", file=sys.stderr)
             stl = None
         else:
-            mesh_md = result.metadata       # made now, with today's settings: its resolution is the one to judge by
+            mesh_md = qcmod.export_facts(result.metadata)       # made now, with today's settings: its resolution is the one to judge by
+    if mesh_md is None:
+        mesh_md = it.metadata
     try:
         report = qcmod.run(cfg, stl, qs, printer_override=args.printer, annotations=it.metadata.get("qc_annotations"),
                            origin_of={str(it.source_path): it.origin} if it.origin else None,
