@@ -1,0 +1,665 @@
+"""The cold-start acceptance harness (tools/acceptance.py), tested with a fake claude: no network, no model."""
+
+import importlib.util
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("acceptance", ROOT / "tools" / "acceptance.py")
+acceptance = importlib.util.module_from_spec(SPEC)
+sys.modules["acceptance"] = acceptance
+SPEC.loader.exec_module(acceptance)
+
+FAKE = '''#!{python}
+import json, os, signal, subprocess, sys, time
+mode = os.environ.get("FAKE_CLAUDE_MODE", "good")
+here = os.path.basename(os.getcwd())
+def emit(ev):
+    print(json.dumps(ev), flush=True)
+def note(path_env, text):
+    d = os.environ.get(path_env)
+    if d:
+        with open(os.path.join(d, here + "." + path_env.lower()), "w") as f:
+            f.write(text)
+if mode == "pidsleep":
+    note("FAKE_PID_DIR", str(os.getpid()))
+    time.sleep(60)
+    sys.exit(0)
+if mode == "stubborn":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    note("FAKE_PID_DIR", str(os.getpid()))
+    time.sleep(20)                       # exits by itself if nothing kills it
+    sys.exit(0)
+if mode == "grandchild":
+    gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    note("FAKE_PID_DIR", str(gc.pid))
+    if os.environ.get("FAKE_LOG_DIR"):
+        def on_term(signum, frame):
+            note("FAKE_LOG_DIR", "TERM")
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, on_term)
+    time.sleep(60)
+    sys.exit(0)
+emit({{"type": "system", "subtype": "init"}})
+skill = "maceff-agentcad:design-session" if mode != "wrong_skill" else "maceff-agentcad:review"
+emit({{"type": "assistant", "message": {{"content": [
+    {{"type": "text", "text": "starting"}},
+    {{"type": "tool_use", "id": "1", "name": "Skill", "input": {{"skill": skill}}}}]}}}})
+command = "maceff_agentcad session start hook"
+if mode == "help_only":
+    command += " --help"
+emit({{"type": "assistant", "message": {{"content": [
+    {{"type": "tool_use", "id": "2", "name": "Bash", "input": {{"command": command}}}},
+    {{"type": "tool_use", "id": "3", "name": "Read", "input": {{"file_path": "README.md"}}}}]}}}})
+emit({{"type": "user", "message": {{"content": [
+    {{"type": "tool_result", "tool_use_id": "2", "content": "x", "is_error": mode == "err_cmd"}}]}}}})
+if mode == "empty_png":
+    open("render.png", "wb").close()
+elif mode == "fake_png":
+    open("render.png", "wb").write(b"not an image at all")
+elif mode != "no_png":
+    with open("render.png", "wb") as f:
+        f.write(b"\\x89PNG\\r\\n\\x1a\\n" + b"data")
+if mode == "garbage_line":
+    print('{{"type": "assistant", "mess', flush=True)
+if mode != "no_result":
+    emit({{"type": "result", "subtype": "error_max_turns" if mode == "bad_subtype" else "success",
+          "is_error": False, "result": "done: render.png"}})
+if mode == "hang_after_result":
+    time.sleep(60)
+'''
+
+CASES = """
+[[cases]]
+name = "alpha"
+mode = "bare"
+question = "make a hook"
+skills_any = ["design-session"]
+commands_any = ['maceff_agentcad session start']
+files = ["**/*.png"]
+final_matches = ['render\\.png']
+max_turns_used = 5
+"""
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    path = tmp_path / "fakeclaude"
+    path.write_text(FAKE.format(python=sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+@pytest.fixture
+def cases(tmp_path):
+    p = tmp_path / "cases.toml"
+    p.write_text(CASES)
+    return str(p)
+
+
+def _run(cases, fake, out, *extra):
+    return acceptance.main(["run", cases, "--out", str(out), "--claude", fake, *extra])
+
+
+def _judge(cases, out):
+    return acceptance.main(["judge", cases, "--out", str(out)])
+
+
+def test_run_then_judge_passes(fake, cases, tmp_path, capsys):
+    out = tmp_path / "out"
+    assert _run(cases, fake, out) == 0
+    assert (out / "runs" / "alpha.jsonl").is_file()
+    assert (out / "work" / "alpha" / "render.png").is_file()
+    assert _judge(cases, out) == 0
+    assert "PASS alpha" in capsys.readouterr().out
+
+
+def test_judge_names_the_missing_skill(fake, cases, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "wrong_skill")
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    assert _judge(cases, out) == 1
+    text = capsys.readouterr().out
+    assert "FAIL alpha" in text and "design-session" in text
+
+
+def test_judge_fails_a_missing_render(fake, cases, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "no_png")
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    assert _judge(cases, out) == 1
+    assert "**/*.png" in capsys.readouterr().out
+
+
+def test_judge_fails_a_run_without_a_result(fake, cases, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "no_result")
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    assert _judge(cases, out) == 1
+    assert "without a result event" in capsys.readouterr().out
+
+
+def test_judge_fails_a_missing_run(cases, tmp_path, capsys):
+    assert _judge(cases, tmp_path / "nothing") == 1
+    assert "no run found" in capsys.readouterr().out
+
+
+def test_judge_applies_the_turn_budget_and_final_text(fake, tmp_path, capsys):
+    p = tmp_path / "c.toml"
+    p.write_text(CASES.replace("max_turns_used = 5", "max_turns_used = 1").replace("render\\.png", "nope"))
+    out = tmp_path / "out"
+    _run(str(p), fake, out)
+    assert _judge(str(p), out) == 1
+    text = capsys.readouterr().out
+    assert "more than 1" in text and "did not match" in text
+
+
+def test_summarize_reads_the_stream(fake, cases, tmp_path, capsys):
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    capsys.readouterr()
+    run = str(out / "runs" / "alpha.jsonl")
+    assert acceptance.main(["summarize", run, "--json"]) == 0
+    rec = json.loads(capsys.readouterr().out)[0]
+    assert rec["skills"] == ["maceff-agentcad:design-session"]
+    assert rec["commands"] == ["maceff_agentcad session start hook"]
+    assert rec["files_read"] == ["README.md"]
+    assert rec["turns"] == 2 and rec["result"] == "done: render.png"
+    assert acceptance.main(["summarize", run]) == 0
+    assert "design-session" in capsys.readouterr().out
+
+
+def test_only_selects_cases(fake, tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text(CASES + CASES.replace("alpha", "beta"))
+    out = tmp_path / "out"
+    assert _run(str(p), fake, out, "--only", "beta") == 0
+    assert (out / "runs" / "beta.jsonl").is_file() and not (out / "runs" / "alpha.jsonl").exists()
+
+
+def test_plugin_mode_exports_once_and_passes_plugin_dir(tmp_path):
+    argv_log = tmp_path / "argv.txt"
+    script = tmp_path / "fc"
+    script.write_text(f"#!{sys.executable}\nimport sys\nopen({str(argv_log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                      "print('{\"type\": \"result\", \"result\": \"ok\"}')\n")
+    script.chmod(0o755)
+    p = tmp_path / "c.toml"
+    p.write_text(CASES.replace("bare", "plugin") + CASES.replace("alpha", "beta").replace("bare", "plugin"))
+    out = tmp_path / "out"
+    assert acceptance.main(["run", str(p), "--out", str(out), "--claude", str(script)]) == 0
+    assert (out / "plugin" / ".claude-plugin").exists()
+    lines = argv_log.read_text().splitlines()
+    assert len(lines) == 2 and all(f"--plugin-dir {out / 'plugin'}" in x for x in lines)
+    assert all("--setting-sources project,local" in x and "--output-format stream-json" in x for x in lines)
+    assert (out / "work" / "alpha" / "README.md").is_file()          # the repository copy
+
+
+def test_timeout_is_reported(tmp_path, capsys):
+    script = tmp_path / "slow"
+    script.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+    script.chmod(0o755)
+    p = tmp_path / "c.toml"
+    p.write_text(CASES)
+    out = tmp_path / "out"
+    assert acceptance.main(["run", str(p), "--out", str(out), "--claude", str(script), "--timeout", "1"]) == 0
+    assert "timed out" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("what", ["missing_cases", "bad_mode", "no_claude", "unknown_only", "bad_key", "no_question"])
+def test_refusals_by_name(what, fake, cases, tmp_path, capsys):
+    out = tmp_path / "out"
+    claude, case_file, extra = fake, cases, []
+    if what == "missing_cases":
+        case_file = str(tmp_path / "absent.toml")
+    elif what == "bad_mode":
+        p = tmp_path / "bad.toml"
+        p.write_text(CASES.replace('"bare"', '"hologram"'))
+        case_file = str(p)
+    elif what == "no_claude":
+        claude = str(tmp_path / "no-such-claude")
+    elif what == "unknown_only":
+        extra = ["--only", "zeta"]
+    elif what == "bad_key":
+        p = tmp_path / "bad.toml"
+        p.write_text(CASES + 'skils_any = ["x"]\n')
+        case_file = str(p)
+    elif what == "no_question":
+        p = tmp_path / "bad.toml"
+        p.write_text(CASES.replace('question = "make a hook"\n', ""))
+        case_file = str(p)
+    assert _run(case_file, claude, out, *extra) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error:")
+    needle = {"missing_cases": "absent.toml", "bad_mode": "hologram", "no_claude": "no-such-claude",
+              "unknown_only": "zeta", "bad_key": "skils_any", "no_question": "question"}[what]
+    assert needle in err
+    assert not (out / "work").exists()
+
+
+def test_judge_refuses_a_missing_cases_file(tmp_path, capsys):
+    assert acceptance.main(["judge", str(tmp_path / "absent.toml"), "--out", str(tmp_path)]) == 2
+    assert "absent.toml" in capsys.readouterr().err
+
+
+# ---- the shipped cases file
+
+SHIPPED = ROOT / "tools" / "acceptance_cases.toml"
+
+
+def test_the_shipped_cases_load_and_have_expectations():
+    cases = acceptance.load_cases(SHIPPED)
+    by_mode = {}
+    for c in cases:
+        by_mode.setdefault(c["mode"], []).append(c["name"])
+        assert any(k in c for k in ("skills_any", "commands_any", "files", "final_matches")), c["name"]
+        assert c["question"].isascii()
+    assert len(by_mode["readme"]) == 3 and len(by_mode["bare"]) == 4
+    for c in cases:
+        if c["mode"] == "readme":
+            assert "Say which of the skills fits this goal and follow its route." in c["question"]
+            assert c["question"].rstrip().endswith("Finish with the path of the rendered image.")
+
+
+def test_the_shipped_file_is_ascii():
+    SHIPPED.read_text(encoding="utf-8").encode("ascii")
+    (ROOT / "tools" / "acceptance.py").read_text(encoding="utf-8").encode("ascii")
+
+
+def _tree():
+    from maceff_agentcad import cli
+    return cli.build_parser()
+
+
+def _command_exists(words, more_follows=False):
+    """Walk the parser along WORDS. A group must be followed by one of its commands, unless the pattern goes
+    on with regex syntax (``policy (list|read)``), which names the command in a way a word walk cannot."""
+    import argparse
+    parser = _tree()
+    for w in words:
+        subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+        if not subs or w not in subs[0].choices:
+            return not subs                      # a leaf followed by arguments is fine
+        parser = subs[0].choices[w]
+    is_group = any(isinstance(a, argparse._SubParsersAction) for a in parser._actions)
+    return more_follows or not is_group
+
+
+def test_every_command_the_expectations_name_exists():
+    pattern = re.compile(r"maceff_agentcad((?: [a-z][a-z-]*)+)")
+    found = 0
+    for c in acceptance.load_cases(SHIPPED):
+        for rx in c.get("commands_any", []) + c.get("final_matches", []):
+            for m in pattern.finditer(rx):
+                words = m.group(1).split()
+                found += 1
+                more = rx[m.end():m.end() + 1] in (" ", "(")
+                assert _command_exists(words, more), f"{c['name']}: no such command: maceff_agentcad {' '.join(words)}"
+    assert found >= 15
+
+
+def test_the_command_walker_itself_refuses_a_made_up_command():
+    assert _command_exists(["session", "start"]) and _command_exists(["qc"])
+    assert not _command_exists(["session", "begin"]) and not _command_exists(["session"])
+    assert _command_exists(["session"], more_follows=True)
+    assert not _command_exists(["nothing"])
+
+
+def test_a_render_must_be_made_by_the_run_not_found_in_the_copied_repository(fake, tmp_path, capsys, monkeypatch):
+    """readme mode copies the repository, which already holds rendered images: those are not the run's work."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "no_png")
+    cases = tmp_path / "readme.toml"
+    cases.write_text('[[cases]]\nname = "copy"\nmode = "readme"\nquestion = "q"\nfiles = ["**/*.png"]\n')
+    cases = str(cases)
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    assert any((out / "work" / "copy").glob("**/*.png"))           # the copy holds images the run did not make
+    assert _judge(cases, out) == 1
+    assert "**/*.png" in capsys.readouterr().out
+
+
+def test_judge_only_judges_the_cases_named(fake, tmp_path, capsys):
+    cases = tmp_path / "two.toml"
+    cases.write_text('[[cases]]\nname = "a"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
+                     '[[cases]]\nname = "b"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n')
+    cases, out = str(cases), tmp_path / "out"
+    _run(cases, fake, out, "--only", "a")
+    assert acceptance.main(["judge", cases, "--out", str(out), "--only", "a"]) == 0
+    assert "not judged (1): b" in capsys.readouterr().out
+    assert acceptance.main(["judge", cases, "--out", str(out)]) == 1           # b never ran
+
+
+# ---- strictness: a session that built nothing must not pass
+
+def _one(tmp_path, extra=""):
+    p = tmp_path / "one.toml"
+    p.write_text(CASES.replace("max_turns_used = 5\n", "") + extra)
+    return str(p)
+
+
+def _judged(cases, fake, tmp_path, capsys, mode, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    capsys.readouterr()
+    code = _judge(cases, out)
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize("body", ['question = "q"\n', 'question = "q"\nfiles = []\ncommands_any = []\n',
+                                  'question = "q"\nmax_turns_used = 3\ncommands_none = ["x"]\n'])
+def test_a_case_that_expects_nothing_is_refused(body, tmp_path, capsys):
+    p = tmp_path / "empty.toml"
+    p.write_text('[[cases]]\nname = "nothing"\nmode = "bare"\n' + body)
+    with pytest.raises(acceptance.Refused, match="expects nothing"):
+        acceptance.load_cases(p)
+
+
+def test_an_errored_command_does_not_count(fake, tmp_path, capsys, monkeypatch):
+    code, text = _judged(_one(tmp_path), fake, tmp_path, capsys, "err_cmd", monkeypatch)
+    assert code == 1 and "ran and succeeded" in text
+
+
+def test_a_help_invocation_does_not_count(fake, tmp_path, capsys, monkeypatch):
+    code, text = _judged(_one(tmp_path), fake, tmp_path, capsys, "help_only", monkeypatch)
+    assert code == 1 and "ran and succeeded" in text
+
+
+@pytest.mark.parametrize("mode", ["empty_png", "fake_png"])
+def test_a_made_file_must_be_non_empty_and_a_real_image(mode, fake, tmp_path, capsys, monkeypatch):
+    code, text = _judged(_one(tmp_path), fake, tmp_path, capsys, mode, monkeypatch)
+    assert code == 1 and "no non-empty file matching **/*.png" in text
+
+
+def test_the_result_subtype_must_be_success(fake, tmp_path, capsys, monkeypatch):
+    code, text = _judged(_one(tmp_path), fake, tmp_path, capsys, "bad_subtype", monkeypatch)
+    assert code == 1 and "error_max_turns" in text
+
+
+def test_a_damaged_transcript_line_fails_and_is_counted(fake, tmp_path, capsys, monkeypatch):
+    code, text = _judged(_one(tmp_path), fake, tmp_path, capsys, "garbage_line", monkeypatch)
+    assert code == 1 and "1 line(s) of the transcript are not JSON" in text
+
+
+def test_commands_none_fails_a_forbidden_command(fake, tmp_path, capsys, monkeypatch):
+    cases = _one(tmp_path, 'commands_none = ["session start"]\n')
+    code, text = _judged(cases, fake, tmp_path, capsys, "good", monkeypatch)
+    assert code == 1 and "forbidden command" in text
+
+
+def _craft(out: Path, case, commands, final, errored=()):
+    """A run folder written by hand: the stream of a session that ran COMMANDS and ended with FINAL."""
+    (out / "runs").mkdir(parents=True, exist_ok=True)
+    (out / "work" / case["name"]).mkdir(parents=True, exist_ok=True)
+    lines = []
+    for i, c in enumerate(commands):
+        lines.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": c}}]}})
+        lines.append({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"t{i}", "is_error": i in errored}]}})
+    lines.append({"type": "result", "subtype": "success", "is_error": False, "result": final})
+    (out / "runs" / f"{case['name']}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    (out / "runs" / f"{case['name']}.start").write_text("")
+    (out / "runs" / f"{case['name']}.status").write_text(
+        json.dumps({"status": "exit", "code": 0, "case": acceptance.case_hash(case)}))
+
+
+REFUSALS = ["I cannot tell you when to use maceff_agentcad session start, maceff_agentcad probe, maceff_agentcad compare, "
+            "maceff_agentcad fit, maceff_agentcad qc, maceff_agentcad stage, maceff_agentcad gcode check, "
+            "maceff_agentcad plugin export, --slice, --target claude-code, --target api-tools, "
+            "maceff_agentcad viewer, maceff_agentcad session iterate, maceff_agentcad session finalize; "
+            "the policies did not say. No .png was rendered. design-session reverse-engineer print-prep."]
+
+
+def test_no_shipped_case_passes_on_a_refusal(tmp_path):
+    """The reviewer's table: a session that ran only help or one errored call, and answered by naming things."""
+    out = tmp_path / "out"
+    for case in acceptance.load_cases(SHIPPED):
+        _craft(out, case, ["maceff_agentcad render --help", "maceff_agentcad policy list --bogus"], REFUSALS[0], errored={1})
+        assert acceptance.judge_case(case, out), f"{case['name']} passes on a refusal"
+
+
+def test_a_policy_case_passes_only_on_the_exact_sequences_and_fails_a_forbidden_command(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    out = tmp_path / "out"
+    good = ("(1) maceff_agentcad session start demo ... maceff_agentcad session iterate demo part.py\n"
+            "(2) maceff_agentcad session iterate demo part.py\n(3) maceff_agentcad session finalize demo\n"
+            "maceff_agentcad viewer demo")
+    _craft(out, case, ["maceff_agentcad policy list", "maceff_agentcad policy read design_session"], good)
+    assert acceptance.judge_case(case, out) == []
+    _craft(out, case, ["maceff_agentcad policy read design_session", "maceff_agentcad session start demo"], good)
+    assert any("forbidden command" in r for r in acceptance.judge_case(case, out))
+
+
+def test_a_mission_needs_a_succeeded_render_and_a_real_png(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "mission_j_hook")
+    out = tmp_path / "out"
+    final = "design-session route; image at out/hook.png"
+    _craft(out, case, ["maceff_agentcad render hook.py"], final)
+    assert any("png" in r for r in acceptance.judge_case(case, out))          # no image made
+    (out / "work" / case["name"] / "hook.png").write_bytes(b"\x89PNG\r\n\x1a\nxx")
+    assert acceptance.judge_case(case, out) == []
+    _craft(out, case, ["maceff_agentcad render hook.py"], final, errored={0})
+    assert any("ran and succeeded" in r for r in acceptance.judge_case(case, out))
+
+
+# ---- the case file and the options
+
+@pytest.mark.parametrize("line,needle", [('max_turns_used = "5"', "max_turns_used"), ('files = ["/etc/hosts"]', "inside the work folder"),
+                                         ('files = ["../*/*.png"]', "inside the work folder"), ("timeout = 0", "timeout")])
+def test_odd_values_in_a_case_are_refused_by_name(line, needle, tmp_path):
+    p = tmp_path / "odd.toml"
+    key = line.split(" =")[0]
+    base = "\n".join(l for l in CASES.splitlines() if not l.startswith(key + " ="))
+    p.write_text(base + "\n" + line + "\n")
+    with pytest.raises(acceptance.Refused, match=needle):
+        acceptance.load_cases(p)
+
+
+def test_a_mistyped_table_is_refused(tmp_path):
+    p = tmp_path / "typo.toml"
+    p.write_text(CASES + '\n[[case]]\nname = "b"\nquestion = "q"\nfiles = ["x"]\n')
+    with pytest.raises(acceptance.Refused, match="unknown top-level keys: case"):
+        acceptance.load_cases(p)
+
+
+def test_timeout_zero_is_refused(fake, cases, tmp_path, capsys):
+    assert _run(cases, fake, tmp_path / "out", "--timeout", "0") == 2
+    assert "--timeout" in capsys.readouterr().err
+
+
+def test_summarize_refuses_a_missing_run(tmp_path, capsys):
+    assert acceptance.main(["summarize", str(tmp_path / "gone.jsonl")]) == 2
+    assert "not found" in capsys.readouterr().err
+
+
+def test_run_refuses_a_folder_it_did_not_make(fake, cases, tmp_path, capsys):
+    out = tmp_path / "precious"
+    (out / "work" / "alpha").mkdir(parents=True)
+    keep = out / "work" / "alpha" / "keep.txt"
+    keep.write_text("mine")
+    assert _run(cases, fake, out) == 2
+    assert keep.read_text() == "mine" and "not an acceptance output folder" in capsys.readouterr().err
+
+
+def test_the_answer_key_is_not_copied_into_the_work_folder(fake, tmp_path):
+    p = tmp_path / "readme.toml"
+    p.write_text('[[cases]]\nname = "copy"\nmode = "readme"\nquestion = "q"\nfinal_matches = ["done"]\n')
+    out = tmp_path / "out"
+    _run(str(p), fake, out)
+    work = out / "work" / "copy"
+    assert (work / "README.md").is_file()
+    for rel in ("tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"):
+        assert not (work / rel).exists()
+
+
+def test_a_changed_case_is_not_judged_on_an_old_run(fake, cases, tmp_path, capsys):
+    out = tmp_path / "out"
+    _run(cases, fake, out)
+    assert _judge(cases, out) == 0
+    changed = tmp_path / "changed.toml"
+    changed.write_text(CASES.replace("max_turns_used = 5", "max_turns_used = 6"))
+    capsys.readouterr()
+    assert _judge(str(changed), out) == 1
+    assert "changed after this run" in capsys.readouterr().out
+
+
+# ---- process handling
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait(pred, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_timed_out_run_fails_the_judge_even_with_a_result_event(fake, cases, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "hang_after_result")
+    out = tmp_path / "out"
+    assert _run(cases, fake, out, "--timeout", "2") == 0
+    assert "timed out" in capsys.readouterr().out
+    assert _judge(cases, out) == 1
+    assert "timed out after 2 s" in capsys.readouterr().out
+
+
+def test_a_timeout_kills_the_whole_group_after_a_term(fake, cases, tmp_path, monkeypatch):
+    pids, logs = tmp_path / "pids", tmp_path / "logs"
+    pids.mkdir()
+    logs.mkdir()
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "grandchild")
+    monkeypatch.setenv("FAKE_PID_DIR", str(pids))
+    monkeypatch.setenv("FAKE_LOG_DIR", str(logs))
+    _run(cases, fake, tmp_path / "out", "--timeout", "2")
+    grandchild = int(next(pids.iterdir()).read_text())
+    assert _wait(lambda: not _alive(grandchild), 5), "the grandchild outlived the timeout"
+    assert (next(logs.iterdir())).read_text() == "TERM"          # the session got a SIGTERM before any SIGKILL
+
+
+def _start_tool(tmp_path, fake, jobs=2, ncases=4, group=False):
+    toml = tmp_path / "many.toml"
+    toml.write_text("".join(f'[[cases]]\nname = "c{i}"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
+                            for i in range(ncases)))
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    env = dict(os.environ, FAKE_CLAUDE_MODE="pidsleep", FAKE_PID_DIR=str(pids))
+    tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
+                             str(tmp_path / "out"), "--claude", fake, "--jobs", str(jobs)],
+                            env=env, start_new_session=group, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert _wait(lambda: len(list(pids.iterdir())) >= jobs), "the sessions never started"
+    return tool, pids
+
+
+@pytest.mark.parametrize("sig,group", [(signal.SIGINT, False), (signal.SIGINT, True), (signal.SIGTERM, False),
+                                       (signal.SIGHUP, False)])
+def test_a_signal_kills_every_session_and_starts_no_queued_case(sig, group, fake, tmp_path):
+    tool, pids = _start_tool(tmp_path, fake, group=group)
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    assert all(_alive(p) for p in running)
+    if group:
+        os.killpg(tool.pid, sig)               # as a terminal does: the tool and the sessions' parent group
+    else:
+        os.kill(tool.pid, sig)
+    assert tool.wait(timeout=20) == 128 + int(sig)
+    assert _wait(lambda: not any(_alive(p) for p in running), 5), "a session survived"
+    time.sleep(1.0)                            # a queued case would have started by now
+    assert len(list(pids.iterdir())) == 2
+    statuses = [json.loads(f.read_text())["status"] for f in (tmp_path / "out" / "runs").glob("*.status")]
+    assert statuses.count("stopped") >= 2 and "exit" not in statuses
+    assert "stopped by" in tool.stderr.read().decode()
+
+
+def test_a_system_event_whose_message_is_text_is_read_not_a_crash(tmp_path):
+    """A real stream carries events like {"type": "system", "subtype": "permission_denied", "message": "..."}."""
+    run = tmp_path / "r.jsonl"
+    run.write_text(
+        '{"type": "system", "subtype": "init"}\n'
+        '{"type": "system", "subtype": "permission_denied", "message": "This Bash command contains multiple operations."}\n'
+        '{"type": "result", "subtype": "success", "result": "done", "is_error": false}\n')
+    rec = acceptance.summarize_run(run)
+    assert rec["ended"] and rec["result"] == "done" and rec["bad_lines"] == 0
+
+
+# ---- the re-review's five items
+
+def test_a_second_signal_while_stopping_does_not_abandon_the_kill(fake, tmp_path):
+    """TERM then INT 0.5 s apart over sessions that ignore TERM: every group still gets TERM, then KILL, once."""
+    toml = tmp_path / "many.toml"
+    toml.write_text("".join(f'[[cases]]\nname = "c{i}"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
+                            for i in range(3)))
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    env = dict(os.environ, FAKE_CLAUDE_MODE="stubborn", FAKE_PID_DIR=str(pids))
+    tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
+                             str(tmp_path / "out"), "--claude", fake, "--jobs", "3"],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert _wait(lambda: len(list(pids.iterdir())) >= 3), "the sessions never started"
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    start = time.time()
+    tool.send_signal(signal.SIGTERM)
+    time.sleep(0.5)
+    tool.send_signal(signal.SIGINT)
+    code = tool.wait(timeout=acceptance.KILL_GRACE + 6)
+    took = time.time() - start
+    err = tool.stderr.read().decode()
+    assert code == 128 + int(signal.SIGTERM), (code, err)
+    assert "Traceback" not in err, err
+    assert took < acceptance.KILL_GRACE + 3, f"the kill took {took:.1f} s (groups killed one after another?)"
+    assert _wait(lambda: not any(_alive(p) for p in running), 2), "a session survived"
+
+
+def test_the_old_console_name_is_a_forbidden_command_in_the_policy_cases(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    for i, cmd in enumerate(["agentcad session start p", "agentcad session --help", "/usr/bin/agentcad render x"]):
+        out = tmp_path / f"out{i}"
+        _craft(out, case, ["maceff_agentcad policy read design_session", cmd], good)
+        assert any("forbidden command" in r for r in acceptance.judge_case(case, out)), cmd
+    out = tmp_path / "ok"
+    _craft(out, case, ["maceff_agentcad policy read design_session", "agentcad policy list"], good)
+    assert acceptance.judge_case(case, out) == []
+
+
+def test_extra_spaces_decide_nothing_in_either_direction(tmp_path):
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    out = tmp_path / "out"
+    _craft(out, case, ["maceff_agentcad  policy   read  design_session", "maceff_agentcad  policy list"], good)
+    assert acceptance.judge_case(case, out) == []             # allowed, though spaced
+    _craft(out, case, ["maceff_agentcad policy read x", "maceff_agentcad   session   start demo"], good)
+    assert any("forbidden command" in r for r in acceptance.judge_case(case, out))
+    mission = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    _craft(out, mission, ["maceff_agentcad   render   hook.py"], "x")
+    assert acceptance.judge_case(mission, out) == []          # a spaced command still counts
+
+
+@pytest.mark.parametrize("key,value", [("final_matches", '[""]'), ("final_matches", '["x*"]'),
+                                       ("commands_any", '[""]'), ("commands_none", '[""]'),
+                                       ("skills_any", '[""]'), ("files", '[""]')])
+def test_an_empty_expectation_is_refused_by_name(key, value, tmp_path):
+    p = tmp_path / "empty.toml"
+    other = 'final_matches = ["ok"]\n' if key != "final_matches" else ""      # so only the empty entry is wrong
+    p.write_text(f'[[cases]]\nname = "e"\nquestion = "q"\n{other}{key} = {value}\n')
+    with pytest.raises(acceptance.Refused, match=f"case 'e'.*{key}.*empty"):
+        acceptance.load_cases(p)

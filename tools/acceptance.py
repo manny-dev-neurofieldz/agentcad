@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""A cold-start acceptance harness: can an agent that arrives knowing nothing use maceff-agentcad?
+
+The only real test of that is to run one. For each case in a cases file this tool starts a headless
+``claude -p`` session in a fresh work folder holding only what a stranger would have (a copy of the
+repository, or the same plus the exported plugin (the claude-code target), or nothing), gives it a goal, records the
+stream-json transcript, and later checks what the session did against what the case said to expect.
+
+The decision rule is fixed in the cases file BEFORE any run: every expectation (the skill invoked, the
+commands run, the files left behind, the words of the final answer, the turn budget) is written down first
+and ``judge`` applies it mechanically. A case is never re-read to be judged kindly after the fact, and a
+run that is missing or ended without a result event fails by that reason, never passes in silence.
+
+    python tools/acceptance.py run CASES [--only NAME ...] [--out DIR] [--jobs N] [--claude PATH] [--model M]
+    python tools/acceptance.py summarize RUN.jsonl ... [--json]
+    python tools/acceptance.py judge CASES --out DIR
+
+Cases file (TOML, one ``[[cases]]`` table per case)::
+
+    name, mode ("readme" | "plugin" | "bare"), question, optional timeout (seconds), max_turns, and the
+    expectations: skills_any, commands_any, files, final_matches (a case must have at least one of these four,
+    non-empty), plus the limits commands_none and max_turns_used.
+
+What counts: ``commands_any`` matches only commands that ran and succeeded (the tool_result event for the
+command is not an error), and never a command that only asks for help (--help, -h); ``commands_none`` fails
+the case if ANY command, succeeded or not, matches; ``files`` must be non-empty files made by the run (a
+.png must carry the PNG signature, a .jpg the JPEG one). A run that timed out or was stopped fails, and so
+does a run whose case changed after it ran.
+
+Modes: ``readme`` copies the repository's tracked files (git ls-files); ``plugin`` is the same copy plus a
+plugin exported once per run (``plugin export --target claude-code``) and passed as --plugin-dir; ``bare``
+is an empty folder. Output under DIR (default acceptance-out): ``work/NAME`` (the session's folder),
+``runs/NAME.jsonl`` (stdout), ``runs/NAME.err`` (stderr).
+
+It costs model usage and is not part of CI: run it once before each release.
+
+Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate); ``judge`` 0
+when every case passes, 1 otherwise; 2 for a refusal to start (missing cases file, unknown mode, unknown case
+name, missing claude executable, a case without a name or question or without an expectation).
+``run`` exits 128+N when signal N (INT, TERM, HUP) stopped it: every running session's process group is
+killed and no queued case is started.
+"""
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+MODES = ("readme", "plugin", "bare")
+KNOWN_KEYS = {"name", "mode", "question", "timeout", "max_turns", "skills_any", "commands_any", "files",
+              "final_matches", "max_turns_used", "commands_none"}
+LIST_KEYS = ("skills_any", "commands_any", "files", "final_matches", "commands_none")
+POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
+OUT_MARKER = ".acceptance-out"
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
+HELP_RX = re.compile(r"(?:^|\s)(?:--help|-h)(?:\s|$)")
+NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
+DEFAULT_TIMEOUT = 1800
+DEFAULT_MAX_TURNS = 40
+TOOLS = ["Bash(maceff_agentcad:*)", "Read", "Glob", "Grep", "Skill", "Write", "Edit"]
+
+
+class Refused(Exception):
+    """The tool will not start: the message is the whole story."""
+
+
+def load_cases(path: Path):
+    path = Path(path)
+    if not path.is_file():
+        raise Refused(f"cases file not found: {path}")
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise Refused(f"{path}: not readable as TOML ({exc})")
+    stray = sorted(set(data) - {"cases"})
+    if stray:
+        raise Refused(f"{path}: unknown top-level keys: {', '.join(stray)} (one [[cases]] table per case)")
+    cases = data.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise Refused(f"{path}: no cases (one [[cases]] table per case)")
+    seen = set()
+    for i, c in enumerate(cases, 1):
+        for key in ("name", "question"):
+            if not isinstance(c.get(key), str) or not c[key].strip():
+                raise Refused(f"{path}: case {i} lacks {key}")
+        name = c["name"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            raise Refused(f"{path}: case name '{name}' must be letters, digits, '_', '-' or '.'")
+        if name in seen:
+            raise Refused(f"{path}: case name '{name}' appears twice")
+        seen.add(name)
+        c.setdefault("mode", "readme")
+        if c["mode"] not in MODES:
+            raise Refused(f"{path}: case '{name}' has unknown mode '{c['mode']}' (one of {', '.join(MODES)})")
+        unknown = sorted(set(c) - KNOWN_KEYS)
+        if unknown:
+            raise Refused(f"{path}: case '{name}' has unknown keys: {', '.join(unknown)}")
+        for key in LIST_KEYS:
+            if key in c and (not isinstance(c[key], list) or not all(isinstance(x, str) for x in c[key])):
+                raise Refused(f"{path}: case '{name}': {key} must be a list of strings")
+        for key in ("timeout", "max_turns", "max_turns_used"):
+            if key in c and (not isinstance(c[key], int) or isinstance(c[key], bool) or c[key] < 1):
+                raise Refused(f"{path}: case '{name}': {key} must be a whole number of at least 1")
+        if not any(c.get(k) for k in POSITIVE_KEYS):
+            raise Refused(f"{path}: case '{name}' expects nothing: give it a non-empty "
+                          f"{', '.join(POSITIVE_KEYS)} (a session that does nothing must not pass)")
+        for pattern in c.get("files", []):
+            if pattern.startswith(("/", "~")) or ".." in Path(pattern).parts:
+                raise Refused(f"{path}: case '{name}': files pattern {pattern!r} must stay inside the work folder")
+        for key in ("commands_any", "commands_none", "final_matches"):
+            for rx in c.get(key, []):
+                try:
+                    compiled = re.compile(rx)
+                except re.error as exc:
+                    raise Refused(f"{path}: case '{name}': bad regex in {key}: {rx!r} ({exc})")
+                if compiled.search(""):
+                    raise Refused(f"{path}: case '{name}': {key} pattern {rx!r} matches the empty string, "
+                                  "so it expects nothing: write a pattern that needs some text")
+        for key in ("skills_any", "files"):
+            if any(not x.strip() for x in c.get(key, [])):
+                raise Refused(f"{path}: case '{name}': {key} has an empty entry, which expects nothing")
+    return cases
+
+
+def case_hash(case):
+    return hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def find_claude(claude):
+    found = shutil.which(claude)
+    if not found:
+        raise Refused(f"claude executable not found: {claude}")
+    return found
+
+
+# ---------------------------------------------------------------- run
+
+def _copy_repo(dest: Path):
+    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, check=True).stdout
+    for rel in filter(None, out.decode().split("\0")):
+        src = REPO / rel
+        if not src.is_file() or rel in NOT_COPIED:      # the answer key stays out of the stranger's folder
+            continue
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+
+
+def _export_plugin(dest: Path):
+    code = "import sys; from maceff_agentcad import cli; sys.exit(cli.main(sys.argv[1:]))"
+    proc = subprocess.run([sys.executable, "-c", code, "plugin", "export", "--target", "claude-code",
+                           "-o", str(dest)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise Refused(f"plugin export failed: {(proc.stderr or proc.stdout).strip()[-300:]}")
+
+
+class Stopped(BaseException):
+    """A signal asked the tool to stop; raised from the handler in the main thread."""
+
+    def __init__(self, signum):
+        super().__init__(signal.Signals(signum).name)
+        self.signum = signum
+
+
+class Fleet:
+    """The running sessions: each in its own process group, so a timeout or a stop kills what it started."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.stopping = False
+        self.procs = set()
+
+    def start(self, cmd, **kw):
+        with self.lock:
+            if self.stopping:
+                return None
+            proc = subprocess.Popen(cmd, start_new_session=True, **kw)
+            self.procs.add(proc)
+            return proc
+
+    def done(self, proc):
+        _signal_group(proc, signal.SIGKILL)               # anything the session left behind
+        with self.lock:
+            self.procs.discard(proc)
+
+    def stop(self):
+        """TERM to every running group at once, one wait for the grace, KILL to every group, wait for the leaders."""
+        with self.lock:
+            self.stopping = True
+            procs = list(self.procs)
+        for proc in procs:
+            _signal_group(proc, signal.SIGTERM)
+        end = time.monotonic() + KILL_GRACE
+        while time.monotonic() < end and any(p.poll() is None for p in procs):
+            time.sleep(0.05)
+        for proc in procs:
+            _signal_group(proc, signal.SIGKILL)
+        for proc in procs:
+            proc.wait()
+
+
+def _signal_group(proc, sig):
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def kill_group(proc):
+    """SIGTERM to the whole group, a short grace, then SIGKILL; and wait for the leader."""
+    _signal_group(proc, signal.SIGTERM)
+    try:
+        proc.wait(timeout=KILL_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+    _signal_group(proc, signal.SIGKILL)
+    proc.wait()
+
+
+def _write_status(runs: Path, name, case, status, **extra):
+    (runs / f"{name}.status").write_text(json.dumps({"status": status, "case": case_hash(case), **extra}))
+
+
+def _launch(case, claude, model, out: Path, plugin_dir, timeout_flag, fleet):
+    name = case["name"]
+    runs = out / "runs"
+    if fleet.stopping:
+        return name, "not started (stopping)"
+    work = out / "work" / name
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    if case["mode"] in ("readme", "plugin"):
+        _copy_repo(work)
+    # what the folder holds before the session: a file the case expects must be one the session made
+    # (the copied repository already holds rendered images)
+    (runs / f"{name}.start").write_text(
+        "".join(f"{p.relative_to(work).as_posix()}\n" for p in sorted(work.rglob("*")) if p.is_file()))
+    cmd = [claude, "-p", case["question"], "--model", model]
+    if case["mode"] == "plugin":
+        cmd += ["--plugin-dir", str(plugin_dir)]
+    cmd += ["--setting-sources", "project,local", "--allowedTools", *TOOLS,
+            "--max-turns", str(case.get("max_turns", DEFAULT_MAX_TURNS)),
+            "--output-format", "stream-json", "--verbose"]
+    timeout = timeout_flag if timeout_flag is not None else case.get("timeout", DEFAULT_TIMEOUT)
+    _write_status(runs, name, case, "running")
+    with open(runs / f"{name}.jsonl", "wb") as so, open(runs / f"{name}.err", "wb") as se:
+        proc = fleet.start(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=so, stderr=se)
+        if proc is None:
+            _write_status(runs, name, case, "stopped", detail="stopped before it started")
+            return name, "not started (stopping)"
+        try:
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_group(proc)
+                _write_status(runs, name, case, "timeout", detail=f"timed out after {timeout} s")
+                return name, f"timed out after {timeout} s"
+            if fleet.stopping:
+                _write_status(runs, name, case, "stopped", detail="stopped by a signal")
+                return name, "stopped"
+            _write_status(runs, name, case, "exit", code=code)
+            return name, f"exit {code}"
+        finally:
+            fleet.done(proc)
+
+
+def _clean_old_run(runs: Path, name):
+    # a transcript left by an earlier run must never be judged as this run's
+    for suffix in (".jsonl", ".err", ".start", ".status"):
+        (runs / f"{name}{suffix}").unlink(missing_ok=True)
+
+
+def cmd_run(args):
+    cases = load_cases(args.cases)
+    if args.only:
+        names = {c["name"] for c in cases}
+        for n in args.only:
+            if n not in names:
+                raise Refused(f"no case named '{n}' (cases: {', '.join(sorted(names))})")
+        cases = [c for c in cases if c["name"] in args.only]
+    claude = find_claude(args.claude)
+    if args.jobs < 1:
+        raise Refused("--jobs must be at least 1")
+    if args.timeout is not None and args.timeout < 1:
+        raise Refused("--timeout must be at least 1 second")
+    out = Path(args.out).resolve()
+    if out.exists() and not out.is_dir():
+        raise Refused(f"{out} is not a folder")
+    if out.exists() and any(out.iterdir()) and not (out / OUT_MARKER).exists():
+        raise Refused(f"{out} is not an acceptance output folder (no {OUT_MARKER}) and is not empty: "
+                      "the tool deletes work folders inside it, so give --out a new or empty folder")
+    (out / "runs").mkdir(parents=True, exist_ok=True)
+    (out / OUT_MARKER).write_text("written by tools/acceptance.py\n")
+    for c in cases:
+        _clean_old_run(out / "runs", c["name"])
+    plugin_dir = out / "plugin"
+    if any(c["mode"] == "plugin" for c in cases):
+        if plugin_dir.exists():
+            shutil.rmtree(plugin_dir)
+        _export_plugin(plugin_dir)
+    fleet = Fleet()
+
+    def _handler(signum, frame):
+        if fleet.stopping:                       # a second signal while stopping must not abandon the kill
+            return
+        fleet.stopping = True
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
+        raise Stopped(signum)
+
+    old = {s: signal.signal(s, _handler) for s in STOP_SIGNALS}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
+    stopped = None
+    try:
+        futures = [pool.submit(_launch, c, claude, args.model, out, plugin_dir, args.timeout, fleet) for c in cases]
+        for fut in concurrent.futures.as_completed(futures):
+            name, how = fut.result()
+            print(f"{name}: {how}")
+    except (Stopped, KeyboardInterrupt) as exc:
+        stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
+        fleet.stopping = True
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
+        pool.shutdown(wait=False, cancel_futures=True)       # no queued case starts
+        fleet.stop()                                         # every running group dies
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        for s, h in old.items():
+            signal.signal(s, h)
+    if stopped is not None:
+        print(f"stopped by {signal.Signals(stopped).name}: running sessions killed, queued cases not started",
+              file=sys.stderr)
+        return 128 + int(stopped)
+    print(f"transcripts in {out / 'runs'}; now: python tools/acceptance.py judge CASES --out {args.out}")
+    return 0
+
+
+# ---------------------------------------------------------------- summarize
+
+def read_events(path: Path):
+    """(events, bad): the JSON objects of a transcript, and how many non-empty lines were not one."""
+    events, bad = [], 0
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(ev, dict):
+            events.append(ev)
+        else:
+            bad += 1
+    return events, bad
+
+
+def norm_command(command: str) -> str:
+    """The command with its words split as a shell would and joined by single spaces: extra blanks decide nothing."""
+    try:
+        return " ".join(shlex.split(command))
+    except ValueError:
+        return " ".join(command.split())
+
+
+def is_help(command: str) -> bool:
+    return bool(HELP_RX.search(command))
+
+
+def summarize_run(path: Path):
+    """What a run did. ``ok_commands`` holds the commands whose tool_result arrived without is_error and that
+    were not a request for help: the only ones an expectation may count."""
+    path = Path(path)
+    rec = {"run": str(path), "skills": [], "commands": [], "ok_commands": [], "files_read": [], "turns": 0,
+           "result": None, "subtype": None, "ended": False, "is_error": False, "bad_lines": 0}
+    if not path.is_file():
+        return rec
+    events, rec["bad_lines"] = read_events(path)
+    by_id = {}
+    for ev in events:
+        msg = ev.get("message")
+        # a system event can carry its message as text (permission_denied does): only a dict has content
+        content = (msg if isinstance(msg, dict) else {}).get("content") or []
+        content = content if isinstance(content, list) else []
+        if ev.get("type") == "assistant":
+            rec["turns"] += 1
+            for item in content:
+                if not isinstance(item, dict) or item.get("type") != "tool_use":
+                    continue
+                name, inp = item.get("name"), item.get("input") or {}
+                if name == "Skill":
+                    rec["skills"].append(str(inp.get("skill", inp.get("name", ""))))
+                elif name == "Bash":
+                    cmd = str(inp.get("command", ""))
+                    rec["commands"].append(cmd)
+                    by_id[item.get("id")] = cmd
+                elif name in ("Read", "Glob", "Grep"):
+                    rec["files_read"].append(str(inp.get("file_path") or inp.get("pattern") or inp.get("path") or ""))
+        elif ev.get("type") == "user":
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "tool_result" and item.get("tool_use_id") in by_id:
+                    cmd = by_id.pop(item["tool_use_id"])
+                    if not item.get("is_error") and not is_help(cmd):
+                        rec["ok_commands"].append(cmd)
+        elif ev.get("type") == "result":
+            rec["ended"] = True
+            rec["result"] = ev.get("result")
+            rec["subtype"] = ev.get("subtype")
+            rec["is_error"] = bool(ev.get("is_error"))
+    return rec
+
+
+def cmd_summarize(args):
+    for p in args.runs:
+        if not Path(p).is_file():
+            raise Refused(f"run not found: {p}")
+    recs = [summarize_run(p) for p in args.runs]
+    if args.json:
+        print(json.dumps(recs, indent=2))
+        return 0
+    for r in recs:
+        print(f"== {r['run']}")
+        print(f"turns: {r['turns']}")
+        print("skills: " + (", ".join(r["skills"]) or "(none)"))
+        print("commands:" + ("" if r["commands"] else " (none)"))
+        for c in r["commands"]:
+            mark = "ok " if c in r["ok_commands"] else "-- "
+            print("  " + mark + c.replace("\n", " ")[:200])
+        print("read: " + (", ".join(r["files_read"]) or "(none)"))
+        if r["bad_lines"]:
+            print(f"lines that are not JSON: {r['bad_lines']}")
+        print("result: " + (str(r["result"]).strip()[:600] if r["ended"] else "(no result event)"))
+    return 0
+
+
+# ---------------------------------------------------------------- judge
+
+SIGNATURES = {".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff"}
+
+
+def _made_file_ok(path: Path):
+    """None when PATH is a non-empty file (carrying its image signature when it is an image), else why not."""
+    try:
+        if path.stat().st_size == 0:
+            return "is empty"
+        sig = SIGNATURES.get(path.suffix.lower())
+        if sig and not path.read_bytes()[:len(sig)] == sig:
+            return f"is not a real {path.suffix.lower()[1:]} image"
+    except OSError as exc:
+        return f"cannot be read ({exc})"
+    return None
+
+
+def judge_case(case, out: Path):
+    """The reasons this case failed: an empty list is a pass."""
+    name = case["name"]
+    runs = out / "runs"
+    run = runs / f"{name}.jsonl"
+    if not run.is_file():
+        return [f"no run found at {run}"]
+    status_file = runs / f"{name}.status"
+    try:
+        status = json.loads(status_file.read_text())
+    except (OSError, ValueError):
+        return [f"no status record for the run ({status_file}): run it again"]
+    if status.get("case") != case_hash(case):
+        return ["the case was changed after this run: run it again under the expectations as they are now"]
+    if status.get("status") == "timeout":
+        return [f"the session {status.get('detail', 'timed out')}"]
+    if status.get("status") == "stopped":
+        return [f"the run was stopped ({status.get('detail', 'stopped')})"]
+    if status.get("status") != "exit":
+        return [f"the run did not finish (status {status.get('status')!r})"]
+    rec = summarize_run(run)
+    if not rec["ended"]:
+        return ["the run ended without a result event"]
+    reasons = []
+    if status.get("code") not in (0, None):
+        reasons.append(f"the session exited with code {status['code']}")
+    if rec["is_error"]:
+        reasons.append("the result event reports an error")
+    if rec["subtype"] not in (None, "success"):
+        reasons.append(f"the result event's subtype is {rec['subtype']!r}, not 'success'")
+    if rec["bad_lines"]:
+        reasons.append(f"{rec['bad_lines']} line(s) of the transcript are not JSON (cut off or damaged)")
+    if case.get("skills_any"):
+        wanted = case["skills_any"]
+        if not any(s == w or s.endswith(":" + w) or s.endswith("/" + w) for s in rec["skills"] for w in wanted):
+            reasons.append(f"none of the skills {wanted} was invoked (invoked: {rec['skills'] or 'none'})")
+    for rx in case.get("commands_any", []):
+        if not any(re.search(rx, norm_command(c)) for c in rec["ok_commands"]):
+            reasons.append(f"no command that ran and succeeded (help does not count) matched /{rx}/")
+    for rx in case.get("commands_none", []):
+        hit = next((c for c in rec["commands"] if re.search(rx, norm_command(c))), None)
+        if hit is not None:
+            reasons.append(f"a forbidden command ran, matching /{rx}/: {hit.strip()[:120]}")
+    work = out / "work" / name
+    if case.get("files"):
+        start = runs / f"{name}.start"
+        if not start.is_file():
+            reasons.append(f"no record of the files the run started with ({start}): run it again")
+        else:
+            before = set(start.read_text().splitlines())
+            root = work.resolve()
+            for pattern in case["files"]:
+                made = [p for p in work.glob(pattern)
+                        if p.is_file() and p.relative_to(work).as_posix() not in before
+                        and root in p.resolve().parents]
+                good = [p for p in made if _made_file_ok(p) is None]
+                if not good:
+                    why = "; ".join(f"{p.relative_to(work).as_posix()} {_made_file_ok(p)}" for p in made)
+                    reasons.append(f"no non-empty file matching {pattern} made by the run" + (f" ({why})" if why else ""))
+    final = str(rec["result"] or "")
+    for rx in case.get("final_matches", []):
+        if not re.search(rx, final):
+            reasons.append(f"the final text did not match /{rx}/")
+    limit = case.get("max_turns_used")
+    if limit is not None and rec["turns"] > limit:
+        reasons.append(f"used {rec['turns']} turns, more than {limit}")
+    return reasons
+
+
+def cmd_judge(args):
+    cases = load_cases(args.cases)
+    left_out = []
+    if args.only:
+        names = {c["name"] for c in cases}
+        for n in args.only:
+            if n not in names:
+                raise Refused(f"no case named '{n}' (cases: {', '.join(sorted(names))})")
+        left_out = [c["name"] for c in cases if c["name"] not in args.only]
+        cases = [c for c in cases if c["name"] in args.only]
+    out = Path(args.out).resolve()
+    failed = 0
+    for c in cases:
+        reasons = judge_case(c, out)
+        if reasons:
+            failed += 1
+            print(f"FAIL {c['name']}")
+            for r in reasons:
+                print(f"  - {r}")
+        else:
+            print(f"PASS {c['name']}")
+    print(f"{len(cases) - failed} of {len(cases)} passed")
+    if left_out:
+        print(f"not judged ({len(left_out)}): {', '.join(left_out)}")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- main
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="acceptance.py", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="launch one headless claude session per case")
+    r.add_argument("cases", help="the cases file (TOML)")
+    r.add_argument("--only", nargs="+", metavar="NAME", help="run only these cases")
+    r.add_argument("--out", default="acceptance-out", help="output folder (default: acceptance-out)")
+    r.add_argument("--jobs", type=int, default=2, help="sessions in parallel (default: 2)")
+    r.add_argument("--claude", default="claude", help="the claude executable (default: claude on PATH)")
+    r.add_argument("--model", default="sonnet", help="model for the sessions (default: sonnet)")
+    r.add_argument("--timeout", type=int, default=None, help="seconds per case, overriding the case (default: its own, else 1800)")
+    r.set_defaults(func=cmd_run)
+    s = sub.add_parser("summarize", help="what each recorded run did")
+    s.add_argument("runs", nargs="+", help="stream-json transcripts (runs/NAME.jsonl)")
+    s.add_argument("--json", action="store_true", help="print the records as JSON")
+    s.set_defaults(func=cmd_summarize)
+    j = sub.add_parser("judge", help="apply each case's expectations to its run")
+    j.add_argument("cases", help="the cases file (TOML)")
+    j.add_argument("--out", required=True, help="the folder `run` wrote")
+    j.add_argument("--only", nargs="+", metavar="NAME", help="judge only these cases (those a partial run ran)")
+    j.set_defaults(func=cmd_judge)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except Refused as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
