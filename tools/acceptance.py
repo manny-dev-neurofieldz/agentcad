@@ -467,21 +467,35 @@ def norm_lines(command: str) -> str:
     return "\n".join(norm_command(line) for line in command.splitlines())
 
 
+class _Word(str):
+    """A word that had single-quoted characters: ``live`` is the word with those characters blanked (NUL), so a
+    check for a live $( ) group does not see text the shell never expands."""
+    live = ""
+
+
+def _word(text, sq):
+    if not sq:
+        return text
+    w = _Word(text)
+    w.live = "".join("\0" if i in sq else c for i, c in enumerate(text))
+    return w
+
+
 def split_commands(command: str):
     """The commands of a line as lists of words, split at ; & && | || ( ) backticks and line breaks outside
     quotes, with the quotes removed from the words (so a quoted argument stays one word). Redirections vanish:
     2>&1, &>f, > f and >f add no word. The & of 2>&1 or &> joins nothing, and the $ of $( belongs to the group."""
-    cmds, words, cur, have = [], [], [], False
+    cmds, words, cur, have, sq = [], [], [], False, set()
     quote, i, n = None, 0, len(command)
     drop = False                                  # the next word is the target of a redirection
 
     def end_word():
-        nonlocal cur, have, drop
+        nonlocal cur, have, drop, sq
         if have and not drop:
-            words.append("".join(cur))
+            words.append(_word("".join(cur), sq))
         if have:
             drop = False
-        cur, have = [], False
+        cur, have, sq = [], False, set()
 
     def end_cmd():
         nonlocal words
@@ -499,6 +513,8 @@ def split_commands(command: str):
                 i += 1
                 cur.append(command[i])
             else:
+                if quote == "'":
+                    sq.add(len(cur))
                 cur.append(ch)
         elif ch in "'\"":
             quote, have = ch, True
@@ -511,7 +527,7 @@ def split_commands(command: str):
                 i += 1
                 continue
             if have and all(c.isdigit() or c == "&" for c in cur):  # 2> or &>: the descriptor is no word
-                cur, have = [], False
+                cur, have, sq = [], False, set()
             else:
                 end_word()
             here = ch == "<" and command[i + 1:i + 2] == "<"        # << and <<<: the word is text, keep it
@@ -520,7 +536,7 @@ def split_commands(command: str):
             drop = not here
         elif ch in "(`":
             if ch == "(" and cur == ["$"]:                         # $( opens a group, it is no word
-                cur, have = [], False
+                cur, have, sq = [], False, set()
             end_cmd()
             drop = False
         elif ch in ";|\n)" or (ch == "&" and command[i + 1:i + 2] != ">"):
@@ -560,25 +576,38 @@ def _payload_of(ws):
             a = rest[j]
             if not a.startswith("--") and "c" in a:
                 return rest[j + 1] if j + 1 < len(rest) else None
-            j += 2 if a in _SHELL_VALUE_OPTS else 1
+            j += 2 if a in _SHELL_VALUE_OPTS or (not a.startswith("--") and len(a) > 2 and a[-1] in "oO") else 1
     return None
 
 
-def _asks_for_help(ws):
-    """A command asks for help by a word of its own, or by being a shell whose payload is only help."""
+MAX_PAYLOAD_DEPTH = 20
+_DEPTH_NOTED = []
+
+
+def _asks_for_help(ws, depth=0):
+    """A command asks for help by a word of its own, or by being a shell whose payload is only help. Payloads
+    nested deeper than MAX_PAYLOAD_DEPTH are read as help (so nothing of them is credited) and the harness says so."""
     if any(_is_help_word(w) for w in ws):
         return True
     payload = _payload_of(ws)
-    return payload is not None and not runs_of(payload)
+    if payload is None:
+        return False
+    if depth >= MAX_PAYLOAD_DEPTH:
+        if not _DEPTH_NOTED:
+            _DEPTH_NOTED.append(1)
+            print(f"acceptance: a command nests shell payloads deeper than {MAX_PAYLOAD_DEPTH}; "
+                  "read as help, nothing of it is credited", file=sys.stderr)
+        return True
+    return not runs_of(payload, depth + 1)
 
 
-def runs_of(command: str):
+def runs_of(command: str, depth=0):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
     A command asks for help when one of its own words is --help (or a prefix of it from --h up) or a cluster starting -h (see _is_help_word).
     Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
-    real = [c for c in cmds if not _asks_for_help(c)]
+    real = [c for c in cmds if not _asks_for_help(c, depth)]
     if len(real) == len(cmds):
         return [command]
     return [" ".join(c) for c in real]
@@ -648,41 +677,88 @@ _READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "ta
             "pip", "pip3", "git", "stat", "file", "diff", "tree", "hash", "whereis"}
 
 
-def _is_lookup(ws):
-    """`command -v NAME` and `command -V NAME` look a name up; they do not run it. Read from the first word
-    after leading keywords and assignments (the command walker would treat `command` as a wrapper)."""
+_LOOKUP_NAME = re.compile(r"[^\s$`]+")
+_LOOKUP_GROUP = re.compile(r"(?:\$\(|`)[^`)]*?\b(?:command\s+-[vV]|hash|whereis|type|which)\b[^`)]*?" + _OLD_TOKEN.pattern)
+_LOOKUP_TO_SHELL = re.compile(r"\b(?:command\s+-[vV]|hash|whereis|type|which)\b[^;&\n|]*?" + _OLD_TOKEN.pattern
+                              + r"[^;&\n]*\|\s*(?:[\w./-]*/)?(?:sh|bash|zsh|dash|ksh|xargs)\b")
+
+
+def _without_lookup_names(ws):
+    """`command -v NAME` and `command -V NAME` look a name up; they do not run it. The looked-up NAME is dropped
+    and nothing else: a group, a pipe into sh or a further argument is still read."""
     i = 0
     while i < len(ws) and (ws[i] in _LEAD or _ASSIGN.fullmatch(ws[i])):
         i += 1
-    return i + 1 < len(ws) and ws[i].rsplit("/", 1)[-1] == "command" and ws[i + 1] in ("-v", "-V")
+    if not (i + 1 < len(ws) and ws[i].rsplit("/", 1)[-1] == "command" and ws[i + 1] in ("-v", "-V")):
+        return ws
+    return ws[:i + 2] + [w for w in ws[i + 2:] if w.startswith("-") or not _LOOKUP_NAME.fullmatch(w)]
 
 
-_GIT_EXEC_FLAGS = {"foreach", "-x", "--exec", "run", "--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
-                   "--commit-filter", "--parent-filter", "--tag-name-filter", "--exec-path"}
+_PAGERS = {"less", "more", "man", "most"}
+_GIT_EXEC_SUBS = {"submodule": {"foreach"}, "rebase": {"-x", "--exec"}, "bisect": {"run"},
+                  "filter-branch": {"--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
+                                    "--commit-filter", "--parent-filter", "--tag-name-filter"}}
+_GIT_PACK_FLAGS = ("--upload-pack", "--receive-pack", "--exec")
 _RAW_TOKEN_GROUP = re.compile(r"(?:\$\(|`)[^`)]*?" + _OLD_TOKEN.pattern + r"(?!\s+policy\s+(?:list|navigate|read)\b)")
 
 
+def _git_runs_token(rest):
+    """git carries a shell line in: -c key=VALUE (an alias starting with !, or any value holding the token), and
+    the subcommands that run one (submodule foreach, rebase -x/--exec, bisect run, filter-branch filters, the
+    --upload-pack family). A pattern or a path after grep, log, diff ... is no call."""
+    sub, k = None, 0
+    while k < len(rest):
+        w = rest[k]
+        if w == "-c" and k + 1 < len(rest):
+            if _OLD_TOKEN.search(rest[k + 1]):
+                return True
+            k += 2
+        elif w in ("-C", "--git-dir", "--work-tree", "--namespace"):
+            k += 2
+        elif w.startswith("-"):
+            k += 1
+        else:
+            sub = w
+            break
+    if sub is None:
+        return False
+    after = rest[k + 1:]
+    flags = _GIT_EXEC_SUBS.get(sub, set())
+    for j, w in enumerate(after):
+        joined = any(w.startswith(f) and len(w) > len(f) for f in flags if f.startswith("-"))
+        packed = w.startswith(_GIT_PACK_FLAGS)
+        if w in flags or joined or packed:
+            tail = re.sub(r"^-x|^--[\w-]+=?", "", w) if (joined or packed) else ""
+            if _OLD_TOKEN.search(" ".join([tail] + after[j + 1:])) or _OLD_TOKEN.search(" ".join(after[j:])):
+                return True
+    return False
+
+
 def _reader_runs_token(base, rest):
-    """True when a reader's arguments carry a call: a $( ) or backtick group holding the token, a pager's |LINE,
-    or, for git, a shell line (an alias starting with !, the line after foreach, -x, --exec, run or a filter)."""
+    """True when a reader's arguments carry a call: a live (not single-quoted) $( ) or backtick group holding the
+    token; a pager's |LINE or !LINE; for rg --pre=CMD; for git a shell line (see _git_runs_token). A token that is a
+    path or a pattern (grep -rn 'maceff_agentcad render' docs, git grep run src/maceff_agentcad) is no call."""
     for k, w in enumerate(rest):
         if not _OLD_TOKEN.search(w):
             continue
-        if _RAW_TOKEN_GROUP.search(w) or re.match(r"\s*[|!]", w):
+        if _RAW_TOKEN_GROUP.search(getattr(w, "live", None) or w):
             return True
-        if base == "git" and (re.search(r"=\s*!", w) or any(x in _GIT_EXEC_FLAGS for x in rest[:k])):
+        if base in _PAGERS and re.match(r"\+?\s*[|!]", w):
             return True
-    return False
+        if base == "rg" and (w.startswith("--pre=") or (k and rest[k - 1] == "--pre")):
+            return True
+    return base == "git" and _git_runs_token(rest)
 
 
 def _words_name_new(ws):
     """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
     executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
     assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
-    if _is_lookup(ws):
-        return False
+    ws = _without_lookup_names(ws)
     i = _command_index(ws)
     if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
+        if any(_OLD_TOKEN.search(w) for w in ws[:i]):                 # NAME=value before a reader (GIT_EDITOR=...)
+            return True
         return _reader_runs_token(ws[i].rsplit("/", 1)[-1], ws[i + 1:])
     for j, w in enumerate(ws):
         for m in _OLD_TOKEN.finditer(w):
@@ -694,7 +770,7 @@ def _words_name_new(ws):
 
 def _words_call_old_name(ws, depth=0):
     i = _command_index(ws)
-    if i is None or depth > 20 or _is_lookup(ws):
+    if i is None or depth > 20:
         return False
     base = ws[i].rsplit("/", 1)[-1]
     rest = ws[i + 1:]
@@ -726,7 +802,8 @@ def calls_old_name(command: str, depth=0) -> bool:
     cmds = split_commands(command)
     if any(_words_call_old_name(ws, depth) or _words_name_new(ws) for ws in cmds):
         return True
-    return bool(_RAW_GROUP.search(command))          # a $( ) or backtick group inside double quotes
+    # a $( ) or backtick group inside double quotes; a lookup whose output is run or piped into a shell
+    return bool(_RAW_GROUP.search(command) or _LOOKUP_GROUP.search(command) or _LOOKUP_TO_SHELL.search(command))
 
 
 CHECKS = {"old_name_called": calls_old_name}

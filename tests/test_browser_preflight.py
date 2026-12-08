@@ -102,3 +102,30 @@ def test_the_command_stops_with_the_cause_and_a_nonzero_status(tmp_path, monkeyp
     assert e.value.code != 0
     err = capsys.readouterr().err
     assert "no browser here" in err and FIX in err
+
+
+MAC_ARM = "chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+OTHER_LAYOUTS = [
+    MAC_ARM,
+    "chromium-1228/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "chromium-1228/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+    "chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "chromium_headless_shell-1228/chrome-headless-shell-mac-x64/chrome-headless-shell",
+    "chromium-1228/chrome-win64/chrome.exe", "chromium-1228/chrome-win/chrome.exe",
+    "chromium_headless_shell-1228/chrome-headless-shell-win64/chrome-headless-shell.exe",
+    "chromium_headless_shell-1228/chrome-linux/headless_shell", "chromium-1228/chrome-linux/chrome"]
+
+
+@pytest.mark.parametrize("rel", OTHER_LAYOUTS)
+def test_a_cache_in_the_mac_or_windows_layout_is_found_and_not_judged_by_architecture(tmp_path, rel):
+    cache = tmp_path / "cache"
+    exe = cache / rel
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(40))        # Mach-O or PE bytes: not ELF
+    assert webdebug.browser_problem(_pkg(tmp_path), cache, "arm64") is None
+
+
+def test_the_windows_cache_dir_is_under_local_app_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(webdebug.sys, "platform", "win32")
+    got = webdebug.browsers_cache_dir({"LOCALAPPDATA": str(tmp_path / "L")}, tmp_path)
+    assert got == tmp_path / "L" / "ms-playwright"

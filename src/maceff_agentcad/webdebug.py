@@ -29,9 +29,16 @@ _ELF_MACHINES = {3: "i386", 40: "arm", 62: "x86_64", 183: "aarch64"}
 _MACHINE_ALIASES = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64", "armv8l": "arm", "armv7l": "arm",
                     "i686": "i386", "i586": "i386"}
 # where a build keeps its executable, by build folder prefix
+_MAC_APP = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 _EXECUTABLES = {"chromium_headless_shell": ["chrome-headless-shell-linux64/chrome-headless-shell",
-                                            "chrome-linux/headless_shell"],
-                "chromium": ["chrome-linux64/chrome", "chrome-linux/chrome"]}
+                                            "chrome-linux/headless_shell",
+                                            "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+                                            "chrome-headless-shell-mac-x64/chrome-headless-shell",
+                                            "chrome-headless-shell-win64/chrome-headless-shell.exe"],
+                "chromium": ["chrome-linux64/chrome", "chrome-linux/chrome",
+                             "chrome-mac-arm64/" + _MAC_APP, "chrome-mac-x64/" + _MAC_APP,
+                             "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+                             "chrome-win64/chrome.exe", "chrome-win/chrome.exe"]}
 
 
 def browsers_cache_dir(env=None, home=None) -> Path:
@@ -41,6 +48,8 @@ def browsers_cache_dir(env=None, home=None) -> Path:
     if given and given != "0":
         return Path(given)
     home = Path.home() if home is None else Path(home)
+    if sys.platform == "win32":
+        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "ms-playwright"
     if sys.platform == "darwin":
         return home / "Library" / "Caches" / "ms-playwright"
     return home / ".cache" / "ms-playwright"
