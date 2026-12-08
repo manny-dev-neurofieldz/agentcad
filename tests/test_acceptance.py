@@ -819,7 +819,7 @@ def _shipped_old_name(cmd, tmp_path):
 
 @pytest.mark.parametrize("cmd", [
     "env -i agentcad info", "env FOO=1 agentcad info", "env -u X agentcad info", "nice -n 5 agentcad info",
-    "timeout 10 agentcad info", "timeout -s KILL 10 agentcad info", "sudo -u x agentcad info",
+    "timeout 10 agentcad info", "timeout -s KILL 10 agentcad info", "sudo -u x agentcad info", "taskset 1 agentcad info", "taskset -c 0 agentcad info", "chrt -f 10 agentcad info",
     "eval agentcad info", 'eval "agentcad info"', "while true; do agentcad info; done",
     "until false; do agentcad info; done", "while agentcad info; do true; done", "{ agentcad info; }",
     "f() { agentcad info; }", "`agentcad info`", "echo $(agentcad info)", "nohup nice -n 1 agentcad info",

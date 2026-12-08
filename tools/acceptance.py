@@ -533,7 +533,8 @@ _WRAPPERS = {"env": ({"-u", "-C", "-S"}, 0), "sudo": ({"-u", "-g", "-h", "-p", "
              "doas": ({"-u", "-C"}, 0), "nice": ({"-n"}, 0), "ionice": ({"-c", "-n", "-p"}, 0),
              "timeout": ({"-s", "-k"}, 1), "time": ({"-f", "-o"}, 0), "nohup": (set(), 0), "exec": ({"-a"}, 0),
              "command": (set(), 0), "builtin": (set(), 0), "setsid": (set(), 0), "stdbuf": ({"-i", "-o", "-e"}, 0),
-             "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0)}
+             "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0),
+             "taskset": (set(), 1), "chrt": (set(), 1)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 _OLD_NAMES = {"agentcad", "maceff_agentcad", "maceff_agentcad.cli"}
 _OLD_TOKEN = re.compile(r"(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])")
