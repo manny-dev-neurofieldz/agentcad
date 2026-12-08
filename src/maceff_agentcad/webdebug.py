@@ -15,9 +15,94 @@ CLI:
 """
 
 import asyncio
+import json
+import os
+import platform
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
+from typing import List, Optional
+
+INSTALL_FIX = "python -m playwright install chromium"
+# ELF e_machine values of the architectures a Chromium build comes in
+_ELF_MACHINES = {3: "i386", 40: "arm", 62: "x86_64", 183: "aarch64"}
+_MACHINE_ALIASES = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64", "armv8l": "arm", "armv7l": "arm",
+                    "i686": "i386", "i586": "i386"}
+# where a build keeps its executable, by build folder prefix
+_EXECUTABLES = {"chromium_headless_shell": ["chrome-headless-shell-linux64/chrome-headless-shell",
+                                            "chrome-linux/headless_shell"],
+                "chromium": ["chrome-linux64/chrome", "chrome-linux/chrome"]}
+
+
+def browsers_cache_dir(env=None, home=None) -> Path:
+    """Where Playwright keeps its browsers: PLAYWRIGHT_BROWSERS_PATH when set, else the per-user cache."""
+    env = os.environ if env is None else env
+    given = env.get("PLAYWRIGHT_BROWSERS_PATH")
+    if given and given != "0":
+        return Path(given)
+    home = Path.home() if home is None else Path(home)
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "ms-playwright"
+    return home / ".cache" / "ms-playwright"
+
+
+def _playwright_dir() -> Optional[Path]:
+    import importlib.util
+    spec = importlib.util.find_spec("playwright")
+    return Path(spec.origin).parent if spec and spec.origin else None
+
+
+def _elf_machine(path: Path) -> Optional[str]:
+    """The architecture an ELF file was built for, read from its header; None when it is not ELF or unreadable."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(20)
+    except OSError:
+        return None
+    if len(head) < 20 or head[:4] != b"\x7fELF":
+        return None
+    code = int.from_bytes(head[18:20], "little" if head[5] == 1 else "big")
+    return _ELF_MACHINES.get(code, f"machine {code}")
+
+
+def browser_problem(pkg_dir, cache_dir, machine: Optional[str] = None) -> Optional[str]:
+    """One line naming why no browser can run here, or None when one can: Playwright is missing, the build the
+    installed Playwright expects is not in the browser cache, or the cached executable is built for another
+    architecture than MACHINE (default: this host's). Every message names the fix."""
+    if pkg_dir is None:
+        return f"Playwright is not installed; run: pip install playwright && {INSTALL_FIX}"
+    machine = (machine or platform.machine()).lower()
+    machine = _MACHINE_ALIASES.get(machine, machine)
+    try:
+        listed = json.loads((Path(pkg_dir) / "driver" / "package" / "browsers.json").read_text())["browsers"]
+        revisions = {b["name"]: str(b["revision"]) for b in listed}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None                       # a Playwright this check cannot read: leave the verdict to Playwright
+    wanted = []                           # (folder, executables) in the order a headless launch prefers
+    if "chromium-headless-shell" in revisions:
+        wanted.append(("chromium_headless_shell-" + revisions["chromium-headless-shell"],
+                       _EXECUTABLES["chromium_headless_shell"]))
+    if "chromium" in revisions:
+        wanted.append(("chromium-" + revisions["chromium"], _EXECUTABLES["chromium"]))
+    cache_dir = Path(cache_dir)
+    found, built_for = False, None
+    for folder, exes in wanted:
+        for rel in exes:
+            exe = cache_dir / folder / rel
+            if exe.is_file():
+                found = True
+                arch = _elf_machine(exe)
+                if arch is None or arch == machine:
+                    return None
+                built_for = built_for or (folder, arch)
+    if found:
+        folder, arch = built_for
+        return (f"The cached browser {cache_dir / folder} is built for {arch} but this machine is {machine}; "
+                f"remove it and run: {INSTALL_FIX}")
+    names = " or ".join(f for f, _ in wanted) or "a chromium build"
+    revs = ", ".join(f"{k} {v}" for k, v in revisions.items() if k.startswith("chromium") and "tip" not in k)
+    return (f"No browser build for the installed Playwright ({revs}): looked for {names} in {cache_dir}; "
+            f"run: {INSTALL_FIX}")
 
 
 @dataclass

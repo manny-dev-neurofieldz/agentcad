@@ -67,7 +67,7 @@ A finalized session leaves a viewer: one HTML page per project that shows every 
 
 ## 2 Checking a Page
 
-`maceff_agentcad check HTML` opens the page in a headless Chromium (through Playwright), waits until the network is idle or `-t`/`--timeout` milliseconds have passed (default 10000) and then two seconds more, and reports every console error and page error. It exits 1 when there is any. It needs Playwright and a Chromium build for the machine's architecture; without them it cannot run.
+`maceff_agentcad check HTML` opens the page in a headless Chromium (through Playwright), waits until the network is idle or `-t`/`--timeout` milliseconds have passed (default 10000) and then two seconds more, and reports every console error and page error. It exits 1 when there is any. It needs Playwright and a Chromium build for the machine's architecture; without them it cannot run, and before launching it says in one line which is missing: Playwright itself, the browser build the installed Playwright expects (naming the build and the folder it looked in), or a cached browser built for another architecture than the machine's. Each message names the fix, `python -m playwright install chromium`, and the command exits 1.
 
 The check sees script errors and nothing else. A page that loads clean can still show the wrong part, an empty 3D view, a missing findings block or a broken image. Open the page and look at it before calling it right; a clean check is a precondition, not a review.
 
