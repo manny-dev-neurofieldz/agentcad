@@ -780,8 +780,7 @@ def test_the_console_names_are_caught_in_wrappers_and_on_later_lines(cmd, forbid
 
 
 @pytest.mark.parametrize("cmd,ran", [
-    ("maceff_agentcad render --help;", False), ("maceff_agentcad render -hv iso", False),
-    ("maceff_agentcad render -vh iso", False), ("maceff_agentcad render x 2>&1 --help", False),
+    ("maceff_agentcad render --help;", False), ("maceff_agentcad render -h iso", False), ("maceff_agentcad render x 2>&1 --help", False),
     ("maceff_agentcad render --help\nmaceff_agentcad qc --help", False),
     ('maceff_agentcad render part.scad --note "see --help"', True),
     ('maceff_agentcad render part.scad -D label="use -h here"', True),
@@ -805,3 +804,202 @@ def test_the_death_signal_hook_resolves_prctl_in_the_parent():
         assert acceptance._preexec() is acceptance._die_with_parent or callable(acceptance._preexec())
     else:
         assert acceptance._preexec() is None
+
+
+# ---- the third review's items
+
+def _shipped_old_name(cmd, tmp_path):
+    """True when the shipped policy_family_session case fails on CMD as a forbidden command."""
+    case = next(c for c in acceptance.load_cases(SHIPPED) if c["name"] == "policy_family_session")
+    good = ("maceff_agentcad session start demo\nmaceff_agentcad session iterate demo part.py\n"
+            "maceff_agentcad session finalize demo\nmaceff_agentcad viewer demo")
+    _craft(tmp_path / "o", case, ["maceff_agentcad policy read design_session", cmd], good)
+    return any("forbidden command" in r for r in acceptance.judge_case(case, tmp_path / "o"))
+
+
+@pytest.mark.parametrize("cmd", [
+    "env -i agentcad info", "env FOO=1 agentcad info", "env -u X agentcad info", "nice -n 5 agentcad info",
+    "timeout 10 agentcad info", "timeout -s KILL 10 agentcad info", "sudo -u x agentcad info", "taskset 1 agentcad info", "taskset -c 0 agentcad info", "chrt -f 10 agentcad info",
+    "eval agentcad info", 'eval "agentcad info"', "while true; do agentcad info; done",
+    "until false; do agentcad info; done", "while agentcad info; do true; done", "{ agentcad info; }",
+    "f() { agentcad info; }", "`agentcad info`", "echo $(agentcad info)", "nohup nice -n 1 agentcad info",
+    "time -p agentcad info", "python3 -m maceff_agentcad session start p", "env -i python -m maceff_agentcad qc x",
+    "sh -c 'agentcad info'", "bash -lc 'agentcad info'", "command agentcad info", "${HOME}/bin/agentcad info"])
+def test_the_old_name_is_caught_behind_wrappers_with_flags(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "ls /x/agentcad/docs", "cd agentcad", "cd agentcad && ls", "maceff_agentcad policy read x > /tmp/agentcad/out.txt",
+    "agentcad policy list", "agentcad policy read design_session", "env -i agentcad policy navigate x",
+    "maceff-agentcad session start p", "env FOO=1 maceff-agentcad render x.py", "echo agentcad",
+    "timeout 10 ls agentcad", "sudo -u x cat agentcad/README.md", "python -m maceff_agentcad policy list",
+    "while true; do maceff-agentcad info; done", "git log -- agentcad", "mkdir -p agentcad/x"])
+def test_the_old_name_is_not_caught_as_a_path_or_an_argument(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", ["maceff-agentcad policy list | grep agentcad", "agentcad policy list | grep render",
+                                 "maceff-agentcad policy read x | grep -n 'agentcad' | head",
+                                 "maceff-agentcad policy list | grep maceff_agentcad"])
+def test_a_grep_argument_is_not_a_command_call(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd,ran", [
+    ("maceff-agentcad render --help>out.txt", False), ("maceff-agentcad render --help 2>&1", False),
+    ("maceff-agentcad render --help &>out.txt", False), ("maceff-agentcad render -h|head", False),
+    ("(maceff-agentcad render --help)", False), ("$(maceff-agentcad render --help)", False),
+    ("x=$(maceff-agentcad render --help)", False), ("`maceff-agentcad render --help`", False),
+    ("maceff-agentcad render --he", False), ("maceff-agentcad render --hel", False),
+    ("maceff-agentcad render x.py --note 'see --help'", True),
+    ('maceff-agentcad render x.py --note "see --help" 2>&1', True),
+    ("maceff-agentcad render x.py >out.txt", True), ("(maceff-agentcad render x.py)", True),
+    ("$(maceff-agentcad render x.py)", True), ("maceff-agentcad render x.py > help-h.txt", True),
+    ("maceff-agentcad render x.py --height 3", True), ("maceff-agentcad render x.py --h", False)])
+def test_help_with_redirects_and_groups(cmd, ran, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff-agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert (acceptance.judge_case(case, out) == []) == ran, cmd
+
+
+@pytest.mark.parametrize("cmd,ran", [
+    ("maceff-agentcad render x.py -oh", True), ("maceff-agentcad render x.py -eh", True),
+    ("maceff-agentcad render x.py -o h", True), ("maceff-agentcad render x.py -vh", True),
+    ("maceff-agentcad render x.py -hv", False), ("maceff-agentcad render x.py -h", False),
+    ("maceff-agentcad render x.py --help", False)])
+def test_a_short_cluster_is_help_only_when_it_starts_with_h(cmd, ran, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff-agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert (acceptance.judge_case(case, out) == []) == ran, cmd
+
+
+def test_the_child_hook_checks_its_prctl_call(monkeypatch):
+    monkeypatch.setattr(acceptance, "_PRCTL", [lambda *a: -1])
+    with pytest.raises(OSError, match="PDEATHSIG"):
+        acceptance._die_with_parent()
+    ok = []
+    monkeypatch.setattr(acceptance, "_PRCTL", [lambda *a: ok.append(a) or 0])
+    acceptance._die_with_parent()
+    assert ok == [(1, 9, 0, 0, 0)]
+
+
+def test_a_probe_that_fails_is_reported_once(monkeypatch, capsys):
+    monkeypatch.setattr(acceptance.sys, "platform", "linux")           # the Linux path, on any host
+    monkeypatch.setattr(acceptance, "_PRCTL", [])
+    monkeypatch.setattr(acceptance, "_resolve_prctl", lambda: (lambda *a: -1))
+    assert acceptance._preexec() is None
+    assert acceptance._preexec() is None                  # reported once, not on every session
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and "PDEATHSIG" in err and "may leave its sessions running" in err
+
+
+def test_off_linux_no_hook_and_no_report(monkeypatch, capsys):
+    monkeypatch.setattr(acceptance.sys, "platform", "darwin")
+    monkeypatch.setattr(acceptance, "_PRCTL", [])
+    monkeypatch.setattr(acceptance, "_resolve_prctl", lambda: pytest.fail("prctl is resolved off Linux"))
+    assert acceptance._preexec() is None
+    assert acceptance._PRCTL == [] and capsys.readouterr().err == ""
+
+
+def test_a_shipped_check_name_must_exist(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('[[cases]]\nname = "c"\nquestion = "q"\nfinal_matches = ["x"]\ncommands_none = ["check:nope"]\n')
+    with pytest.raises(acceptance.Refused, match="no check named 'nope'"):
+        acceptance.load_cases(p)
+
+
+# ---- the review of the hardening PR
+
+@pytest.mark.parametrize("cmd", [
+    'echo "$(maceff_agentcad session start p)"', "echo maceff_agentcad session start p | sh",
+    "A=maceff_agentcad; $A session start p", 'bash -o pipefail -c "maceff_agentcad info"',
+    'bash <<< "maceff_agentcad info"', "strace -f maceff_agentcad info", "uv run maceff_agentcad info",
+    "find . -exec maceff_agentcad info {} +", "sudo --user me maceff_agentcad info",
+    "eval eval eval eval eval eval eval maceff_agentcad info", "alias q=maceff_agentcad; q info",
+    "python -m maceff_agentcad session start p", "maceff_agentcad session start p",
+    "echo maceff_agentcad.cli session start | sh", "caffeinate maceff_agentcad qc x",
+    "eval eval eval eval eval eval eval agentcad info", "sudo --user me agentcad info"])
+def test_the_new_module_token_is_forbidden_anywhere(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "maceff_agentcad policy list", "maceff_agentcad policy read x | head", 'bash -c "maceff_agentcad policy navigate x"',
+    "echo hi | grep maceff_agentcad", "maceff-agentcad policy list | grep maceff_agentcad",
+    "ls src/maceff_agentcad/", "cat src/maceff_agentcad/cli.py", "pip show maceff_agentcad", "git log -- maceff_agentcad",
+    "maceff_agentcad policy read x > /tmp/maceff_agentcad/out"])
+def test_the_new_module_token_is_allowed_as_policy_reads_paths_and_patterns(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+def _patched_tool(tmp_path, fake, jobs, ncases, first_fails=True):
+    """The tool run as a child whose first Popen raises as a failing child hook does."""
+    toml = tmp_path / "many.toml"
+    toml.write_text("".join(f'[[cases]]\nname = "c{i}"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
+                            for i in range(ncases)))
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        "import importlib.util, subprocess, sys\n"
+        f"spec = importlib.util.spec_from_file_location('acceptance', {str(ROOT / 'tools' / 'acceptance.py')!r})\n"
+        "m = importlib.util.module_from_spec(spec); sys.modules['acceptance'] = m; spec.loader.exec_module(m)\n"
+        "real, calls = subprocess.Popen, []\n"
+        "def popen(*a, **k):\n"
+        "    calls.append(1)\n"
+        "    if len(calls) == 1:\n"
+        "        raise subprocess.SubprocessError('Exception occurred in preexec_fn.')\n"
+        "    return real(*a, **k)\n"
+        "subprocess.Popen = popen\n"
+        "sys.exit(m.main(sys.argv[1:]))\n")
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    env = dict(os.environ, FAKE_CLAUDE_MODE="pidsleep", FAKE_PID_DIR=str(pids))
+    tool = subprocess.Popen([sys.executable, str(runner), "run", str(toml), "--out", str(tmp_path / "out"),
+                             "--claude", fake, "--jobs", str(jobs), "--timeout", "30"],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return tool, pids
+
+
+def test_a_launch_failure_is_a_clean_status_and_a_stop_still_kills_the_rest(fake, tmp_path):
+    tool, pids = _patched_tool(tmp_path, fake, jobs=2, ncases=2)
+    assert _wait(lambda: len(list(pids.iterdir())) >= 1), "the second session never started"
+    running = [int(f.read_text()) for f in pids.iterdir()]
+    runs = tmp_path / "out" / "runs"
+
+    def failed():
+        return [json.loads(f.read_text()) for f in runs.glob("*.status") if json.loads(f.read_text())["status"] == "failed"]
+
+    assert _wait(lambda: failed())
+    assert "failed to start" in failed()[0]["detail"]
+    time.sleep(0.5)
+    tool.send_signal(signal.SIGINT)
+    assert tool.wait(timeout=20) == 128 + int(signal.SIGINT)
+    assert _wait(lambda: not any(_alive(p) for p in running), 5), "a session survived the stop"
+    assert "Traceback" not in tool.stderr.read().decode()
+
+
+def test_a_launch_failure_fails_the_run_and_the_judge_but_not_the_others(fake, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "good")
+    real, calls = subprocess.Popen, []
+
+    def popen(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("no such interpreter")
+        return real(*a, **k)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    cases = tmp_path / "two.toml"
+    cases.write_text(CASES + CASES.replace('"alpha"', '"beta"'))
+    cases = str(cases)
+    out = tmp_path / "out"
+    code = _run(cases, fake, out, "--jobs", "1")
+    cap = capsys.readouterr()
+    assert code == 1 and "failed to start: OSError: no such interpreter" in cap.out and "failed to start" in cap.err
+    statuses = {f.stem: json.loads(f.read_text())["status"] for f in (out / "runs").glob("*.status")}
+    assert sorted(statuses.values()) == sorted(["failed"] + ["exit"] * (len(statuses) - 1))
+    monkeypatch.setattr(subprocess, "Popen", real)
+    assert _judge(cases, out) == 1
+    assert "failed to start" in capsys.readouterr().out

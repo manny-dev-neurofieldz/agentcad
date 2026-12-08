@@ -22,8 +22,9 @@ Cases file (TOML, one ``[[cases]]`` table per case)::
     non-empty), plus the limits commands_none and max_turns_used.
 
 What counts: ``commands_any`` matches only commands that ran and succeeded (the tool_result event for the
-command is not an error), and never a command that only asks for help (--help, -h); ``commands_none`` fails
-the case if ANY command, succeeded or not, matches; ``files`` must be non-empty files made by the run (a
+command is not an error), and never a command that only asks for help (--help, -h, as a word of its own; -oh is
+not help, -hv is); ``commands_none`` fails the case if ANY command, succeeded or not, matches a regex, or fails a named
+check (an entry ``check:NAME``, see CHECKS: ``check:old_name_called`` is the old console name used as a command); ``files`` must be non-empty files made by the run (a
 .png must carry the PNG signature, a .jpg the JPEG one). A run that timed out or was stopped fails, and so
 does a run whose case changed after it ran.
 
@@ -34,7 +35,8 @@ is an empty folder. Output under DIR (default acceptance-out): ``work/NAME`` (th
 
 It costs model usage and is not part of CI: run it once before each release.
 
-Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate); ``judge`` 0
+Exit status: ``run`` 0 when every selected session was launched and ended (judging is separate), 1 when a
+session could not be started (its status is ``failed``, the others go on); ``judge`` 0
 when every case passes, 1 otherwise; 2 for a refusal to start (missing cases file, unknown mode, unknown case
 name, missing claude executable, a case without a name or question or without an expectation).
 ``run`` exits 128+N when signal N (INT, TERM, HUP, QUIT) stopped it, also while the plugin is being exported:
@@ -65,9 +67,10 @@ KNOWN_KEYS = {"name", "mode", "question", "timeout", "max_turns", "skills_any", 
 LIST_KEYS = ("skills_any", "commands_any", "files", "final_matches", "commands_none")
 POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
 OUT_MARKER = ".acceptance-out"
+CHECK_PREFIX = "check:"          # a commands_none entry that names a Python check instead of a regex
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
-HELP_RX = re.compile(r"--help|-[A-Za-z]*h[A-Za-z]*")      # a whole word, tested alone
+HELP_RX = re.compile(r"--h(?:e(?:lp?)?)?|-h[A-Za-z]*")      # a whole word, tested alone
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
 DEFAULT_TIMEOUT = 1800
 DEFAULT_MAX_TURNS = 40
@@ -127,6 +130,11 @@ def load_cases(path: Path):
                 raise Refused(f"{path}: case '{name}': files pattern {pattern!r} must stay inside the work folder")
         for key in ("commands_any", "commands_none", "final_matches"):
             for rx in c.get(key, []):
+                if key == "commands_none" and rx.startswith(CHECK_PREFIX):
+                    if rx[len(CHECK_PREFIX):] not in CHECKS:
+                        raise Refused(f"{path}: case '{name}': no check named '{rx[len(CHECK_PREFIX):]}' "
+                                      f"(checks: {', '.join(sorted(CHECKS))})")
+                    continue
                 try:
                     compiled = re.compile(rx)
                 except re.error as exc:
@@ -180,28 +188,41 @@ class Stopped(BaseException):
         self.signum = signum
 
 
-_PRCTL = []                        # the resolved prctl, looked up once in the parent
+_PRCTL = []                        # the resolved prctl, looked up and probed once in the parent
+
+
+def _resolve_prctl():
+    import ctypes
+    return ctypes.CDLL(None, use_errno=True).prctl
 
 
 def _die_with_parent():
     """Runs in the child before exec, on Linux only: the session gets SIGKILL when the tool dies, even by an
-    uncatchable SIGKILL. It makes one C call on a function the parent already resolved: no import, no library
-    load, nothing that takes a lock between fork and exec. Only the session's own process is covered: a
-    grandchild it started may outlive a KILLed tool (see the docs)."""
-    _PRCTL[0](1, 9, 0, 0, 0)       # PR_SET_PDEATHSIG, SIGKILL
+    uncatchable SIGKILL. It makes one C call on a function the parent already resolved and probed: no import,
+    no library load, nothing that takes a lock between fork and exec. A failing call raises, which Popen turns
+    into an error in the parent (the child cannot print reliably, so it does not try): a session never starts
+    unprotected without a word. Only the session's own process is covered: a grandchild it started may outlive
+    a KILLed tool (see the docs)."""
+    if _PRCTL[0](1, 9, 0, 0, 0) != 0:                      # PR_SET_PDEATHSIG, SIGKILL
+        raise OSError("prctl(PR_SET_PDEATHSIG) failed")
 
 
 def _preexec():
-    """The preexec_fn for a session, or None where it does not apply (not Linux, or prctl cannot be found:
-    then the protection is absent, and the tool says so once on stderr)."""
+    """The preexec_fn for a session, or None where it does not apply (not Linux, or prctl cannot be found or
+    does not answer a harmless PR_GET_PDEATHSIG probe: then the protection is absent, and the tool says so once
+    on stderr)."""
     if not sys.platform.startswith("linux"):
         return None
     if not _PRCTL:
         try:
             import ctypes
-            _PRCTL.append(ctypes.CDLL(None, use_errno=True).prctl)
+            fn = _resolve_prctl()
+            if fn(2, ctypes.byref(ctypes.c_int()), 0, 0, 0) != 0:      # PR_GET_PDEATHSIG
+                raise OSError("the PR_GET_PDEATHSIG probe failed")
+            _PRCTL.append(fn)
         except Exception as exc:
-            print(f"acceptance: no prctl ({exc}): a killed tool may leave its sessions running", file=sys.stderr)
+            print(f"acceptance: no PDEATHSIG protection ({exc}): a killed tool may leave its sessions running",
+                  file=sys.stderr)
             _PRCTL.append(None)
     return _die_with_parent if _PRCTL[0] is not None else None
 
@@ -289,7 +310,12 @@ def _launch(case, claude, model, out: Path, plugin_dir, timeout_flag, fleet):
     timeout = timeout_flag if timeout_flag is not None else case.get("timeout", DEFAULT_TIMEOUT)
     _write_status(runs, name, case, "running")
     with open(runs / f"{name}.jsonl", "wb") as so, open(runs / f"{name}.err", "wb") as se:
-        proc = fleet.start(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=so, stderr=se)
+        try:
+            proc = fleet.start(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=so, stderr=se)
+        except Exception as exc:                  # a Popen failure (no such interpreter, a failing child hook)
+            reason = f"{type(exc).__name__}: {exc}"
+            _write_status(runs, name, case, "failed", detail=f"failed to start: {reason}")
+            return name, f"failed to start: {reason}"
         if proc is None:
             _write_status(runs, name, case, "stopped", detail="stopped before it started")
             return name, "not started (stopping)"
@@ -352,6 +378,7 @@ def cmd_run(args):
     old = {s: signal.signal(s, _handler) for s in STOP_SIGNALS}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs)
     stopped = None
+    failed = 0
     try:
         if any(c["mode"] == "plugin" for c in cases):        # the handlers are already in: a stop here is clean too
             if plugin_dir.exists():
@@ -361,6 +388,7 @@ def cmd_run(args):
         for fut in concurrent.futures.as_completed(futures):
             name, how = fut.result()
             print(f"{name}: {how}")
+            failed += how.startswith("failed to start")
     except (Stopped, KeyboardInterrupt) as exc:
         stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
         fleet.stopping = True
@@ -368,14 +396,32 @@ def cmd_run(args):
             signal.signal(s, signal.SIG_IGN)
         pool.shutdown(wait=False, cancel_futures=True)       # no queued case starts
         fleet.stop()                                         # every running group dies
+    except BaseException:                                    # anything else: no session may outlive the tool
+        fleet.stopping = True
+        pool.shutdown(wait=False, cancel_futures=True)
+        fleet.stop()
+        raise
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+        while True:                                          # a stop during this wait still kills every session
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+                break
+            except (Stopped, KeyboardInterrupt) as exc:
+                stopped = exc.signum if isinstance(exc, Stopped) else signal.SIGINT
+                fleet.stopping = True
+                for sg in STOP_SIGNALS:
+                    signal.signal(sg, signal.SIG_IGN)
+                pool.shutdown(wait=False, cancel_futures=True)
+                fleet.stop()
         for s, h in old.items():
             signal.signal(s, h)
     if stopped is not None:
         print(f"stopped by {signal.Signals(stopped).name}: running sessions killed, queued cases not started",
               file=sys.stderr)
         return 128 + int(stopped)
+    if failed:
+        print(f"{failed} case(s) failed to start: see the status files in {out / 'runs'}", file=sys.stderr)
+        return 1
     print(f"transcripts in {out / 'runs'}; now: python tools/acceptance.py judge CASES --out {args.out}")
     return 0
 
@@ -415,15 +461,19 @@ def norm_lines(command: str) -> str:
 
 
 def split_commands(command: str):
-    """The commands of a line as lists of words, split at ; & && | || and line breaks outside quotes, with the
-    quotes removed from the words (so a quoted argument stays one word). The & of 2>&1 or &> joins nothing."""
+    """The commands of a line as lists of words, split at ; & && | || ( ) backticks and line breaks outside
+    quotes, with the quotes removed from the words (so a quoted argument stays one word). Redirections vanish:
+    2>&1, &>f, > f and >f add no word. The & of 2>&1 or &> joins nothing, and the $ of $( belongs to the group."""
     cmds, words, cur, have = [], [], [], False
     quote, i, n = None, 0, len(command)
+    drop = False                                  # the next word is the target of a redirection
 
     def end_word():
-        nonlocal cur, have
-        if have:
+        nonlocal cur, have, drop
+        if have and not drop:
             words.append("".join(cur))
+        if have:
+            drop = False
         cur, have = [], False
 
     def end_cmd():
@@ -449,8 +499,26 @@ def split_commands(command: str):
             i += 1
             cur.append(command[i])
             have = True
-        elif ch in ";|\n" or (ch == "&" and not (command[i - 1:i] in ("<", ">") or command[i + 1:i + 2] == ">")):
+        elif ch in "<>":
+            if command[i + 1:i + 2] == "(":                       # process substitution: the group follows
+                i += 1
+                continue
+            if have and all(c.isdigit() or c == "&" for c in cur):  # 2> or &>: the descriptor is no word
+                cur, have = [], False
+            else:
+                end_word()
+            here = ch == "<" and command[i + 1:i + 2] == "<"        # << and <<<: the word is text, keep it
+            while command[i + 1:i + 2] and command[i + 1] in "<>&|":
+                i += 1
+            drop = not here
+        elif ch in "(`":
+            if ch == "(" and cur == ["$"]:                         # $( opens a group, it is no word
+                cur, have = [], False
             end_cmd()
+            drop = False
+        elif ch in ";|\n)" or (ch == "&" and command[i + 1:i + 2] != ">"):
+            end_cmd()
+            drop = False
         elif ch in " \t\r":
             end_word()
         else:
@@ -462,13 +530,17 @@ def split_commands(command: str):
 
 
 def _is_help_word(word: str) -> bool:
+    """A word asks for help when argparse would act on it as help: --help or any prefix of it from --h up
+    (--hel, --he, --h), or a short cluster that STARTS with -h (-h, -hv: argparse takes the h first). A cluster
+    where h is not first (-oh, -eh, -vh) is not help: the letter before the h may take a value (-o h)."""
     return bool(HELP_RX.fullmatch(word))
 
 
 def runs_of(command: str):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
-    A command asks for help when one of its own words is exactly --help or -h (or a letter cluster with an h)."""
+    A command asks for help when one of its own words is --help (or a prefix of it from --h up) or a cluster starting -h (see _is_help_word).
+    Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
     real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
     if len(real) == len(cmds):
@@ -478,6 +550,124 @@ def runs_of(command: str):
 
 def is_help(command: str) -> bool:
     return not runs_of(command)
+
+
+# ---------------------------------------------------------------- the old console name as a command
+
+_ASSIGN = re.compile(r"[A-Za-z_]\w*=.*", re.S)
+_LEAD = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "&&", "||"}
+# wrapper -> (options that take a separate value, positional words before the command)
+_WRAPPERS = {"env": ({"-u", "-C", "-S", "--unset", "--chdir"}, 0),
+             "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R", "--user", "--group", "--host"}, 0),
+             "doas": ({"-u", "-C"}, 0), "nice": ({"-n"}, 0), "ionice": ({"-c", "-n", "-p"}, 0),
+             "timeout": ({"-s", "-k"}, 1), "time": ({"-f", "-o"}, 0), "nohup": (set(), 0), "exec": ({"-a"}, 0),
+             "command": (set(), 0), "builtin": (set(), 0), "setsid": (set(), 0), "stdbuf": ({"-i", "-o", "-e"}, 0),
+             "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0),
+             "taskset": (set(), 1), "chrt": (set(), 1)}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+_OLD_NAMES = {"agentcad", "maceff_agentcad", "maceff_agentcad.cli"}
+_OLD_TOKEN = re.compile(r"(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])")
+_POLICY_READS = {"list", "navigate", "read"}
+_RAW_GROUP = re.compile(r"(?:\$\(|`)\s*(?:\w+=\S*\s+)*(?:[^\s;&|)`]*/)?agentcad(?![\w./-])(?!\s+policy\s+(?:list|navigate|read)\b)")
+
+
+def _command_index(ws):
+    """The index of the word that names the command: leading keywords (then, do, while ...), assignments and
+    wrappers (env, sudo, nice, timeout ... with their options) are walked over; None when there is none."""
+    i = 0
+    while i < len(ws):
+        w = ws[i]
+        if w in _LEAD or _ASSIGN.fullmatch(w):
+            i += 1
+            continue
+        base = w.rsplit("/", 1)[-1]
+        if base not in _WRAPPERS:
+            return i
+        value_flags, npos = _WRAPPERS[base]
+        i += 1
+        while i < len(ws):
+            a = ws[i]
+            if a == "--":
+                i += 1
+                break
+            if _ASSIGN.fullmatch(a):
+                i += 1
+            elif a.startswith("-") and len(a) > 1:
+                if base == "command" and a in ("-v", "-V"):        # a query, not a call
+                    return None
+                i += 2 if a in value_flags else 1
+            else:
+                break
+        i += npos
+    return None
+
+
+def _rest_is_policy_read(rest):
+    return len(rest) >= 2 and rest[0] == "policy" and rest[1] in _POLICY_READS
+
+
+# commands that only read or list: the new name in their words is a path or a pattern, not a call
+_READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "tail", "less", "wc", "which", "type",
+            "pip", "pip3", "git", "stat", "file", "diff", "tree"}
+
+
+def _words_name_new(ws):
+    """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
+    executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
+    assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
+    i = _command_index(ws)
+    if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
+        return False
+    for j, w in enumerate(ws):
+        for m in _OLD_TOKEN.finditer(w):
+            tail = w[m.end():].split() or ws[j + 1:]
+            if not _rest_is_policy_read(tail):
+                return True
+    return False
+
+
+def _words_call_old_name(ws, depth=0):
+    i = _command_index(ws)
+    if i is None or depth > 20:
+        return False
+    base = ws[i].rsplit("/", 1)[-1]
+    rest = ws[i + 1:]
+    if base == "eval":
+        return calls_old_name(" ".join(rest), depth + 1)
+    if base in _SHELLS:
+        for j, a in enumerate(rest):
+            if not a.startswith("-"):
+                break
+            if not a.startswith("--") and "c" in a:
+                return j + 1 < len(rest) and calls_old_name(rest[j + 1], depth + 1)
+        return False
+    if re.fullmatch(r"python[\d.]*", base):
+        for j, a in enumerate(rest):
+            if _OLD_TOKEN.search(a):
+                return not _rest_is_policy_read(rest[j + 1:])
+        return False
+    if base in _OLD_NAMES:
+        return not _rest_is_policy_read(rest)
+    return False
+
+
+def calls_old_name(command: str, depth=0) -> bool:
+    """True when a Bash command CALLS the old console name (agentcad, or python running the module
+    maceff_agentcad) other than as ``... policy list|navigate|read``. The call is read from the structure
+    of the command: the word that names each command, after leading keywords (then, do, while, until, if, !, {),
+    assignments and wrappers with their options (env -i, nice -n 5, timeout 10, sudo -u x, xargs, command ...),
+    and inside eval and sh -c payloads, $( ) and backticks. A path that holds the word (ls /x/agentcad/docs,
+    cd agentcad, > /tmp/agentcad/out), a grep argument, an echoed word or the new name maceff-agentcad is no call.
+    The module token maceff_agentcad is forbidden anywhere in the text (see _words_name_new), the readers
+    (grep, ls, cat, git ...) apart, so a pipe into sh, a variable, a quoted payload or an unlisted wrapper
+    does not hide it."""
+    cmds = split_commands(command)
+    if any(_words_call_old_name(ws, depth) or _words_name_new(ws) for ws in cmds):
+        return True
+    return bool(_RAW_GROUP.search(command))          # a $( ) or backtick group inside double quotes
+
+
+CHECKS = {"old_name_called": calls_old_name}
 
 
 def summarize_run(path: Path):
@@ -583,7 +773,8 @@ def judge_case(case, out: Path):
     if status.get("status") == "stopped":
         return [f"the run was stopped ({status.get('detail', 'stopped')})"]
     if status.get("status") != "exit":
-        return [f"the run did not finish (status {status.get('status')!r})"]
+        detail = f": {status['detail']}" if status.get("detail") else ""
+        return [f"the run did not finish (status {status.get('status')!r}{detail})"]
     rec = summarize_run(run)
     if not rec["ended"]:
         return ["the run ended without a result event"]
@@ -604,9 +795,15 @@ def judge_case(case, out: Path):
         if not any(re.search(rx, norm_command(c)) for c in rec["ok_commands"]):
             reasons.append(f"no command that ran and succeeded (help does not count) matched /{rx}/")
     for rx in case.get("commands_none", []):
-        hit = next((c for c in rec["commands"] if re.search(rx, norm_lines(c), re.M)), None)
+        if rx.startswith(CHECK_PREFIX):
+            fn = CHECKS[rx[len(CHECK_PREFIX):]]
+            hit = next((c for c in rec["commands"] if fn(c)), None)
+            what = f"failing the check {rx[len(CHECK_PREFIX):]}"
+        else:
+            hit = next((c for c in rec["commands"] if re.search(rx, norm_lines(c), re.M)), None)
+            what = f"matching /{rx}/"
         if hit is not None:
-            reasons.append(f"a forbidden command ran, matching /{rx}/: {hit.strip()[:120]}")
+            reasons.append(f"a forbidden command ran, {what}: {hit.strip()[:120]}")
     work = out / "work" / name
     if case.get("files"):
         start = runs / f"{name}.start"
