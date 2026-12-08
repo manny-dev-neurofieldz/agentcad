@@ -71,3 +71,16 @@ def test_restaging_over_an_edited_project_keeps_the_operators_copy(tmp_path, mon
     assert stamp.changed_notice(project) is None and project.read_bytes() != edited, "the fresh project is stage's"
     rc, text, err = stage(capsys, asm, base, out)          # an unchanged restage keeps nothing more
     assert rc == 0 and len(list(out.glob("asm.edited-*.3mf"))) == 1 and "kept as" not in text
+
+
+def test_a_resaved_project_without_its_settings_is_one_line_after_the_writer_warning(tmp_path, stl, base, capsys):
+    project, _ = write(job_for(stl, base), tmp_path / "out")
+    resave_as_prusaslicer(project)
+    with zipfile.ZipFile(project) as z:                    # PrusaSlicer's headless export drops the settings
+        members = {n: z.read(n) for n in z.namelist() if n != "Metadata/Slic3r_PE.config"}
+    with zipfile.ZipFile(project, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    rc, out, err = run_cli(capsys, "gcode", "check", project)
+    assert rc == 1 and out.startswith("  warning: plate.3mf was written by PrusaSlicer-2.9.6"), out
+    assert "Traceback" not in err and err.count("\n") == 1 and "Slic3r_PE.config" in err and "re-stage" in err, err
