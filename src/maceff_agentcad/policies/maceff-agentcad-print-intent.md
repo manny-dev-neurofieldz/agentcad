@@ -106,11 +106,24 @@ $ maceff_agentcad stage examples/hex_tray --target prusaslicer -o staged
 no base configuration: pass --base-config PATH
 ```
 
+A plate can be written and still be a poor one. After the notes and conflicts, stage prints `warning:` lines (advisory: they never change the files or the exit status) for two cases. Per-object overrides: a setting stored on one object of the project (a job built in code can state them, `maceff-agentcad-prusaslicer`) may be ignored by another slicer version, so the warning names each object and key. Conflicting support thresholds: the slicer has one `support_material_threshold` per plate. A part needs support at an angle when it has downward faces steeper than its overhang limit (`[qc.limits] max_overhang_deg`, else the printer's default), and needs support left out up to an angle when it states a looser limit and has faces between the two; angles are from vertical, as QC measures them. When one part needs support at an angle below the angle another needs left bare, no threshold serves both, and the warning names both parts and both angles.
+
+```console
+# illustration only (it needs a plate of two tilted parts, built by hand)
+$ maceff_agentcad stage fixtures/two_tilted_parts --target prusaslicer --base-config fixtures/golden_pair/peg.bgcode -o staged
+staged asm for prusaslicer on MK4IS (its bed from peg.bgcode): 2 part(s), 2 instance(s)
+warning: support threshold: bracket needs support on overhangs from about 50 deg, but hex_tray needs overhangs up to about 55 deg left unsupported (angles from vertical); no single support_material_threshold on one plate serves both. Add a support enforcer on bracket or a blocker on hex_tray, or stage the two on separate plates
+```
+
+Next: stage the two parts on separate plates (one `stage` per part project), or keep one plate and paint an enforcer or blocker on the object in the slicer, then slice and read the support map with `maceff_agentcad gcode supports`.
+
 ## 5 Constraints to Probe
 
 - Only a finalized part is staged: `maceff_agentcad stage PROJECT` refuses a part without an export of its latest iteration and says to finalize it.
 - A target that needs a configuration refuses without one: `maceff_agentcad stage PROJECT --target prusaslicer` names `--base-config` and what it accepts.
 - An assembly's row must fit the bed it is placed on: `maceff_agentcad stage` refuses a row deeper than the bed with both depths, before anything is written.
+- A per-object override is flagged: `maceff_agentcad stage` prints `warning: per-object overrides` naming each object and key (tests/test_stage_warnings.py), and none for a project without them.
+- Support thresholds are warned about only when both parts say what they need: a part with no stated `[qc.limits] max_overhang_deg` never needs support left out, faces on the bed and under 4 mm2 in all are ignored, and each need is an area-weighted median angle, so a lone sliver does not warn. Unsure is no warning (tests/test_stage_warnings.py: a compatible pair and a pair with no stated limits stay silent). The rule does not read per-feature overhang limits from a program's annotations.
 - A count of copies is at least 1: `maceff_agentcad stage --copies N` refuses below that by name.
 
 ## 6 Integration with Other Policies

@@ -21,6 +21,19 @@ def bed_transform(points, pose, bed_centre):
     return T.tolist(), (hi - lo)
 
 
+def _support_need(stl, pose, part_qs, printer):
+    """What one part asks of the plate's support threshold (stagecheck.support_needs), or None when the
+    printer has no overhang limit or the mesh cannot be read: unsure is no warning."""
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad import stagecheck
+    default = qcmod.limits(printer, qcmod.QCSettings()).get("max_overhang_deg")
+    limit = qcmod.limits(printer, part_qs).get("max_overhang_deg")
+    mesh = qcmod.load_mesh(stl)
+    if default is None or limit is None or mesh is None:
+        return None
+    return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
+
+
 def _refuse(message):
     print(f"Error: {message}", file=sys.stderr)
     return 2
@@ -94,12 +107,17 @@ def cmd_stage(args):
     bed_from = f"its bed from {printer.source}" if printer else "the QC printer's bed"
     printer = printer or qc_printer
     centre = printer.bed_centre()
+    needs = []                                      # what each part asks of the plate's support threshold
     placed = []                                     # each part posed and centred on the bed, with its depth in y
     for part_name, stl, part_cfg in finalized:
         part_qc = qcmod.settings(part_cfg) or qs
         V, _ = read_stl(stl)
         T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
         placed.append((part_name, stl, part_cfg, T, float(extent[1])))
+        pose = part_qc.pose if part_qc.pose is not None else qs.pose
+        need = _support_need(stl, pose, part_qc, qc_printer)
+        if need is not None:
+            needs.append((part_name, need))
     # the parts in a row along y, GAP_MM apart edge to edge, the whole row centred on the bed
     row = sum(depth for *_, depth in placed) + GAP_MM * (len(placed) - 1)
     bed_depth = float(printer.build_volume[1])
@@ -134,6 +152,10 @@ def cmd_stage(args):
         print(f"  conflict: {c}")
     for u in unmapped:
         print(f"  not mapped: {u}")
+    from maceff_agentcad import stagecheck
+    for w in (stagecheck.override_warnings(stagecheck.object_overrides(job, written), target.name)
+              + stagecheck.support_conflicts(needs)):
+        print(f"  warning: {w}")
     if args.slice:
         return _slice_and_read(target, written, out_dir, cfg)
     return 0
