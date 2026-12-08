@@ -22,8 +22,9 @@ Cases file (TOML, one ``[[cases]]`` table per case)::
     non-empty), plus the limits commands_none and max_turns_used.
 
 What counts: ``commands_any`` matches only commands that ran and succeeded (the tool_result event for the
-command is not an error), and never a command that only asks for help (--help, -h); ``commands_none`` fails
-the case if ANY command, succeeded or not, matches; ``files`` must be non-empty files made by the run (a
+command is not an error), and never a command that only asks for help (--help, -h, as a word of its own; -oh is
+not help); ``commands_none`` fails the case if ANY command, succeeded or not, matches a regex, or fails a named
+check (an entry ``check:NAME``, see CHECKS: ``check:old_name_called`` is the old console name used as a command); ``files`` must be non-empty files made by the run (a
 .png must carry the PNG signature, a .jpg the JPEG one). A run that timed out or was stopped fails, and so
 does a run whose case changed after it ran.
 
@@ -65,9 +66,10 @@ KNOWN_KEYS = {"name", "mode", "question", "timeout", "max_turns", "skills_any", 
 LIST_KEYS = ("skills_any", "commands_any", "files", "final_matches", "commands_none")
 POSITIVE_KEYS = ("skills_any", "commands_any", "files", "final_matches")
 OUT_MARKER = ".acceptance-out"
+CHECK_PREFIX = "check:"          # a commands_none entry that names a Python check instead of a regex
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 KILL_GRACE = 3                     # seconds between SIGTERM and SIGKILL of a session's process group
-HELP_RX = re.compile(r"--help|-[A-Za-z]*h[A-Za-z]*")      # a whole word, tested alone
+HELP_RX = re.compile(r"--help|--hel|--he|-h")      # a whole word, tested alone: -h only as itself, never in a cluster
 NOT_COPIED = {"tools/acceptance.py", "tools/acceptance_cases.toml", "tests/test_acceptance.py"}
 DEFAULT_TIMEOUT = 1800
 DEFAULT_MAX_TURNS = 40
@@ -127,6 +129,11 @@ def load_cases(path: Path):
                 raise Refused(f"{path}: case '{name}': files pattern {pattern!r} must stay inside the work folder")
         for key in ("commands_any", "commands_none", "final_matches"):
             for rx in c.get(key, []):
+                if key == "commands_none" and rx.startswith(CHECK_PREFIX):
+                    if rx[len(CHECK_PREFIX):] not in CHECKS:
+                        raise Refused(f"{path}: case '{name}': no check named '{rx[len(CHECK_PREFIX):]}' "
+                                      f"(checks: {', '.join(sorted(CHECKS))})")
+                    continue
                 try:
                     compiled = re.compile(rx)
                 except re.error as exc:
@@ -180,28 +187,41 @@ class Stopped(BaseException):
         self.signum = signum
 
 
-_PRCTL = []                        # the resolved prctl, looked up once in the parent
+_PRCTL = []                        # the resolved prctl, looked up and probed once in the parent
+
+
+def _resolve_prctl():
+    import ctypes
+    return ctypes.CDLL(None, use_errno=True).prctl
 
 
 def _die_with_parent():
     """Runs in the child before exec, on Linux only: the session gets SIGKILL when the tool dies, even by an
-    uncatchable SIGKILL. It makes one C call on a function the parent already resolved: no import, no library
-    load, nothing that takes a lock between fork and exec. Only the session's own process is covered: a
-    grandchild it started may outlive a KILLed tool (see the docs)."""
-    _PRCTL[0](1, 9, 0, 0, 0)       # PR_SET_PDEATHSIG, SIGKILL
+    uncatchable SIGKILL. It makes one C call on a function the parent already resolved and probed: no import,
+    no library load, nothing that takes a lock between fork and exec. A failing call raises, which Popen turns
+    into an error in the parent (the child cannot print reliably, so it does not try): a session never starts
+    unprotected without a word. Only the session's own process is covered: a grandchild it started may outlive
+    a KILLed tool (see the docs)."""
+    if _PRCTL[0](1, 9, 0, 0, 0) != 0:                      # PR_SET_PDEATHSIG, SIGKILL
+        raise OSError("prctl(PR_SET_PDEATHSIG) failed")
 
 
 def _preexec():
-    """The preexec_fn for a session, or None where it does not apply (not Linux, or prctl cannot be found:
-    then the protection is absent, and the tool says so once on stderr)."""
+    """The preexec_fn for a session, or None where it does not apply (not Linux, or prctl cannot be found or
+    does not answer a harmless PR_GET_PDEATHSIG probe: then the protection is absent, and the tool says so once
+    on stderr)."""
     if not sys.platform.startswith("linux"):
         return None
     if not _PRCTL:
         try:
             import ctypes
-            _PRCTL.append(ctypes.CDLL(None, use_errno=True).prctl)
+            fn = _resolve_prctl()
+            if fn(2, ctypes.byref(ctypes.c_int()), 0, 0, 0) != 0:      # PR_GET_PDEATHSIG
+                raise OSError("the PR_GET_PDEATHSIG probe failed")
+            _PRCTL.append(fn)
         except Exception as exc:
-            print(f"acceptance: no prctl ({exc}): a killed tool may leave its sessions running", file=sys.stderr)
+            print(f"acceptance: no PDEATHSIG protection ({exc}): a killed tool may leave its sessions running",
+                  file=sys.stderr)
             _PRCTL.append(None)
     return _die_with_parent if _PRCTL[0] is not None else None
 
@@ -415,15 +435,19 @@ def norm_lines(command: str) -> str:
 
 
 def split_commands(command: str):
-    """The commands of a line as lists of words, split at ; & && | || and line breaks outside quotes, with the
-    quotes removed from the words (so a quoted argument stays one word). The & of 2>&1 or &> joins nothing."""
+    """The commands of a line as lists of words, split at ; & && | || ( ) backticks and line breaks outside
+    quotes, with the quotes removed from the words (so a quoted argument stays one word). Redirections vanish:
+    2>&1, &>f, > f and >f add no word. The & of 2>&1 or &> joins nothing, and the $ of $( belongs to the group."""
     cmds, words, cur, have = [], [], [], False
     quote, i, n = None, 0, len(command)
+    drop = False                                  # the next word is the target of a redirection
 
     def end_word():
-        nonlocal cur, have
-        if have:
+        nonlocal cur, have, drop
+        if have and not drop:
             words.append("".join(cur))
+        if have:
+            drop = False
         cur, have = [], False
 
     def end_cmd():
@@ -449,8 +473,25 @@ def split_commands(command: str):
             i += 1
             cur.append(command[i])
             have = True
-        elif ch in ";|\n" or (ch == "&" and not (command[i - 1:i] in ("<", ">") or command[i + 1:i + 2] == ">")):
+        elif ch in "<>":
+            if command[i + 1:i + 2] == "(":                       # process substitution: the group follows
+                i += 1
+                continue
+            if have and all(c.isdigit() or c == "&" for c in cur):  # 2> or &>: the descriptor is no word
+                cur, have = [], False
+            else:
+                end_word()
+            while command[i + 1:i + 2] and command[i + 1] in "<>&|":
+                i += 1
+            drop = True
+        elif ch in "(`":
+            if ch == "(" and cur == ["$"]:                         # $( opens a group, it is no word
+                cur, have = [], False
             end_cmd()
+            drop = False
+        elif ch in ";|\n)" or (ch == "&" and command[i + 1:i + 2] != ">"):
+            end_cmd()
+            drop = False
         elif ch in " \t\r":
             end_word()
         else:
@@ -462,13 +503,16 @@ def split_commands(command: str):
 
 
 def _is_help_word(word: str) -> bool:
+    """A word asks for help when it is exactly -h, --help, or an abbreviation argparse accepts (--hel, --he).
+    A short-option cluster is not help: in -oh the h may be the value of -o, so only the lone -h counts."""
     return bool(HELP_RX.fullmatch(word))
 
 
 def runs_of(command: str):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
-    A command asks for help when one of its own words is exactly --help or -h (or a letter cluster with an h)."""
+    A command asks for help when one of its own words is exactly --help, --hel, --he or -h (see _is_help_word).
+    Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
     real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
     if len(real) == len(cmds):
@@ -478,6 +522,98 @@ def runs_of(command: str):
 
 def is_help(command: str) -> bool:
     return not runs_of(command)
+
+
+# ---------------------------------------------------------------- the old console name as a command
+
+_ASSIGN = re.compile(r"[A-Za-z_]\w*=.*", re.S)
+_LEAD = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "&&", "||"}
+# wrapper -> (options that take a separate value, positional words before the command)
+_WRAPPERS = {"env": ({"-u", "-C", "-S"}, 0), "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R"}, 0),
+             "doas": ({"-u", "-C"}, 0), "nice": ({"-n"}, 0), "ionice": ({"-c", "-n", "-p"}, 0),
+             "timeout": ({"-s", "-k"}, 1), "time": ({"-f", "-o"}, 0), "nohup": (set(), 0), "exec": ({"-a"}, 0),
+             "command": (set(), 0), "builtin": (set(), 0), "setsid": (set(), 0), "stdbuf": ({"-i", "-o", "-e"}, 0),
+             "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0)}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+_OLD_NAMES = {"agentcad", "maceff_agentcad", "maceff_agentcad.cli"}
+_OLD_TOKEN = re.compile(r"(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])")
+_POLICY_READS = {"list", "navigate", "read"}
+_RAW_GROUP = re.compile(r"(?:\$\(|`)\s*(?:\w+=\S*\s+)*(?:[^\s;&|)`]*/)?agentcad(?![\w./-])(?!\s+policy\s+(?:list|navigate|read)\b)")
+
+
+def _command_index(ws):
+    """The index of the word that names the command: leading keywords (then, do, while ...), assignments and
+    wrappers (env, sudo, nice, timeout ... with their options) are walked over; None when there is none."""
+    i = 0
+    while i < len(ws):
+        w = ws[i]
+        if w in _LEAD or _ASSIGN.fullmatch(w):
+            i += 1
+            continue
+        base = w.rsplit("/", 1)[-1]
+        if base not in _WRAPPERS:
+            return i
+        value_flags, npos = _WRAPPERS[base]
+        i += 1
+        while i < len(ws):
+            a = ws[i]
+            if a == "--":
+                i += 1
+                break
+            if _ASSIGN.fullmatch(a):
+                i += 1
+            elif a.startswith("-") and len(a) > 1:
+                if base == "command" and a in ("-v", "-V"):        # a query, not a call
+                    return None
+                i += 2 if a in value_flags else 1
+            else:
+                break
+        i += npos
+    return None
+
+
+def _rest_is_policy_read(rest):
+    return len(rest) >= 2 and rest[0] == "policy" and rest[1] in _POLICY_READS
+
+
+def _words_call_old_name(ws, depth=0):
+    i = _command_index(ws)
+    if i is None or depth > 5:
+        return False
+    base = ws[i].rsplit("/", 1)[-1]
+    rest = ws[i + 1:]
+    if base == "eval":
+        return calls_old_name(" ".join(rest), depth + 1)
+    if base in _SHELLS:
+        for j, a in enumerate(rest):
+            if not a.startswith("-"):
+                break
+            if not a.startswith("--") and "c" in a:
+                return j + 1 < len(rest) and calls_old_name(rest[j + 1], depth + 1)
+        return False
+    if re.fullmatch(r"python[\d.]*", base):
+        for j, a in enumerate(rest):
+            if _OLD_TOKEN.search(a):
+                return not _rest_is_policy_read(rest[j + 1:])
+        return False
+    if base in _OLD_NAMES:
+        return not _rest_is_policy_read(rest)
+    return False
+
+
+def calls_old_name(command: str, depth=0) -> bool:
+    """True when a Bash command CALLS the old console name (agentcad, or python running the module
+    maceff_agentcad) other than as ``... policy list|navigate|read``. The call is read from the structure
+    of the command: the word that names each command, after leading keywords (then, do, while, until, if, !, {),
+    assignments and wrappers with their options (env -i, nice -n 5, timeout 10, sudo -u x, xargs, command ...),
+    and inside eval and sh -c payloads, $( ) and backticks. A path that holds the word (ls /x/agentcad/docs,
+    cd agentcad, > /tmp/agentcad/out), a grep argument, an echoed word or the new name maceff-agentcad is no call."""
+    if any(_words_call_old_name(ws, depth) for ws in split_commands(command)):
+        return True
+    return bool(_RAW_GROUP.search(command))          # a $( ) or backtick group inside double quotes
+
+
+CHECKS = {"old_name_called": calls_old_name}
 
 
 def summarize_run(path: Path):
@@ -604,9 +740,15 @@ def judge_case(case, out: Path):
         if not any(re.search(rx, norm_command(c)) for c in rec["ok_commands"]):
             reasons.append(f"no command that ran and succeeded (help does not count) matched /{rx}/")
     for rx in case.get("commands_none", []):
-        hit = next((c for c in rec["commands"] if re.search(rx, norm_lines(c), re.M)), None)
+        if rx.startswith(CHECK_PREFIX):
+            fn = CHECKS[rx[len(CHECK_PREFIX):]]
+            hit = next((c for c in rec["commands"] if fn(c)), None)
+            what = f"failing the check {rx[len(CHECK_PREFIX):]}"
+        else:
+            hit = next((c for c in rec["commands"] if re.search(rx, norm_lines(c), re.M)), None)
+            what = f"matching /{rx}/"
         if hit is not None:
-            reasons.append(f"a forbidden command ran, matching /{rx}/: {hit.strip()[:120]}")
+            reasons.append(f"a forbidden command ran, {what}: {hit.strip()[:120]}")
     work = out / "work" / name
     if case.get("files"):
         start = runs / f"{name}.start"
