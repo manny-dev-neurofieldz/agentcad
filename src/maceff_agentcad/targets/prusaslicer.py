@@ -35,6 +35,7 @@ from maceff_agentcad.gcode import slicer_strings
 from maceff_agentcad.targets import Job, OutputTarget, TargetError, Written, canonical, generic, layer_native
 from maceff_agentcad.targets import prusaslicer_3mf as project
 from maceff_agentcad.targets import prusaslicer_config as pconfig
+from maceff_agentcad.targets import stamp
 
 USER_FILE = "targets.toml"
 SLICER_ENV = "MACEFF_AGENTCAD_PRUSASLICER"
@@ -432,10 +433,14 @@ class PrusaSlicerTarget(OutputTarget):
             written = project.write_project(out_dir / f"{job.name}.3mf", job, insts, meshes, resolved.settings,
                                             resolved.objects)
             sidecar.write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
+            from maceff_agentcad import __version__
+            stamp.write_stamp(written, __version__, sidecar)
         except OSError as e:
             raise TargetError(f"cannot write the project to {out_dir}: {e.strerror or e}") from None
         return Written([written, sidecar],
-                       [f"base configuration: {base_path.name} ({len(base)} settings)"] + resolved.notes)
+                       [f"base configuration: {base_path.name} ({len(base)} settings)",
+                        f"stamped: {stamp.stamp_path(written).name} (writer, time and md5 of the project)"]
+                       + resolved.notes)
 
     def read_settings(self, path: Path) -> Dict[str, str]:
         from maceff_agentcad.gcode.check import embedded_config

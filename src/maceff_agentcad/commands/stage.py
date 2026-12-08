@@ -163,10 +163,18 @@ def cmd_stage(args):
     _, conflicts = targets.layer_native(mapped, native)
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
+    from maceff_agentcad.targets import stamp
+    kept = [(p, stamp.keep_edited(p)) for p in sorted(out_dir.glob("*.3mf"))] if out_dir.is_dir() else []
+    kept = [(p, k) for p, k in kept if k is not None]
     try:
         written = target.write_job(job, out_dir)
     except targets.TargetError as e:
+        for p, k in kept:                           # nothing was staged: the operator's copy goes back
+            k.rename(p)
         return _refuse(e)
+    for p, k in kept:
+        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
+              f"and the staged project is written fresh")
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
@@ -201,6 +209,10 @@ def _slice_and_read(target, written, out_dir, cfg):
 
     project = next((Path(p) for p in written if Path(p).suffix == ".3mf"), Path(written[0]))
     sidecar = next((Path(p) for p in written if str(p).endswith(".placement.json")), None)
+    from maceff_agentcad.targets import stamp
+    changed = stamp.changed_notice(project)
+    if changed:
+        print(f"  warning: {changed}")
     try:
         sliced = target.slice(project, out_dir)
     except targets.TargetError as e:

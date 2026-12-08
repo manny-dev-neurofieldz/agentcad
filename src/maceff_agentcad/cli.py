@@ -1035,6 +1035,11 @@ def cmd_gcode_check(args):
     from maceff_agentcad.gcode import check
     from maceff_agentcad.targets import TargetError
 
+    if Path(args.file).is_file() and check.is_3mf(args.file):
+        from maceff_agentcad.targets import stamp
+        changed = stamp.changed_notice(args.file)
+        if changed:
+            print(f"  warning: {changed}", file=sys.stderr if args.json else sys.stdout)
     cfg = check.embedded_config(Path(args.file))
     source_path = None
     if args.project:
