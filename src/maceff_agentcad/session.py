@@ -36,6 +36,9 @@ from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, feature_effect, rejudge
 
+NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
+              "written again), so where the mesh sits is not known")
+
 SESSION_STATE_FILE = "session.json"
 #: Session record schema. 1: iterations carried paths and notes only.
 #: 2: each iteration also keeps the measured metadata it was rendered with,
@@ -416,6 +419,7 @@ class DesignSession:
         the generated index.html.
         """
         self.exports_made_again = 0       # iterations whose export existed and was made again (export_all)
+        self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
         if not self.iterations:
             raise RuntimeError("No iterations to finalize")
 
@@ -459,20 +463,25 @@ class DesignSession:
             src_mtime = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
             if existing.exists() and export_all:
                 self.exports_made_again += 1
-            if (existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime
-                    and "export_facts" in it.metadata):
-                # an export at least as new as its source is the same geometry, once a record ties it to
-                # the facts its own export reported (where its mesh sits, how fine it is); one with no
-                # such record is written again, since QC must not judge it by the iteration's facts
+            fresh = existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime
+            from maceff_agentcad import qc as qcmod
+            if fresh and qcmod.judged_facts(it.metadata) is None:
+                # a grid engine's export no record ties to the facts it was written with (where its mesh
+                # sits, how fine it is) is written again: QC must not judge it by the iteration's facts
+                self.exports_rewritten += 1
+                fresh = False
+            if fresh:
+                # an export at least as new as its source is the same geometry
                 variant.stl_path = existing
                 self._attach_part_meshes(variant, it)
                 continue
             stl_result = self.engine.export(
                 it.source_path, stl_path, fmt="stl", defines=it.defines or self.defines or None,
             )
+            for warning in stl_result.warnings:
+                print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
             if stl_result.success:
-                from maceff_agentcad.qc import export_facts
-                it.metadata["export_facts"] = export_facts(stl_result.metadata)
+                it.metadata["export_facts"] = qcmod.export_facts(stl_result.metadata)
                 self.project.register_stl(
                     variant, stl_result.output_path,
                     filename=f"{self.name}_v{it.number}.stl",
@@ -495,11 +504,13 @@ class DesignSession:
             latest = self.iterations[-1]
             stl = self.project.exports_dir / f"{self.name}_v{latest.number}.stl"
             # the mesh QC reads is the finalize export's: its offset and resolution, not the iteration's
-            mesh_md = latest.metadata.get("export_facts") or latest.metadata
-            self.qc_report = qcmod.run(self.config, stl, qs, annotations=latest.metadata.get("qc_annotations"),
+            mesh_md = qcmod.judged_facts(latest.metadata)
+            self.qc_report = qcmod.run(self.config, stl if mesh_md is not None else None, qs,
+                                       annotations=latest.metadata.get("qc_annotations"),
                                        origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
-                                       resolution_mm=mesh_md.get("resolution_mm"),
-                                       grid=qcmod.mesh_facts(mesh_md))
+                                       resolution_mm=(mesh_md or {}).get("resolution_mm"),
+                                       grid=qcmod.mesh_facts(mesh_md),
+                                       no_mesh_reason=NOT_JUDGED if mesh_md is None else None)
             if self.project.variants:
                 newest = self.project.variants[0]
                 newest.findings = (newest.findings or []) + self.qc_report["findings"]

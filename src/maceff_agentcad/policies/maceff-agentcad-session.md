@@ -143,7 +143,7 @@ A render cannot show connectivity (a tangent touch and a small gap look the same
 
 ## 4 Finalizing
 
-`maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused; `--export-all` re-exports every one and says how many existing exports it made again, or that it was ignored when none existed), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject, and says so when the project declares none.
+`maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused, unless a grid engine's session holds no record of the frame that export was written in, when it is written again and finalize says how many; the warnings an export makes are printed; `--export-all` re-exports every one and says how many existing exports it made again, or that it was ignored when none existed), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject, and says so when the project declares none.
 
 The print manifest carries what a print job needs: the parts, the print settings, any `[slice]` intent declared in the project, recorded fit results, and the sliced files found among the exports.
 

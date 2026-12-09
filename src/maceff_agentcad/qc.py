@@ -624,7 +624,7 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
 
 
 #: the keys of an export's metadata that say how the mesh it wrote was made and where it sits
-EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset")
+EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset", "resolution_mm_error")
 
 
 def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -633,6 +633,37 @@ def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     another VoxelCAD frame or other settings."""
     md = metadata or {}
     return {k: md[k] for k in EXPORT_FACT_KEYS if k in md}
+
+
+#: what an iteration's render says only an engine with a grid says: it has a frame to be told
+FRAME_KEYS = ("mesh_offset", "resolution_mm", "voxel_size")
+
+
+def recorded_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The record of what the export that wrote the mesh said, or None when there is none a reader
+    can use: absent, not a mapping (a hand-edited file), or made while the worker could not measure the
+    mesh's resolution."""
+    rec = (metadata or {}).get("export_facts")
+    if not isinstance(rec, dict) or "resolution_mm_error" in rec:
+        return None
+    return rec
+
+
+def needs_record(metadata: Optional[Mapping[str, Any]]) -> bool:
+    """True when the iteration's render says the engine has a frame or a resolution: its mesh can then
+    be read only through the facts of the export that wrote it."""
+    return any(k in (metadata or {}) for k in FRAME_KEYS)
+
+
+def judged_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The facts to judge an iteration's saved export by, the one rule for finalize and qc: the export's
+    own record; an empty record when the engine has no frame to tell (its mesh is exact, where the program
+    built it); None when the facts are unknown (no usable record, though the engine has a frame), and
+    then the mesh must be exported again or left unjudged, never read by the iteration's own facts."""
+    rec = recorded_facts(metadata)
+    if rec is not None:
+        return rec
+    return None if (needs_record(metadata) or "export_facts" in (metadata or {})) else {}
 
 
 def limits_in_force(lim: Dict[str, Tuple[float, str]], ann: "Annotated") -> Dict[str, List[float]]:
@@ -837,8 +868,8 @@ def _apply_suppressions(pairs, ann: Annotated, tol: float) -> Tuple[List[Tuple[A
 
 def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str] = None,
         annotations: Optional[Sequence[Dict[str, Any]]] = None, origin_of: Optional[Dict[str, str]] = None,
-        resolution_mm: Optional[float] = None, grid: Optional[Mapping[str, Any]] = None
-        ) -> Dict[str, Any]:
+        resolution_mm: Optional[float] = None, grid: Optional[Mapping[str, Any]] = None,
+        no_mesh_reason: Optional[str] = None) -> Dict[str, Any]:
     """Judge one part's mesh (an STL): the printer, every limit with its layer, the findings, what
     each measurement sampled, and the rules not measured (with why). ``annotations`` are the records
     the part's program made (``maceff_agentcad.annotate``, or an OpenSCAD program's echo lines); ``origin_of``
@@ -852,7 +883,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     resolution as its uncertainty. Overhangs, bridges and the build volume do not depend on it.
     ``grid`` (``mesh_facts(metadata)``) is how a grid engine made the mesh: the voxel edge and stride, for
     the words, and the ``offset`` that puts a mesh written from the grid's corner back in the program's
-    frame, where its feature boxes are."""
+    frame, where its feature boxes are. ``no_mesh_reason`` replaces "no mesh of the part to measure" in
+    the rules not measured, when ``stl`` is None because the mesh's facts are unknown."""
     res = None
     if resolution_mm is not None:
         try:
@@ -881,7 +913,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     loosened, loose_findings = _loosened(ann, lim)
     if mesh is None:
         for rule in RULES:
-            not_measured[rule] = "no mesh of the part to measure"
+            not_measured[rule] = no_mesh_reason or "no mesh of the part to measure"
     else:
         part = posed(mesh, pose)
         tol = max(0.05, 1e-4 * float(part.diag), res or 0.0)       # a place on a coarse mesh is good to its resolution
