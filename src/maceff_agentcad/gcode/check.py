@@ -116,13 +116,16 @@ def config_block(text: str) -> Optional[Dict[str, str]]:
 READER_TARGET = "prusaslicer"
 
 
-def intent_for(path: Union[str, Path], target_name: str = READER_TARGET) -> Tuple[Dict[str, Any], List[str], List[str]]:
+def intent_for(path: Union[str, Path], target_name: str = READER_TARGET
+               ) -> Tuple[Dict[str, Any], List[str], List[str], Dict[str, Dict[str, Any]]]:
     """The settings a file sliced by ``target_name`` is checked against, from a TOML file: its ``[print]`` intent as
-    the target maps it (each mapped setting's ``why`` names the ``[print]`` key it came from), then the bare
-    ``[slice]`` table when the target is the file's default (``[print] target``, else prusaslicer), then
-    ``[slice.<target>]``. Returns the settings, a note for each ``[print]`` key the target has no setting for, and
-    each conflict where a native value overrides a mapped one. TargetError for a ``[print]`` value the target
-    cannot use."""
+    the target maps it, then the bare ``[slice]`` table when the target is the file's default (``[print] target``,
+    else prusaslicer), then ``[slice.<target>]``. Returns the settings, a note for each ``[print]`` key the target
+    has no setting for, each conflict where a native value overrides a mapped one, and where each setting came
+    from: ``{setting: {"from": label, "overridden": [labels]}}``, the label being ``[print] layer_height``,
+    ``[print] walls -> perimeters`` (the neutral key and the setting it mapped to), ``[slice]`` or
+    ``[slice.<target>]``; ``overridden`` lists the earlier tables whose value for the setting lost. TargetError
+    for a ``[print]`` value the target cannot use."""
     from maceff_agentcad import targets
     from maceff_agentcad.config import split_slice
     if tomllib is None:
@@ -131,8 +134,10 @@ def intent_for(path: Union[str, Path], target_name: str = READER_TARGET) -> Tupl
         data = tomllib.load(f)
     neutral = dict(data.get("print") or {})
     bare, per_target = split_slice(data.get("slice") or {})
-    native = dict(bare) if target_name == str(neutral.get("target") or READER_TARGET) else {}
-    native.update(per_target.get(target_name, {}))
+    use_bare = target_name == str(neutral.get("target") or READER_TARGET)
+    own = dict(per_target.get(target_name, {}))
+    native = dict(bare) if use_bare else {}
+    native.update(own)
     mapped: Dict[str, Any] = {}
     notes: List[str] = []
     origin: Dict[str, str] = {}
@@ -147,10 +152,26 @@ def intent_for(path: Union[str, Path], target_name: str = READER_TARGET) -> Tupl
             except targets.TargetError:
                 pass
     settings, conflicts = targets.layer_native(mapped, native)
-    for key in mapped:
-        if key not in native:
-            settings[key] = {"value": settings[key], "why": f"[print] {origin.get(key, key)}"}
-    return settings, notes, conflicts
+    sources: Dict[str, Dict[str, Any]] = {}
+    def _value(v):                                        # the compared value; None for a range-only check
+        v = v.get("value") if isinstance(v, dict) else v
+        return None if v is None else targets.canonical(v).strip()
+
+    for key in settings:
+        tables = []                                       # earliest table first; the last one wins
+        if key in mapped:
+            neutral_key = origin.get(key, key)
+            tables.append((f"[print] {neutral_key}" if neutral_key == key else f"[print] {neutral_key} -> {key}",
+                           mapped[key]))
+        if use_bare and key in bare:
+            tables.append(("[slice]", bare[key]))
+        if key in own:
+            tables.append((f"[slice.{target_name}]", own[key]))
+        won = _value(tables[-1][1])
+        # a table lost only when its value differs from the winner's, by the comparison the conflict lines use
+        lost = [label for label, v in tables[:-1] if _value(v) is not None and _value(v) != won]
+        sources[key] = {"from": tables[-1][0], "overridden": lost}
+    return settings, notes, conflicts, sources
 
 
 def load_intent(path: Union[str, Path]) -> Dict[str, Any]:
@@ -200,9 +221,11 @@ def _same(key: str, found: str, want: Any) -> bool:
     return _text(found, written=True) == _text(want)
 
 
-def check(config: Dict[str, str], intent: Dict[str, Any], source: str) -> List[Finding]:
+def check(config: Dict[str, str], intent: Dict[str, Any], source: str,
+          sources: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Finding]:
     """One finding per intended key: error when a stated value differs, warning when a range is left or the key
-    is missing, ok otherwise."""
+    is missing, ok otherwise. ``source`` names the intent file; ``sources`` (from ``intent_for``) says which table
+    of it supplied each key, and the finding's source is then ``"<source> <table>"``."""
     findings = []
     for key, spec in intent.items():
         if key in PRIVATE_KEYS:
@@ -229,6 +252,8 @@ def check(config: Dict[str, str], intent: Dict[str, Any], source: str) -> List[F
             v = _num(found)
             inside = v is not None and (lo is None or v >= float(lo)) and (hi is None or v <= float(hi))
             severity, fix = ("ok", "") if inside else ("warning", FIX_DIFFERS)
-        findings.append(Finding(key, severity, found, intended, why, source,
-                                rule="slice_setting", layer=source, fix=fix))
+        where = f"{source} {sources[key]['from']}" if sources and key in sources else source
+        findings.append(Finding(key, severity, found, intended, why, where,
+                                rule="slice_setting", layer=where, fix=fix,
+                                overridden=list(sources[key]["overridden"]) if sources and key in sources else []))
     return findings

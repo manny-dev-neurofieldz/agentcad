@@ -131,7 +131,7 @@ $ maceff_agentcad gcode summary fixtures/golden_pair/peg.bgcode
 70 layers to z 14.0
 $ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_intent.toml
 # exit 1
-ERROR: layer_height is 0.2 in the file; peg_intent.toml [slice] asks for 0.15
+ERROR: layer_height is 0.2 in the file; peg_intent.toml [print] layer_height asks for 0.15
 ```
 
 **Read**: the slice is 70 layers of 0.2 mm, and the check names the one setting that disagrees, both values, and the usual cause (a preset chosen after the project was loaded). The file is re-sliced from the project, not sent to the printer; upload and start belong to whoever runs the printer.
