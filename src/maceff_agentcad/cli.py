@@ -1068,7 +1068,13 @@ def cmd_gcode_check(args):
         return 2
     except (OSError, ValueError) as e:                      # G-code that cannot be read costs the printer checks only
         pc = printer_check.PrinterCheck(notes=[f"printer checks: not checked: the G-code could not be read ({e})"])
-    for n in pc.notes:
+    from maceff_agentcad.gcode import retraction
+    try:
+        rc_ = retraction.run(Path(args.file), cfg)
+    except (OSError, ValueError) as e:                      # G-code that cannot be read costs the readback only
+        rc_ = retraction.RetractionCheck(notes=[f"retraction: not checked: the G-code could not be read ({e})"])
+    pc.findings.extend(rc_.findings)                        # advisory: ok or warning, never an error
+    for n in pc.notes + rc_.notes:
         print(f"  {n}", file=said)
     for c in conflicts:
         print(f"  conflict: {c}", file=said)

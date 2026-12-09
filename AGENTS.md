@@ -448,6 +448,12 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 - What is an error, what a warning, and what is "not checked"?
 - How is an abrasive-filament flag compared with the material?
 
+**14 Retraction Read Back**
+- Which moves count as a retraction, and which are left out?
+- What is read from them, and what is it compared with?
+- What does a zero de-retract speed mean, and how is a ramping lift judged?
+- What is said when the file cannot be compared?
+
 ### maceff-agentcad-plugin: Plugin Export: maceff-agentcad's Know-How Written Out for an Agent Harness
 
 Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`, `maceff_agentcad tool run`
