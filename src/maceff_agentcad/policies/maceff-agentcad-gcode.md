@@ -16,6 +16,7 @@ The sliced file is the last artifact before plastic and the only one that record
 - Whether the printer will accept the file (its nozzle, model, hardened-nozzle and high-flow checks, which Prusa firmware makes from the `M862` lines): `maceff_agentcad gcode check FILE` reads them with no intent at all (section 13); `--printer NAME` picks the registry printer to compare with.
 - Where supports touch the part: `maceff_agentcad gcode supports`; the toolpaths as a page: `maceff_agentcad gcode view`.
 - Two slices of one part side by side: `maceff_agentcad gcode compare A B`.
+- Whether a plate's layers cool as long as the reference's did: the layer-time table of `maceff_agentcad gcode summary` and the band flags of `maceff_agentcad gcode compare` (7.3).
 - A file on a printer: fetch it first (`maceff-agentcad-printer-hosts`).
 
 ## CEP Navigation Guide
@@ -58,6 +59,10 @@ The sliced file is the last artifact before plastic and the only one that record
 
 **7.2 Settings That Are Never Compared**
 - Which settings does the comparison leave out, and why?
+
+**7.3 Layer Time by Height Band**
+- Where does a layer's time come from, and which source is used when?
+- Which direction of difference does the comparison flag, and with what factor?
 
 **8 Recipes**
 - How is a sliced file read and checked against the intent it was meant to print with?
@@ -138,6 +143,37 @@ The command gives no verdict. It exits 0 once both files are read, 1 when a file
 
 Settings that hold credentials or local paths (the print-host family and the post-processing scripts) are never compared, printed or put in the record. A plain file's settings are the ones inside its configuration block. The statistics and results it writes beside the block (filament used, estimated printing time, the highest layer, where the objects sit) are not settings and are not listed as such; a file without a block is read by name, since a setting's name has no spaces.
 
+### 7.3 Layer Time by Height Band
+
+A layer that finishes quickly has little time to cool before the next one lands on it: interlayer bonding, warping and overhang droop get worse. How long a layer takes depends on what else is on the plate. One part alone prints each layer faster than the same part among three others. So a slice meant for production is read against a reference slice of the same part.
+
+`maceff_agentcad gcode summary FILE` ends with a table of layer time by height band: for each band the layer count, the mean and the minimum layer time in seconds. A band is `--band-mm` tall (default: the file's height over 10, rounded up to 0.1 mm, so at most 10 bands); edges are multiples of the width from z 0, and a layer belongs to the band its top z falls in. `--json` carries it as `layer_time` (source, note, band width, total, bands). The source is always named, and `--time-source` picks it:
+
+- `m73`: the slicer's `M73 ... R..` remaining-time lines, in any form (`P R`, or with `Q S` on the same line). R is whole minutes, so a band takes its time from the marks at its two edges (the remaining time at its first layer less that at the next band's first layer, over its layer count) and a single layer cannot be timed: `min` is not reported. A band holding several runs of layers (z went back down, as in a sequential print) is timed run by run from each run's own marks. A band spanning fewer than 3 minute steps, or without a mark at an edge, is "not resolved" (null mean in the JSON), never a zero, and has no ratio in `compare`. The note says what was found: how many lines, where the first one is, the first and last R, a missing final R0, a rise in R.
+- `estimate`: the moves, distance over feedrate (travel and extrusion alike, dwells included). There is no acceleration model, so it reads short on layers of many short moves. It is good for the ratio between two slices of one part, not as a prediction of the printer's clock.
+- `auto` (the default): `m73` when the file has usable lines (R changes inside the print) and the print is at least 50 minutes, else `estimate`, and the note says why (no M73 lines; only in the header; too short). The 50 minute threshold is where a whole-minute step is a few percent of a band.
+
+`maceff_agentcad gcode compare A B` adds the same table for both files on one band width (the taller file's), with B over A and A over B per band. A band is flagged when B's mean layer time is SHORTER than A's by more than `--layer-time-factor` (default 1.5; strictly more, so equal times are never flagged and, at factor 1, any shorter B is; A over B, on the unrounded means, must exceed it). The factor is a finite number of at least 1 and `--band-mm` a finite height above 0; anything else is a usage error, exit 2. Shorter is the harmful direction: B's layers get less time to cool than the reference's did. B longer than A is never flagged, because the extra time only cools more; both ratios are still shown, and the JSON (`layer_time` in the compare record) carries `b_over_a`, `a_over_b` and `flagged` per band. Both files are read from one source: if `auto` would choose differently for them, both use the estimate and the note says so. Bands are matched by their lower edge, so compare slices of one part.
+
+Four copies of the peg take about three times as long per layer as one, and a lone peg against the four-copy reference is flagged in every band:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode summary fixtures/golden_pair/peg_x4.gcode.gz
+  layer time by 1.4 mm band (source: estimate)
+$ maceff_agentcad gcode compare fixtures/golden_pair/peg_x4.gcode.gz fixtures/golden_pair/peg_x1.gcode.gz
+SHORTER in B
+10 of 10 band(s) flagged
+```
+
+The other way round (the production plate has more parts than the reference) nothing is flagged:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode compare fixtures/golden_pair/peg_x1.gcode.gz fixtures/golden_pair/peg_x4.gcode.gz
+0 of 10 band(s) flagged
+```
+
 ## 8 Recipes
 
 A real slice of the peg, read, then checked against an intent that asked for finer layers than it got:
@@ -187,6 +223,10 @@ layers                         70      70        0
 - Without an intent there is no verdict: `maceff_agentcad gcode check FILE` lists the file's key settings and says no intent was declared; `--project` or `--intent` gives it one, and an intent file that cannot be read is refused by its flag.
 - The printer's checks need a printer to compare with: `maceff_agentcad gcode check FILE --printer NAME` names one, and without it the check says "no printer to compare with" when the intent names none and the file's model matches no registry printer (section 13).
 - Supports are found only where the slicer labelled them: `maceff_agentcad gcode supports FILE` names the contact distance it used.
+- Layer time has a named source: `maceff_agentcad gcode summary FILE --time-source m73` says the lines are missing when a file has none, and `auto` falls back to the estimate on a print under 50 minutes (tests/test_gcode_layertime.py probes the order and the threshold).
+- Whole-minute M73 steps cannot time a short band: `maceff_agentcad gcode summary FILE --time-source m73` on the golden peg prints every band as not resolved; that is why `auto` does not use it there.
+- The estimate has no acceleration: compare its total with the time the file states (`maceff_agentcad gcode compare A B` shows both) before reading an absolute figure.
+- The flagged direction is B shorter than A by more than the factor, default 1.5: `maceff_agentcad gcode compare A B --layer-time-factor 1.2` moves the line, and the reverse comparison flags nothing (tests/test_gcode_layertime.py).
 
 ## 10 Integration with Other Policies
 

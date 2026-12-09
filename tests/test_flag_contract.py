@@ -694,6 +694,9 @@ COMMANDS = (
     )),
     Command(("gcode", "summary"), SLICED_A, refused=(("badcrc", ("{D}/a_badcrc.bgcode",), "CRC"),), cells=(
         Cell("--json", ("--json",), CHANGES),
+        Cell("--band-mm", ("--band-mm", "0.4"), CHANGES),
+        Cell("--time-source", ("--time-source", "m73"), CHANGES),       # the fixtures carry no M73: "unavailable"
+        Cell("--time-source", ("--time-source", "estimate"), Same("the fixtures carry no M73 lines, so auto already reads the estimate")),
     )),
     Command(("gcode", "check"), SLICED_A, refused=(("badcrc", ("{D}/a_badcrc.bgcode",), "CRC"),), cells=(
         Cell("--project", ("--project", "{D}/proj"), CHANGES, shows="ok: layer_height = 0.2"),
@@ -731,6 +734,10 @@ COMMANDS = (
         Cell("--all-settings", ("--all-settings",), Same("the JSON record lists every differing setting"),
              needs=("--json",)),
         Cell("--min-area", ("--min-area", "100000"), CHANGES),
+        Cell("--band-mm", ("--band-mm", "0.4"), CHANGES),
+        Cell("--time-source", ("--time-source", "m73"), CHANGES),       # the fixtures carry no M73: "unavailable"
+        Cell("--time-source", ("--time-source", "estimate"), Same("the fixtures carry no M73 lines, so auto already reads the estimate")),
+        Cell("--layer-time-factor", ("--layer-time-factor", "1.2"), CHANGES),
     )),
     Command(("qc",), {"build123d": ("{D}/qc/tube",), "openscad": ("{D}/qc/plate",), "voxelcad": ("{D}/qc/lattice",)},
             engine_kinds=True, cells=(
