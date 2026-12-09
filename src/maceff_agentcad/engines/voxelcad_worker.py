@@ -322,10 +322,11 @@ def _resolution(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     it made none). A sheet or gap narrower than about this does not survive the contouring, and a width
     or a position read off the mesh is good to about this much.
 
-    Also where the mesh is: VoxelCAD writes a mesh from the corner of its grid (the first voxel's
-    corner is the mesh's origin) and not where the program built the part, so a point of the mesh plus
-    the grid's corner (``bbox_min``, in the program's frame) is the point of the part. QC needs that to
-    set the program's feature boxes against the mesh."""
+    Also where the mesh is. VoxelCAD releases that declare ``EXPORT_FRAME = "world"`` write the mesh
+    where the program built the part, so the offset is zero. Older ones write it from the corner of the
+    grid (the first voxel's corner is the mesh's origin), so a point of the mesh plus the grid's corner
+    (``bbox_min``, in the program's frame) is the point of the part. QC needs that to set the program's
+    feature boxes against the mesh."""
     md = out["metadata"]
     try:
         edge = max(float(v) for v in model.grid.voxel_size_vector)
@@ -337,7 +338,13 @@ def _resolution(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     # of exactly half a limit should read as that, not as a hair over it
     md["resolution_mm"] = float(f"{edge * max(1, int(surface.get('mc_stride') or 1)):.6g}")
     if "bbox_min" in md:
-        md["mesh_offset"] = list(md["bbox_min"])
+        md["mesh_offset"] = [0.0, 0.0, 0.0] if _mesh_in_world_frame() else list(md["bbox_min"])
+
+
+def _mesh_in_world_frame() -> bool:
+    """True when the installed VoxelCAD writes meshes in the program's own frame (it says so)."""
+    import voxelcad
+    return getattr(voxelcad, "EXPORT_FRAME", "grid") == "world"
 
 
 # --- entry --------------------------------------------------------------------
