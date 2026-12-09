@@ -308,7 +308,7 @@ def test_an_m203_line_the_slicer_did_not_write_still_caps_and_is_named_as_such()
     text = _fast_peg().replace("; machine_limits_usage = emit_to_gcode", "; machine_limits_usage = time_estimate_only")
     f = _by(_check_text(text).findings)["retract speed"]
     assert f.severity == "warning" and "machine_limits_usage = time_estimate_only" in f.sentence()
-    assert "custom G-code or an edit" in f.sentence()
+    assert "likely came from custom G-code, an edit, or a slice with other settings" in f.sentence()
 
 
 def test_an_m203_limit_applies_only_from_where_it_is_set():
@@ -388,3 +388,16 @@ def test_a_3mf_says_it_holds_no_moves(tmp_path):
     with zipfile.ZipFile(p, "w") as z:
         z.writestr("Metadata/Slic3r_PE.config", "; retract_length = 0.7\n")
     assert retraction.run(p, {"retract_length": "0.7"}).notes == ["retraction: not checked: a 3MF holds no moves"]
+
+
+def test_each_capping_m203_line_is_named_with_the_retractions_it_governs():
+    # the peg's own M203 ... E100 from the start, and an E110 set just after the 10th retraction: both cap the fast
+    # retract speed, 10 retractions under the first and 62 under the second.
+    text = _fast_peg()
+    rb0 = retraction.read(text)
+    lines = text.split("\n")
+    lines.insert(rb0.retractions[9].line, "M203 X300 Y300 Z40 E110")
+    s = _by(_check_text("\n".join(lines)).findings)["retract speed"].sentence()
+    assert "E100" in s and "E110" in s, s
+    assert "limits the extruder to 100 mm/s for the 10 retractions" in s, s
+    assert "limits the extruder to 110 mm/s for the 62 retractions" in s, s

@@ -428,13 +428,17 @@ def check(rb: Readback, config: Dict[str, str]) -> RetractionCheck:
                  "configuration; the firmware's own limit applies)")
         if not over:
             return ""
-        m = min(over)
-        limit = _key(m[2] / 60.0 if per_min else m[2], 3)
-        text = (f" The printer caps it: the file's M203 line ({m[1]}, line {m[0]}) limits the extruder to {limit} mm/s "
-                f"from there on, so {_plural(over[m], 'retraction')} move at {limit} mm/s, not {_key(speed, 3)}.")
+        parts = []
+        for m in sorted(over):
+            limit = _key(m[2] / 60.0 if per_min else m[2], 3)
+            parts.append(f"the file's M203 line ({m[1]}, line {m[0]}) limits the extruder to {limit} mm/s for the "
+                         f"{_plural(over[m], 'retraction')} it governs, which move at {limit} mm/s")
+        text = f" The printer caps it: {'; '.join(parts)}; not {_key(speed, 3)}."
         if usage and usage != "emit_to_gcode":
-            text += (f" With machine_limits_usage = {usage} PrusaSlicer writes no M203 line itself, so this one came "
-                     "from custom G-code or an edit; the firmware obeys it all the same.")
+            which_lines = "these lines" if len(over) > 1 else "this line"
+            text += (f" With machine_limits_usage = {usage} PrusaSlicer writes no M203 line itself, so {which_lines} "
+                     "likely came from custom G-code, an edit, or a slice with other settings; the firmware obeys "
+                     "it all the same.")
         return text
 
     def judged(f: Finding, cap: str, which: str) -> Finding:
