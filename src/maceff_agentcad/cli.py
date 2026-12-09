@@ -609,15 +609,24 @@ def cmd_session_finalize(args):
     if session.qc_failed:
         print("Session held by the QC gate: viewer written, no print manifest, not marked finalized.")
     else:
-        print("Session finalized." + (" (again: variants rebuilt, existing exports reused)" if already else ""))
+        print("Session finalized." + (" (again: variants rebuilt" + ("" if session.exports_rewritten else ", existing exports reused") + ")"
+                                     if already else ""))
     print(f"  HTML viewer: {html_path}")
     print(f"  Iterations:  {session.iteration_count}")
+    if session.exports_rewritten:
+        print(f"  {session.exports_rewritten} existing export(s) written again: the session holds no record of the "
+              "frame their meshes were written in, and QC must read the mesh by the export that wrote it")
     if getattr(args, "export_all", False):
         if session.exports_made_again:
             print(f"  --export-all: {session.exports_made_again} existing export(s) made again")
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
+    if session.exports_unwritten:
+        print(f"  {session.exports_unwritten} export(s) could not be written; any old file stays",
+              file=sys.stderr)
     if session.qc_report is not None:
+        if session.qc_report.get("not_judged"):
+            print(f"  QC {session.qc_report['not_judged']}", file=sys.stderr)
         for f in session.qc_report["findings"]:
             print(f"  QC {f['severity']}: {f['sentence']}")
     if session.qc_failed:
