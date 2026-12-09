@@ -35,7 +35,7 @@ def test_the_summary_keeps_every_old_field_and_value_and_gains_the_time(files, c
     rc, out, _ = run_cli(capsys, "gcode", "summary", files[name], "--json")
     assert rc == 0
     new = json.loads(out)
-    added = {"estimated_time"} | set(gained)
+    added = {"estimated_time", "layer_time"} | set(gained)
     assert {k: v for k, v in new.items() if k not in added} == GOLDEN["json"][key]
     assert set(new) - set(GOLDEN["json"][key]) == added
     assert {k: new[k] for k in gained} == gained
@@ -43,7 +43,7 @@ def test_the_summary_keeps_every_old_field_and_value_and_gains_the_time(files, c
     rc, text, _ = run_cli(capsys, "gcode", "summary", files[name])
     first, rest = GOLDEN["text"][key].split("\n", 1)
     expected = first + (f"; the file states {states} mm" if states else "") + "\n" + rest
-    assert text == expected       # unchanged, but for the stated total a plain file now shows beside its own
+    assert text == expected       # the golden text now ends with the layer-time table (an addition: the lines before it are the old text)
 
 
 # --- time: read, never computed ---------------------------------------------------------------------------------
