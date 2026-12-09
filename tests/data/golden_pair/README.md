@@ -17,3 +17,15 @@ then four copies on the plate (`prusa-slicer --duplicate 4`). The slicer states 
 same PrusaSlicer 2.9.6 with the peg's configuration changed to a 0.6 mm nozzle (`nozzle_diameter = 0.6`, the
 printer profile named "... 0.6 nozzle", 0.3 mm layers) and `filament_abrasive = 0`. Its `M862.1 P0.6 A0 F0`
 line disagrees with the registry's 0.4 mm MK4; `tests/test_gcode_printer_check.py` reads it.
+
+`retract_wipe.gcode.gz` and `retract_zhop.gcode.gz` are two more real slices, for the retraction read back of
+`gcode check` (`tests/test_gcode_retraction.py`): two 6 x 6 x 3 mm blocks 8 mm apart (so every layer travels and
+retracts), sliced by the same PrusaSlicer 2.9.6 from the peg's configuration block written out as an .ini
+(`--load`), with `--no-binary-gcode` and these changes:
+
+- `retract_wipe`: `--retract-length 1.2 --retract-speed 40 --deretract-speed 30 --wipe --retract-before-wipe 70%
+  --retract-restart-extra 0.1` (the peg's ramping lift kept);
+- `retract_zhop`: `--retract-length 0.5 --retract-speed 45 --deretract-speed 0 --retract-lift 0.4`, with
+  `travel_ramping_lift = 0` set in the .ini (a direct lift; the CLI flag takes no value).
+
+Both are gzipped with `gzip -9n`.
