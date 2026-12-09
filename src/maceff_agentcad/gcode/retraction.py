@@ -1,0 +1,439 @@
+"""Retraction read back: the retractions a sliced file's moves make, beside the values the slicer was set to.
+
+``read`` walks the G-code once. A retraction starts at a move that pulls filament back (negative E) or at a
+firmware ``G10``; the negative-E moves that follow it, with or without XY motion (a wipe retracts while it
+moves), belong to it until the next positive E. That positive E is its de-retraction when it does not move in
+XY (the slicer's prime), or the next extrusion when the file never primes. ``G11`` ends a firmware retraction.
+What each retraction records: its length (all its negative E summed), the part retracted before the first wipe
+move, its speed (the F of its first stationary retracting move; F is mm/min in G-code), whether it began at a
+layer change, its lift (the highest Z between retraction and de-retraction above the Z it de-retracts at), and
+the de-retraction's length and speed.
+
+Only the slicer's own moves count: with ``;LAYER_CHANGE`` comments in the file, moves before the first one (the
+start G-code) and moves under ``;TYPE:Custom`` (the end G-code) are custom G-code, counted apart and never
+compared. A file without layer comments counts every move.
+
+``check`` compares what was read with the file's own configuration (``retract_length``, ``retract_speed``,
+``deretract_speed``, ``retract_restart_extra``, ``retract_lift`` or the ramping lift's ``travel_max_lift``, and
+``wipe`` with ``retract_before_wipe``), a filament profile's ``filament_<key>`` override winning when it is set.
+Agreement within the rounding the slicer writes is ``ok``; a disagreement is a ``warning`` naming both values.
+Nothing it reads is an error: the file still prints, and the check is advisory.
+"""
+
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+from maceff_agentcad.findings import Finding
+from maceff_agentcad.gcode.model import _WORD
+
+RULE = "retraction"
+SOURCE = "the file's configuration"
+
+#: How far a value read from the moves may sit from the configured one and still agree. PrusaSlicer writes E
+#: with 5 decimals, Z with 3 and F as mm/min; a wiping retraction sums up to a handful of rounded E words.
+TOL_LENGTH = 2e-4          # mm of filament
+TOL_SPEED = 0.5 / 60       # mm/s: half a mm/min of F
+TOL_LIFT = 2e-3            # mm of Z
+TOL_SHARE = 0.5            # percent of a retraction made before the wipe
+
+FIX = ("re-slice from the project, and check that no post-processing script or hand edit rewrote the "
+       "retraction moves.")
+CAUSE = ("The moves differ from the settings the file says it was sliced with: the file was edited or "
+         "post-processed after slicing, or its configuration block was copied from another slice.")
+
+
+@dataclass
+class Retraction:
+    line: int                                  # 1-based line of the move that began it
+    z: float
+    layer_change: bool                         # began after a ;LAYER_CHANGE with nothing printed since
+    firmware: bool = False                     # a G10
+    length: float = 0.0                        # mm of filament pulled back, wipe included
+    before_wipe: float = 0.0                   # mm pulled back standing still before the first wipe move
+    wipe: float = 0.0                          # mm pulled back while moving
+    speed: Optional[float] = None              # mm/s of its first stationary retracting move
+    max_z: float = 0.0
+    lift: Optional[float] = None               # mm above the de-retraction's Z; None while never closed
+    deretract: Optional[float] = None          # mm pushed back by the prime; None: never primed
+    deretract_speed: Optional[float] = None    # mm/s
+
+
+def _key(v: float, nd: int) -> str:
+    return f"{round(v, nd) + 0.0:g}"
+
+
+@dataclass
+class Readback:
+    retractions: List[Retraction] = field(default_factory=list)       # the slicer's E retractions
+    firmware: List[Retraction] = field(default_factory=list)          # G10 retractions
+    custom: int = 0                                                   # retractions in custom G-code, not counted
+    scoped: bool = False                                              # whether layer comments marked the body
+
+    def record(self) -> Dict:
+        """The readback as a JSON-ready dict: counts, and each measured quantity as {value: how many}."""
+        r = self.retractions
+        primed = [x for x in r if x.deretract is not None]
+        closed = [x for x in r if x.lift is not None]
+        return {
+            "count": len(r),
+            "primed": len(primed),
+            "at_layer_change": sum(x.layer_change for x in r),
+            "wipes": sum(x.wipe > TOL_LENGTH for x in r),
+            "custom": self.custom,
+            "firmware": len(self.firmware),
+            "lengths": dict(Counter(_key(x.length, 4) for x in r)),
+            "before_wipe": dict(Counter(_key(x.before_wipe, 4) for x in r if x.wipe > TOL_LENGTH)),
+            "speeds_mm_s": dict(Counter(_key(x.speed, 3) for x in r if x.speed is not None)),
+            "deretract_lengths": dict(Counter(_key(x.deretract, 4) for x in primed)),
+            "deretract_speeds_mm_s": dict(Counter(_key(x.deretract_speed, 3) for x in primed if x.deretract_speed is not None)),
+            "restart_extras": dict(Counter(_key(x.deretract - x.length, 4) for x in primed)),
+            "lifts": dict(Counter(_key(x.lift, 3) for x in closed)),
+        }
+
+
+def read(text: str) -> Readback:
+    """The retractions of one sliced file's G-code text."""
+    out = Readback(scoped=";LAYER_CHANGE" in text)
+    in_body = not out.scoped
+    custom = False
+    layer_change = False
+    x = y = z = 0.0
+    e_abs = 0.0
+    relative_e = False
+    f_modal: Optional[float] = None
+    cur: Optional[Retraction] = None           # the open retraction of the slicer's own moves
+    in_custom_run = False                      # a custom G-code retraction already counted, not yet primed
+
+    def close(r: Retraction, zv: float) -> None:
+        r.lift = max(0.0, r.max_z - zv)
+
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        if line[0] == ";":
+            if line.startswith(";LAYER_CHANGE"):
+                in_body, custom, layer_change = True, False, True
+            elif line.startswith(";TYPE:"):
+                custom = line[6:].strip() == "Custom"
+            continue
+        code = line.split(";", 1)[0].strip()
+        if not code:
+            continue
+        head = code.split(None, 1)[0].upper()
+        counted = in_body and not custom
+        if head == "M82":
+            relative_e = False
+        elif head == "M83":
+            relative_e = True
+        elif head == "G92":
+            words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
+            if "E" in words:
+                e_abs = words["E"]
+        elif head == "G10" and not any(w in code.upper()[3:] for w in "LP"):   # G10 L/P sets offsets, not a retraction
+            if not counted:
+                out.custom += 1
+                continue
+            out.firmware.append(Retraction(n, z, layer_change, firmware=True, max_z=z))
+        elif head == "G11":
+            if counted and out.firmware and out.firmware[-1].lift is None:
+                close(out.firmware[-1], z)
+        elif head in ("G0", "G1", "G2", "G3"):
+            words = dict((k, float(v)) for k, v in _WORD.findall(code[len(head):]))
+            if "F" in words:
+                f_modal = words["F"]
+            nx, ny, nz = words.get("X", x), words.get("Y", y), words.get("Z", z)
+            moved = (nx, ny) != (x, y) or (head in ("G2", "G3") and ("I" in words or "J" in words))
+            de = 0.0
+            if "E" in words:
+                if relative_e:
+                    de = words["E"]
+                else:
+                    de, e_abs = words["E"] - e_abs, words["E"]
+            x, y, z = nx, ny, nz
+            if out.firmware and out.firmware[-1].lift is None and counted:
+                out.firmware[-1].max_z = max(out.firmware[-1].max_z, z)
+            if not counted:
+                if de < 0 and not in_custom_run:
+                    out.custom += 1
+                    in_custom_run = True
+                elif de > 0:
+                    in_custom_run = False
+                continue
+            if cur is not None:
+                cur.max_z = max(cur.max_z, z)
+            if de < 0:
+                if cur is None:
+                    cur = Retraction(n, z, layer_change, max_z=z)
+                    out.retractions.append(cur)
+                cur.length -= de
+                if moved:
+                    cur.wipe -= de
+                else:
+                    if cur.wipe <= 0.0:
+                        cur.before_wipe -= de
+                    if cur.speed is None and f_modal is not None:
+                        cur.speed = f_modal / 60.0
+            elif de > 0:
+                if cur is not None:
+                    if not moved:
+                        cur.deretract = de
+                        cur.deretract_speed = f_modal / 60.0 if f_modal is not None else None
+                    close(cur, z)
+                    cur = None
+                if moved:
+                    layer_change = False
+    return out
+
+
+@dataclass
+class RetractionCheck:
+    findings: List[Finding] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+
+
+def _first(value: Optional[str]) -> Optional[str]:
+    """The first extruder's item of a configuration value (``0.7,0.7`` -> ``0.7``); None for nil or nothing."""
+    if value is None:
+        return None
+    item = str(value).split(",")[0].strip().strip('"')
+    return None if item in ("", "nil") else item
+
+
+def _setting(config: Dict[str, str], key: str) -> Tuple[Optional[float], str]:
+    """The value a setting takes for the first extruder, a filament profile's ``filament_<key>`` winning when set,
+    and how to name it in a sentence; (None, "") when the configuration does not carry it."""
+    def num(s):
+        try:
+            return float(s.rstrip("%"))
+        except (AttributeError, ValueError):
+            return None
+    base = num(_first(config.get(key)))
+    over = num(_first(config.get("filament_" + key)))
+    if over is not None:
+        said = f"filament_{key} = {_first(config.get('filament_' + key))}"
+        if base is not None:
+            said += f" (over {key} = {_first(config.get(key))})"
+        return over, said
+    if base is None:
+        return None, ""
+    return base, f"{key} = {_first(config.get(key))}"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _compare(key: str, values: List[float], expected: float, said: str, tol: float, nd: int,
+             describe: Callable[[str, int], str], noun: str, extra: str = "") -> Finding:
+    """One finding: every value within ``tol`` of ``expected`` is ok; otherwise a warning naming both."""
+    counts = Counter(_key(v, nd) for v in values)
+    n = len(values)
+    agree = sum(1 for v in values if abs(v - expected) <= tol)
+    typical = counts.most_common(1)[0][0]
+    if agree == n:
+        msg = f"{key}: {describe(_key(expected, nd), n)}, as {SOURCE} says ({said}).{extra}"
+        return Finding(key, "ok", typical, _key(expected, nd), "", SOURCE, rule=RULE, layer=SOURCE, message=msg)
+    others = [(v, c) for v, c in counts.most_common() if abs(float(v) - expected) > tol]
+    msg = (f"{key}: {agree} of {_plural(n, noun)} match {said} ({SOURCE}); "
+           + " and ".join(describe(v, c) for v, c in others) + f". {CAUSE}{extra}")
+    return Finding(key, "warning", typical, _key(expected, nd), "", SOURCE, rule=RULE, layer=SOURCE, message=msg, fix=FIX)
+
+
+def _warn(key: str, found: str, intended: str, msg: str, fix: str = FIX) -> Finding:
+    return Finding(key, "warning", found, intended, "", SOURCE, rule=RULE, layer=SOURCE, message=msg, fix=fix)
+
+
+def _summary(rb: Readback) -> str:
+    """One line: what the moves did, without a verdict."""
+    rec = rb.record()
+    r = rb.retractions
+    parts = [f"{_plural(len(r), 'retraction')} ({rec['at_layer_change']} at layer changes, {rec['primed']} primed again)"]
+
+    def dist(counts: Dict[str, int], unit: str) -> str:
+        items = sorted(counts.items(), key=lambda kv: -kv[1])
+        if len(items) == 1:
+            return f"{items[0][0]} {unit}"
+        return "varies: " + ", ".join(f"{v} {unit} x{c}" for v, c in items)
+
+    if r:
+        parts.append("length " + dist(rec["lengths"], "mm"))
+        if rec["speeds_mm_s"]:
+            parts.append("retract " + dist(rec["speeds_mm_s"], "mm/s"))
+        if rec["deretract_speeds_mm_s"]:
+            parts.append("de-retract " + dist(rec["deretract_speeds_mm_s"], "mm/s"))
+        if rec["restart_extras"] and set(rec["restart_extras"]) != {"0"}:
+            parts.append("restart extra " + dist(rec["restart_extras"], "mm"))
+        lifts = [x.lift for x in r if x.lift is not None and x.lift > TOL_LIFT]
+        if lifts:
+            lo, hi = min(lifts), max(lifts)
+            parts.append(f"lift {_key(lo, 3)} mm" if abs(hi - lo) <= TOL_LIFT else f"lift {_key(lo, 3)} to {_key(hi, 3)} mm")
+        if rec["wipes"]:
+            parts.append(f"{rec['wipes']} wiping")
+    if rb.firmware:
+        parts.append(f"{_plural(len(rb.firmware), 'firmware retraction')} (G10)")
+    if rb.custom:
+        parts.append(f"{rb.custom} in custom G-code (start or end) not counted")
+    return "retraction: read from the moves: " + "; ".join(parts)
+
+
+def check(rb: Readback, config: Dict[str, str]) -> RetractionCheck:
+    """Findings and notes of one file's retraction readback against its own configuration."""
+    out = RetractionCheck()
+    r = rb.retractions
+    if not r and not rb.firmware:
+        length, said = _setting(config, "retract_length")
+        if length:
+            out.notes.append(f"retraction: not checked: the moves make no retraction while {said} "
+                             "(no travel long enough to retract, or the file was edited)")
+        elif rb.custom:
+            out.notes.append(f"retraction: the moves make no retraction ({rb.custom} in custom G-code not counted)")
+        return out
+    out.notes.append(_summary(rb))
+    if not config:
+        out.notes.append("retraction: not checked: the file carries no slicer configuration to compare with")
+        return out
+    fw, _ = _setting(config, "use_firmware_retraction")
+    if rb.firmware or fw:
+        out.notes.append(f"retraction: not checked: firmware retraction ({_plural(len(rb.firmware), 'G10')} in the moves"
+                         + (", use_firmware_retraction = 1" if fw else "") + "): the length and speeds are the printer "
+                         "firmware's (M207/M208), not the file's")
+    if not r:
+        return out
+
+    # length
+    length, said = _setting(config, "retract_length")
+    if length is None:
+        out.notes.append("retraction: not checked: length (the configuration carries no retract_length)")
+    elif length <= TOL_LENGTH:
+        lengths = Counter(_key(x.length, 4) for x in r)
+        out.findings.append(_warn("retraction length", lengths.most_common(1)[0][0], "0",
+                                  f"retraction length: {_plural(len(r), 'retraction')} in the moves ("
+                                  + ", ".join(f"{v} mm x{c}" for v, c in lengths.most_common())
+                                  + f") where {SOURCE} says {said} (no retraction). {CAUSE}"))
+    else:
+        out.findings.append(_compare("retraction length", [x.length for x in r], length, said, TOL_LENGTH, 4,
+                                     lambda v, c: f"{_plural(c, 'retraction')} of {v} mm", "retraction"))
+
+    # speeds, against the machine's own limit when the file emits it
+    limit = None
+    if str(config.get("machine_limits_usage", "")).strip() == "emit_to_gcode":
+        limit, limit_said = _setting(config, "machine_max_feedrate_e")
+
+    def capped(speed: float, which: str) -> str:
+        if limit and speed > limit + TOL_SPEED:
+            return (f" The printer caps it: {limit_said} is emitted to the G-code, so the extruder moves at "
+                    f"{_key(limit, 3)} mm/s, not {_key(speed, 3)}.")
+        return ""
+
+    speed, said = _setting(config, "retract_speed")
+    speeds = [x.speed for x in r if x.speed is not None]
+    if speed is None:
+        out.notes.append("retraction: not checked: retract speed (the configuration carries no retract_speed)")
+    elif not speeds:
+        out.notes.append("retraction: not checked: retract speed (every retraction is made while wiping, at the wipe's speed)")
+    else:
+        f = _compare("retract speed", speeds, speed, said, TOL_SPEED, 3,
+                     lambda v, c: f"{_plural(c, 'retraction')} at {v} mm/s (F{_key(float(v) * 60, 1)})", "retraction",
+                     capped(speed, "retract"))
+        if f.severity == "ok" and capped(speed, "retract"):
+            f.severity, f.fix = "warning", "lower retract_speed to the printer's limit, or raise machine_max_feedrate_e if the extruder takes it."
+        out.findings.append(f)
+
+    primed = [x for x in r if x.deretract is not None]
+    unprimed = len(r) - len(primed)
+    if unprimed:
+        out.notes.append(f"retraction: {_plural(unprimed, 'retraction')} never primed again in the slicer's moves "
+                         "(the last one before the end G-code, or one followed by extrusion that moves)")
+    # de-retract speed: 0 means the retract speed (PrusaSlicer --help-fff: "If left to zero, the retraction speed is used.")
+    dspeed, dsaid = _setting(config, "deretract_speed")
+    dspeeds = [x.deretract_speed for x in primed if x.deretract_speed is not None]
+    if dspeeds and dspeed is not None:
+        if dspeed <= TOL_SPEED and speed is not None:
+            dspeed, dsaid = speed, f"{dsaid}, which means the retract speed, {said}"
+        if dspeed > TOL_SPEED:
+            f = _compare("deretract speed", dspeeds, dspeed, dsaid, TOL_SPEED, 3,
+                         lambda v, c: f"{_plural(c, 'de-retraction')} at {v} mm/s (F{_key(float(v) * 60, 1)})",
+                         "de-retraction", capped(dspeed, "deretract"))
+            if f.severity == "ok" and capped(dspeed, "deretract"):
+                f.severity, f.fix = "warning", "lower deretract_speed to the printer's limit, or raise machine_max_feedrate_e if the extruder takes it."
+            out.findings.append(f)
+
+    # restart extra: the prime pushes this much more than the retraction pulled
+    extra, esaid = _setting(config, "retract_restart_extra")
+    if primed and extra is not None:
+        out.findings.append(_compare("restart extra", [x.deretract - x.length for x in primed], extra, esaid, TOL_LENGTH, 4,
+                                     lambda v, c: f"{_plural(c, 'de-retraction')} pushing {v} mm more than the retraction",
+                                     "de-retraction"))
+
+    # lift
+    closed = [x for x in r if x.lift is not None]
+    lifted = [x.lift for x in closed if x.lift > TOL_LIFT]
+    ramping, _ = _setting(config, "travel_ramping_lift")
+    lift, lsaid = _setting(config, "retract_lift")
+    if closed and ramping:
+        top, tsaid = _setting(config, "travel_max_lift")
+        if top is None:
+            out.notes.append("retraction: not checked: lift (travel_ramping_lift = 1 and no travel_max_lift)")
+        elif not lifted:
+            out.notes.append(f"retraction: no lift in the moves with travel_ramping_lift = 1 and {tsaid}")
+        else:
+            lo, hi = min(lifted), max(lifted)
+            span = f"{_plural(len(lifted), 'lift')} from {_key(lo, 3)} to {_key(hi, 3)} mm"
+            flat = len(closed) - len(lifted)
+            if flat:
+                span += f" ({flat} other{'' if flat == 1 else 's'} end{'s' if flat == 1 else ''} at the Z {'it primes' if flat == 1 else 'they prime'} at)"
+            if hi <= top + TOL_LIFT:
+                out.findings.append(Finding("retraction lift", "ok", _key(hi, 3), _key(top, 3), "", SOURCE, rule=RULE,
+                                            layer=SOURCE, message=f"retraction lift: {span} over a ramping travel "
+                                            f"(travel_ramping_lift = 1), none above {tsaid}, as {SOURCE} says."))
+            else:
+                out.findings.append(_warn("retraction lift", _key(hi, 3), _key(top, 3),
+                                          f"retraction lift: {span}, above {tsaid} for a ramping travel "
+                                          f"(travel_ramping_lift = 1) ({SOURCE}). {CAUSE}"))
+    elif closed and lift is not None:
+        if lift <= TOL_LIFT:
+            if lifted:
+                out.findings.append(_warn("retraction lift", _key(max(lifted), 3), "0",
+                                          f"retraction lift: {_plural(len(lifted), 'retraction')} lift Z (up to "
+                                          f"{_key(max(lifted), 3)} mm) where {SOURCE} says {lsaid} (no lift). {CAUSE}"))
+        elif not lifted:
+            out.findings.append(_warn("retraction lift", "0", _key(lift, 3),
+                                      f"retraction lift: no retraction lifts Z; {SOURCE} says {lsaid}. {CAUSE} "
+                                      "(retract_lift_above and retract_lift_below limit the lift to a Z range.)"))
+        else:
+            flat = len(closed) - len(lifted)
+            extra_note = (f" {_plural(flat, 'retraction')} without a lift (no travel after it, or outside "
+                          "retract_lift_above / retract_lift_below)." if flat else "")
+            out.findings.append(_compare("retraction lift", lifted, lift, lsaid, TOL_LIFT, 3,
+                                         lambda v, c: f"{_plural(c, 'lift')} of {v} mm", "lift", extra_note))
+
+    # wipe
+    wipe, wsaid = _setting(config, "wipe")
+    wiping = [x for x in r if x.wipe > TOL_LENGTH]
+    if wipe:
+        share, ssaid = _setting(config, "retract_before_wipe")
+        if not wiping:
+            out.findings.append(_warn("wipe", "0", "1", f"wipe: no retraction moves while it retracts; {SOURCE} says "
+                                      f"{wsaid}. {CAUSE}"))
+        elif share is not None:
+            dry = len(r) - len(wiping)
+            f = _compare("wipe", [100.0 * x.before_wipe / x.length for x in wiping], share, ssaid, TOL_SHARE, 1,
+                         lambda v, c: f"{_plural(c, 'wiping retraction')} with {v}% before the wipe", "wiping retraction",
+                         (f" {dry} retraction{' does' if dry == 1 else 's do'} not wipe (no printed path behind "
+                          "it to wipe along, as before the first extrusion of a layer).") if dry else "")
+            f.found, f.intended = f.found + "%", f.intended + "%"
+            out.findings.append(f)
+    elif wipe is not None and wiping:
+        out.findings.append(_warn("wipe", "1", "0", f"wipe: {_plural(len(wiping), 'retraction')} move while they "
+                                  f"retract (a wipe); {SOURCE} says {wsaid}. {CAUSE}"))
+    return out
+
+
+def run(file, config: Dict[str, str]) -> RetractionCheck:
+    """The whole read for ``gcode check``: a 3MF project carries no G-code and has nothing to read."""
+    from maceff_agentcad.gcode import bgcode, check as settings_check
+    if settings_check.is_3mf(file):
+        return RetractionCheck()
+    return check(read(bgcode.gcode_text(file)), config)

@@ -1,0 +1,187 @@
+"""Retraction read back by gcode check: the retractions the moves make, beside the values the slicer was set to.
+
+Real slices (tests/data/golden_pair, README there): the peg in both encodings (retract_length 0.7 at 35 mm/s,
+de-retract 25 mm/s, ramping lift), ``retract_wipe`` (1.2 mm at 40 mm/s, de-retract 30 mm/s, wipe with 70 %
+before it, restart extra 0.1) and ``retract_zhop`` (0.5 mm at 45 mm/s, deretract_speed 0, a direct 0.4 mm lift).
+Synthetic text only for what a slicer here does not write: firmware retraction, no configuration, no retraction.
+"""
+import contextlib
+import gzip
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from maceff_agentcad import cli
+from maceff_agentcad.gcode import bgcode, retraction
+
+DATA = Path(__file__).resolve().parent / "data" / "golden_pair"
+
+
+def _text(name):
+    path = DATA / name
+    return gzip.decompress(path.read_bytes()).decode() if name.endswith(".gz") else bgcode.gcode_text(path)
+
+
+def _config(text):
+    from maceff_agentcad.gcode import check
+    return check.config_from_text(text)
+
+
+def _peg_config():
+    from maceff_agentcad.gcode import check
+    return check.embedded_config(DATA / "peg.bgcode")
+
+
+def _by(findings):
+    return {f.key: f for f in findings}
+
+
+def _run(*argv):
+    import sys
+    from unittest import mock
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+            mock.patch.object(sys, "argv", ["maceff_agentcad", *map(str, argv)]):
+        try:
+            rc = cli.main()
+        except SystemExit as e:
+            rc = e.code
+    return rc or 0, out.getvalue(), err.getvalue()
+
+
+# --- the real peg, both encodings --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["peg.gcode.gz", "peg.bgcode"])
+def test_the_peg_reads_back_as_its_configuration_says(name):
+    rb = retraction.read(_text(name))
+    rec = rb.record()
+    assert rec["count"] == 72 and rec["lengths"] == {"0.7": 72}
+    assert rec["speeds_mm_s"] == {"35": 72} and rec["deretract_speeds_mm_s"] == {"25": 71}
+    assert rec["primed"] == 71 and rec["restart_extras"] == {"0": 71}
+    assert rec["custom"] == 1                                   # the start G-code's own E-2 is not the slicer's
+    assert rec["firmware"] == 0 and rec["wipes"] == 0
+    found = _by(retraction.check(rb, _peg_config()).findings)
+    for key in ("retraction length", "retract speed", "deretract speed", "restart extra", "retraction lift"):
+        assert found[key].severity == "ok", found[key].sentence()
+    assert found["retraction length"].found == "0.7" and found["retraction length"].intended == "0.7"
+    assert found["retract speed"].found == "35"
+    # a ramping lift: the lifts vary, none above travel_max_lift
+    assert "travel_max_lift = 1.5" in found["retraction lift"].sentence()
+
+
+def test_both_encodings_of_the_peg_give_the_same_readback():
+    assert retraction.read(_text("peg.gcode.gz")).record() == retraction.read(_text("peg.bgcode")).record()
+
+
+# --- slices made here with other values ---------------------------------------------------------------------------
+
+def test_a_wiping_slice_sums_its_wipe_into_one_retraction_and_reads_the_restart_extra():
+    text = _text("retract_wipe.gcode.gz")
+    rb = retraction.read(text)
+    rec = rb.record()
+    assert rec["lengths"] == {"1.2": rec["count"]}
+    # the first retraction, after the purge line, has no printed path behind it to wipe along
+    assert rec["wipes"] == rec["count"] - 1 and rb.retractions[0].wipe == 0 and rb.retractions[0].before_wipe == 1.2
+    assert rec["speeds_mm_s"] == {"40": sum(rec["speeds_mm_s"].values())}
+    assert rec["deretract_speeds_mm_s"] == {"30": rec["primed"]} and rec["restart_extras"] == {"0.1": rec["primed"]}
+    assert rec["before_wipe"] == {"0.84": rec["wipes"]}
+    found = _by(retraction.check(rb, _config(text)).findings)
+    assert all(f.severity == "ok" for f in found.values()), [f.sentence() for f in found.values()]
+    assert found["restart extra"].found == "0.1" and found["wipe"].found == "70%"
+    assert "1 retraction does not wipe" in found["wipe"].sentence()
+
+
+def test_a_direct_lift_slice_reads_its_lift_and_a_zero_deretract_speed_as_the_retract_speed():
+    text = _text("retract_zhop.gcode.gz")
+    rb = retraction.read(text)
+    rec = rb.record()
+    assert rec["lengths"] == {"0.5": rec["count"]} and rec["wipes"] == 0
+    assert set(rec["lifts"]) <= {"0.4", "0"} and rec["lifts"]["0.4"] >= rec["count"] - 1
+    found = _by(retraction.check(rb, _config(text)).findings)
+    assert all(f.severity == "ok" for f in found.values()), [f.sentence() for f in found.values()]
+    assert found["retraction lift"].found == "0.4"
+    assert found["deretract speed"].found == "45" and "deretract_speed = 0" in found["deretract speed"].sentence()
+
+
+# --- disagreements -------------------------------------------------------------------------------------------------
+
+def test_an_edited_peg_warns_naming_both_values():
+    text = _text("peg.gcode.gz")
+    first = text.index("G1 E-.7 F2100")
+    edited = text[:first] + text[first:].replace("G1 E-.7 F2100", "G1 E-.9 F1800", 5)
+    found = _by(retraction.check(retraction.read(edited), _config(edited)).findings)
+    length = found["retraction length"]
+    assert length.severity == "warning" and "0.9" in length.sentence() and "retract_length = 0.7" in length.sentence()
+    assert "67 of 72" in length.sentence() and "Fix:" in length.sentence()
+    speed = found["retract speed"]
+    assert speed.severity == "warning" and "30" in speed.sentence() and "retract_speed = 35" in speed.sentence()
+
+
+def test_a_retract_speed_above_the_machine_limit_is_said():
+    text = _text("peg.gcode.gz").replace("G1 E-.7 F2100", "G1 E-.7 F9000").replace("; retract_speed = 35", "; retract_speed = 150")
+    found = _by(retraction.check(retraction.read(text), _config(text)).findings)
+    assert found["retract speed"].severity == "warning"
+    assert "machine_max_feedrate_e = 100" in found["retract speed"].sentence()
+
+
+def test_retractions_where_the_configuration_says_none_warn():
+    text = "M83\n;LAYER_CHANGE\n;Z:0.2\nG1 X1 Y1 E1\nG1 E-.8 F2100\nG1 X9 Y9\nG1 E.8 F1500\nG1 X10 Y9 E1\n" \
+           "; prusaslicer_config = begin\n; retract_length = 0\n; retract_speed = 35\n; prusaslicer_config = end\n"
+    found = _by(retraction.check(retraction.read(text), _config(text)).findings)
+    assert found["retraction length"].severity == "warning" and "retract_length = 0" in found["retraction length"].sentence()
+
+
+# --- what cannot be compared ---------------------------------------------------------------------------------------
+
+def test_firmware_retraction_is_counted_and_its_length_is_not_guessed():
+    text = "M83\n;LAYER_CHANGE\n;Z:0.2\nG1 X1 Y1 E1\nG10\nG1 Z0.6\nG1 X9 Y9\nG1 Z0.2\nG11\nG1 X10 Y9 E1\n" \
+           "; prusaslicer_config = begin\n; use_firmware_retraction = 1\n; retract_length = 0.7\n; prusaslicer_config = end\n"
+    rb = retraction.read(text)
+    assert rb.record()["firmware"] == 1 and rb.record()["count"] == 0
+    res = retraction.check(rb, _config(text))
+    assert not any(f.key in ("retraction length", "retract speed") for f in res.findings)
+    assert any("firmware" in n and "not checked" in n and "M207" in n for n in res.notes)
+
+
+def test_a_file_without_configuration_reports_the_moves_and_compares_nothing():
+    text = "M83\n;LAYER_CHANGE\n;Z:0.2\nG1 X1 Y1 E1\nG1 E-.8 F2100\nG1 X9 Y9\nG1 E.8 F1500\nG1 X10 Y9 E1\n"
+    res = retraction.check(retraction.read(text), {})
+    assert res.findings == []
+    assert any("1 retraction" in n and "0.8 mm" in n and "35 mm/s" in n for n in res.notes)
+    assert any("not checked" in n and "configuration" in n for n in res.notes)
+
+
+def test_a_file_without_retractions_says_so_without_a_verdict():
+    text = "M83\n;LAYER_CHANGE\n;Z:0.2\nG1 X1 Y1 E1\n; prusaslicer_config = begin\n; retract_length = 0.7\n; prusaslicer_config = end\n"
+    res = retraction.check(retraction.read(text), _config(text))
+    assert res.findings == [] and any("no retraction" in n and "not checked" in n for n in res.notes)
+
+
+def test_absolute_extrusion_and_a_filament_override_are_read():
+    text = "M82\nG92 E0\n;LAYER_CHANGE\n;Z:0.2\nG1 X1 Y1 E5\nG1 E4.4 F2400\nG1 X9 Y9\nG1 E5 F2400\nG1 X10 Y9 E6\n" \
+           "; prusaslicer_config = begin\n; retract_length = 0.7\n; filament_retract_length = 0.6\n; retract_speed = 35\n" \
+           "; filament_retract_speed = 40\n; prusaslicer_config = end\n"
+    found = _by(retraction.check(retraction.read(text), _config(text)).findings)
+    assert found["retraction length"].severity == "ok" and "filament_retract_length = 0.6" in found["retraction length"].sentence()
+    assert found["retract speed"].severity == "ok"
+
+
+# --- through the command -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["peg.gcode.gz", "peg.bgcode"])
+def test_the_command_prints_the_readback_and_json_carries_it(tmp_path, name):
+    path = DATA / name
+    if name.endswith(".gz"):
+        path = tmp_path / "peg.gcode"
+        path.write_text(_text(name))
+    rc, out, err = _run("gcode", "check", path, "--intent", DATA / "peg_intent.toml")
+    assert rc == 1                                              # the intent's layer_height error, as before
+    assert "ok: retraction length: 72 retractions of 0.7 mm" in out
+    assert "retraction: read from the moves:" in out
+    rc, out, err = _run("gcode", "check", path, "--json")
+    got = [f for f in json.loads(out) if f["rule"] == "retraction"]
+    assert {f["key"] for f in got} >= {"retraction length", "retract speed", "deretract speed"}
+    assert all(f["severity"] == "ok" for f in got)
+    assert "retraction: read from the moves:" in err

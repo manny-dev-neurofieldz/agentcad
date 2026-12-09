@@ -14,6 +14,7 @@ The sliced file is the last artifact before plastic and the only one that record
 - What a sliced file is before it prints (its time, filament, layers, settings): `maceff_agentcad gcode summary`, for binary or plain G-code; `maceff_agentcad gcode info` for the header, blocks and metadata of a binary `.bgcode` only.
 - Whether the slicer used the settings the project asked for: `maceff_agentcad gcode check FILE --project PROJECT` (or `--intent` a TOML file).
 - Whether the printer will accept the file (its nozzle, model, hardened-nozzle and high-flow checks, which Prusa firmware makes from the `M862` lines): `maceff_agentcad gcode check FILE` reads them with no intent at all (section 13); `--printer NAME` picks the registry printer to compare with.
+- Whether the file retracts as its slicer was set to (length, speeds, lift, wipe, restart extra): `maceff_agentcad gcode check FILE` reads the retraction moves back beside the file's own configuration (section 14).
 - Where supports touch the part: `maceff_agentcad gcode supports`; the toolpaths as a page: `maceff_agentcad gcode view`.
 - Two slices of one part side by side: `maceff_agentcad gcode compare A B`.
 - A file on a printer: fetch it first (`maceff-agentcad-printer-hosts`).
@@ -81,6 +82,12 @@ The sliced file is the last artifact before plastic and the only one that record
 - Which materials read as abrasive, and what is said of a line that does not read?
 - What is an error, what a warning, and what is "not checked"?
 - How is an abrasive-filament flag compared with the material?
+
+**14 Retraction Read Back**
+- Which moves count as a retraction, and which are left out?
+- What is read from them, and what is it compared with?
+- What does a zero de-retract speed mean, and how is a ramping lift judged?
+- What is said when the file cannot be compared?
 
 === CEP_NAV_BOUNDARY ===
 
@@ -185,6 +192,10 @@ layers                         70      70        0
 - A plain G-code file may be gzipped: `maceff_agentcad gcode summary FILE` unpacks it by its first bytes, and refuses one that starts like gzip and does not unpack.
 - Without an intent there is no verdict: `maceff_agentcad gcode check FILE` lists the file's key settings and says no intent was declared; `--project` or `--intent` gives it one, and an intent file that cannot be read is refused by its flag.
 - The printer's checks need a printer to compare with: `maceff_agentcad gcode check FILE --printer NAME` names one, and without it the check says "no printer to compare with" when the intent names none and the file's model matches no registry printer (section 13).
+- Retraction is read only from the slicer's own moves: `maceff_agentcad gcode check FILE` counts a retraction in the start or end G-code apart ("1 in custom G-code (start or end) not counted") and compares none of it; `tests/test_gcode_retraction.py` probes the peg's start G-code retraction.
+- A firmware retraction has no length in the file: `maceff_agentcad gcode check FILE` on a file with `G10`/`G11` counts them and says "not checked: firmware retraction" (the length and speeds are set by `M207`/`M208` in the firmware); `tests/test_gcode_retraction.py` probes it.
+- A ramping lift has no single height: `maceff_agentcad gcode check FILE` on a file with `travel_ramping_lift = 1` reports the range of lifts and judges only that none exceeds `travel_max_lift`; `retract_lift` is not compared then.
+- A speed the slicer writes is not the speed the printer moves at when it exceeds the emitted limit: `maceff_agentcad gcode check FILE` warns when `retract_speed` or `deretract_speed` exceeds `machine_max_feedrate_e` with `machine_limits_usage = emit_to_gcode` (PrusaSlicer 2.9.6 wrote `F9000` for 150 mm/s with a 100 mm/s limit).
 - Supports are found only where the slicer labelled them: `maceff_agentcad gcode supports FILE` names the contact distance it used.
 
 ## 10 Integration with Other Policies
@@ -252,3 +263,44 @@ warning: abrasive filament: M862.1 A1 (filament_abrasive = 1 in its configuratio
 
 Next: look at the filament profile's `filament_abrasive` setting and re-slice; to turn the `not checked` into a verdict, declare `nozzle_hardened` for the printer (`maceff-agentcad-printers`, section 3).
 
+## 14 Retraction Read Back
+
+`maceff_agentcad gcode check` also reads the retractions the moves actually make, from plain, gzipped or binary files alike, and reports them beside the values the file's own configuration block says it was sliced with. It needs no intent: the configuration is the claim and the moves are the evidence.
+
+- Which moves count: a retraction begins at a move that pulls filament back (negative E) or at a firmware `G10`. The negative-E moves that follow it belong to it until the next positive E, whether or not they move in XY: a wipe retracts while it moves, so a wiping retraction is summed over its stationary part and its wipe moves. That positive E is the de-retraction when it does not move in XY (the slicer's prime). With `;LAYER_CHANGE` comments in the file, moves before the first one (the start G-code, which on the MK4 retracts 2 mm of its own) and moves under `;TYPE:Custom` (the end G-code) are custom G-code: counted apart, never compared.
+- What is read: the count (and how many began at a layer change, and how many were primed again: the last one, before the end G-code, never is), each retraction's length, the part made standing still before the wipe, the retract speed (the F of its first stationary retracting move; F is mm/min, the settings are mm/s), the de-retraction's length and speed, the restart extra (de-retraction minus retraction), and the lift (the highest Z between retraction and de-retraction, above the Z it primes at). One `retraction: read from the moves:` line says all of it, with a distribution (`varies: 0.7 mm x67, 0.9 mm x5`) where values differ.
+- What it is compared with: `retract_length`, `retract_speed`, `deretract_speed`, `retract_restart_extra`, `retract_lift`, and `wipe` with `retract_before_wipe`, for the first extruder; a filament profile's `filament_<key>` override wins when it is set (`nil` is unset), and the finding names both. A `deretract_speed` of 0 means the retract speed: PrusaSlicer 2.9.6's `--help-fff` says of it "If left to zero, the retraction speed is used.", and the finding says so. With `travel_ramping_lift = 1` the lift ramps along the travel and "may not be reached if the next position is close to the old one" (the same help, of `travel_max_lift`), so the lifts are reported as a range and judged only against `travel_max_lift`; a layer change whose ramp ends at the new layer's Z has no lift above it. With a direct lift every lifted retraction must lift `retract_lift`; retractions without a lift are counted, since `retract_lift_above` and `retract_lift_below` limit it to a Z range.
+- Rounding: agreement is within what the slicer writes, which is E to 5 decimals (a wiping retraction sums a few of them: 0.0002 mm), F in mm/min (half a mm/min), Z to 3 decimals (0.002 mm) and the before-wipe share to half a percent.
+- Verdicts: agreement is `ok:`; a disagreement is a `warning:` that names how many retractions match the configured value, what the others measure, and the likely cause (the file was edited or post-processed after slicing, or its configuration block came from another slice), with a `Fix:`. Retractions where `retract_length = 0`, a wipe where `wipe = 0` (or none where `wipe = 1`), lifts where `retract_lift = 0`, and a configured speed above `machine_max_feedrate_e` when the file emits its machine limits (the printer caps it) are warnings too. Nothing here is an error: the exit status is the settings check's and the printer checks'.
+- Not compared, and said: a file with no configuration block (`not checked: the file carries no slicer configuration`); firmware retraction (`G10`/`G11`, or `use_firmware_retraction = 1`: the length and speeds are the firmware's `M207`/`M208`); a configured `retract_length` with no retraction in the moves (no travel long enough, or an edited file); a retract speed when every retraction is made while wiping. `--json` carries each finding (rule `retraction`, its key, the value found and the configured one, and the sentence); the `retraction:` lines go to stderr with the other notes.
+
+An intent's `[slice]` table may still state `retract_length` and the rest by their PrusaSlicer names: the settings check (section 4) compares the intent with the configuration, and this read compares the configuration with the moves.
+
+The real peg, in either encoding, retracts as it was set to:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode
+retraction: read from the moves: 72 retractions (70 at layer changes, 71 primed again); length 0.7 mm; retract 35 mm/s; de-retract 25 mm/s; lift 0.048 to 1.5 mm; 1 in custom G-code (start or end) not counted
+ok: retraction length: 72 retractions of 0.7 mm, as the file's configuration says (retract_length = 0.7).
+ok: retract speed: 72 retractions at 35 mm/s (F2100), as the file's configuration says (retract_speed = 35).
+ok: deretract speed: 71 de-retractions at 25 mm/s (F1500), as the file's configuration says (deretract_speed = 25).
+ok: retraction lift: 2 lifts from 0.048 to 1.5 mm
+$ maceff_agentcad gcode check fixtures/golden_pair/peg.gcode.gz
+retraction: read from the moves: 72 retractions (70 at layer changes, 71 primed again); length 0.7 mm; retract 35 mm/s; de-retract 25 mm/s
+```
+
+Seventy of the 72 retractions are the layer changes of a 14 mm peg in 0.2 mm layers; their ramps end at the next layer's Z, so only two lift above it. Next: nothing to fix; a `warning:` here on a file sliced from the project means something rewrote its moves.
+
+A slice made with wipe on (`retract_before_wipe = 70%`), a 1.2 mm retraction and 0.1 mm restart extra:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode check fixtures/golden_pair/retract_wipe.gcode.gz
+retraction: read from the moves: 62 retractions (15 at layer changes, 61 primed again); length 1.2 mm; retract 40 mm/s; de-retract 30 mm/s; restart extra 0.1 mm
+ok: retraction length: 62 retractions of 1.2 mm, as the file's configuration says (retract_length = 1.2).
+ok: restart extra: 61 de-retractions pushing 0.1 mm more than the retraction
+ok: wipe: 61 wiping retractions with 70% before the wipe, ... 1 retraction does not wipe
+```
+
+Each wiping retraction is 0.84 mm standing still and 0.36 mm along the wipe, summed to the configured 1.2 mm; the first, after the purge line, has no printed path to wipe along. Next: compare the de-retraction's extra 0.1 mm with the blobs at seams before raising it.
