@@ -338,13 +338,21 @@ def _resolution(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     # of exactly half a limit should read as that, not as a hair over it
     md["resolution_mm"] = float(f"{edge * max(1, int(surface.get('mc_stride') or 1)):.6g}")
     if "bbox_min" in md:
-        md["mesh_offset"] = [0.0, 0.0, 0.0] if _mesh_in_world_frame() else list(md["bbox_min"])
+        md["mesh_offset"] = [0.0, 0.0, 0.0] if _mesh_in_world_frame(out) else list(md["bbox_min"])
 
 
-def _mesh_in_world_frame() -> bool:
-    """True when the installed VoxelCAD writes meshes in the program's own frame (it says so)."""
+def _mesh_in_world_frame(out: Optional[Dict[str, Any]] = None) -> bool:
+    """True when the installed VoxelCAD writes meshes in the program's own frame, which it says with
+    ``EXPORT_FRAME = "world"``. A release without the name writes from the corner of its grid (the old
+    frame); a value other than ``"world"`` is not understood, so it is read as the old frame too, with a
+    warning in ``out`` when given."""
     import voxelcad
-    return getattr(voxelcad, "EXPORT_FRAME", "grid") == "world"
+    frame = getattr(voxelcad, "EXPORT_FRAME", None)
+    if frame is not None and frame != "world" and out is not None:
+        out.setdefault("warnings", []).append(
+            f"voxelcad declares EXPORT_FRAME = {frame!r}, which is not understood (only 'world' is); "
+            "QC reads its mesh as written from the corner of the grid")
+    return frame == "world"
 
 
 # --- entry --------------------------------------------------------------------

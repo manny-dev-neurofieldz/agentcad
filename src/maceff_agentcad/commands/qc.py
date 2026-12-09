@@ -29,6 +29,8 @@ def _print_report(name, report):
         made += [f"stride {r['stride']}"] if r.get("stride") is not None else []
         print(f"  mesh resolution: {mm_text(r['mm'])}" + (f" ({' x '.join(made)})" if made else "") +
               "; a width is read only where the mesh resolves at most half its limit")
+    if report.get("not_judged"):
+        print(f"  QC {report['not_judged']}")
     if report["not_measured"]:
         print("  not measured: " + "; ".join(f"{k} ({why})" for k, why in report["not_measured"].items()))
     errors = sum(f["severity"] == "error" for f in report["findings"])
@@ -39,7 +41,7 @@ def _print_report(name, report):
 def cmd_qc(args):
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad.cli import _engine_for, _resolve_project
-    from maceff_agentcad.session import DesignSession
+    from maceff_agentcad.session import NOT_JUDGED, DesignSession
 
     cfg, _, project_name = _resolve_project(args.project)
     try:
@@ -53,19 +55,26 @@ def cmd_qc(args):
         return 2
     it = session.iterations[-1]
     stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
-    mesh_md = it.metadata           # what the engine said about the mesh judged: the iteration's, or the fresh export's
-    if not stl.is_file():           # not finalized yet: export the latest iteration for QC alone
+    mesh_md = qcmod.judged_facts(it.metadata, session.engine.MESH_FRAME)     # what the export that wrote this mesh said; None when unknown
+    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
+        # export the latest iteration for QC alone
         stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
         result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
+        for warning in result.warnings:
+            print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
         if not result.success:
             print(f"maceff_agentcad qc: no mesh of v{it.number} ({'; '.join(result.errors)}); nothing measured", file=sys.stderr)
             stl = None
         else:
-            mesh_md = result.metadata       # made now, with today's settings: its resolution is the one to judge by
+            mesh_md = qcmod.export_facts(result.metadata)       # made now, with today's settings: its resolution is the one to judge by
+    unjudged = mesh_md is None
+    if unjudged:
+        mesh_md = {}
     try:
         report = qcmod.run(cfg, stl, qs, printer_override=args.printer, annotations=it.metadata.get("qc_annotations"),
                            origin_of={str(it.source_path): it.origin} if it.origin else None,
-                           resolution_mm=mesh_md.get("resolution_mm"), grid=qcmod.mesh_facts(mesh_md))
+                           resolution_mm=mesh_md.get("resolution_mm"), grid=qcmod.mesh_facts(mesh_md),
+                           no_mesh_reason=NOT_JUDGED if unjudged and stl is None else None)
     except (KeyError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
@@ -90,7 +99,7 @@ def cmd_qc(args):
         print(json.dumps(report, indent=2))
     else:
         _print_report(session.name, report)
-    return 1 if qcmod.errors(report) else 0
+    return 1 if qcmod.errors(report) or (qs.gate and report.get("not_judged")) else 0
 
 
 def cmd_printers(args):
