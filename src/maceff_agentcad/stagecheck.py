@@ -140,13 +140,30 @@ def override_warnings(overrides: Dict[str, Dict[str, str]], target_name: str) ->
 #: How many drifted keys a filament warning names before it says how many more there are.
 DRIFT_SHOWN = 3
 
+#: Keys ``prusaslicer_presets.slicer_defaults`` sets itself to make its cube slice run: their "default" is ours,
+#: not the slicer's, so a key the chain leaves unset is never judged against them.
+SEEDED_DEFAULT_KEYS = frozenset({"layer_height", "temperature", "printer_technology"})
 
-def filament_preset_drift(base: Dict[str, str], bundle, percent=frozenset()) -> Tuple[List[str], List[str]]:
+
+def _matches(found: str, want: str, pct: bool, copies: int) -> bool:
+    """Whether a base value equals the preset's, as the slicer writes values; with the same filament on
+    ``copies`` extruders, a list of that many values each equal to the preset's also matches."""
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+    if presets.canonical(found, pct) == presets.canonical(want, pct):
+        return True
+    parts = found.split(",")
+    return copies > 1 and len(parts) == copies and all(
+        presets.canonical(x, pct) == presets.canonical(want, pct) for x in parts)
+
+
+def filament_preset_drift(base: Dict[str, str], bundle, percent=frozenset(),
+                          defaults: Optional[Dict[str, str]] = None) -> Tuple[List[str], List[str]]:
     """(warnings, notes) comparing a base configuration's filament section with the filament preset it names in
-    ``filament_settings_id``. Only keys the preset's own inherits chain sets are judged (a key it leaves to the
-    slicer's default is not, and neither is a key the base lacks); values compare as the slicer writes them. A base
-    that names no filament, names one the bundle does not have, or names one per extruder, gets a note and no
-    verdict."""
+    ``filament_settings_id``. Every key a filament preset can own is judged against the preset's inherits chain,
+    or, for a key the chain leaves unset, against the slicer's ``defaults`` (when given; never for the keys the
+    defaults were seeded with). A key the base lacks is not judged; values compare as the slicer writes them. The
+    same filament named for several extruders is compared value by value. A base that names no filament, one the
+    bundle does not define, or different filaments per extruder, gets a note and no verdict."""
     from maceff_agentcad.gcode.compare import is_private
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets import prusaslicer_presets as presets
@@ -169,12 +186,17 @@ def filament_preset_drift(base: Dict[str, str], bundle, percent=frozenset()) -> 
                     f"preset, or another bundle version); its filament settings were not compared"]
     skip = set(presets.ID_KEYS.values()) | presets.DERIVED_KEYS | presets.STRUCTURAL_KEYS
     drift = []
-    for key in sorted(values):
+    for key in sorted(set(values) | bundle.owned_keys("filament")):
         if key in skip or is_private(key) or key not in base:
             continue
-        pct = key in percent
-        if presets.canonical(base[key], pct) != presets.canonical(values[key], pct):
-            drift.append((key, base[key], values[key], ancestor[key]))
+        if key in values:
+            want, src = values[key], ancestor[key]
+        elif defaults is not None and key in defaults and key not in SEEDED_DEFAULT_KEYS:
+            want, src = defaults[key], "the slicer default"
+        else:
+            continue
+        if not _matches(base[key], want, key in percent, len(names)):
+            drift.append((key, base[key], want, src))
     if not drift:
         return [], []
     shown = "; ".join(f"{k} = {found} (the preset: {want}, from {src})" for k, found, want, src in drift[:DRIFT_SHOWN])

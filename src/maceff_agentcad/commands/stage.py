@@ -37,19 +37,35 @@ def _support_need(stl, pose, part_qs, printer):
 
 
 def _filament_preset(base_config, target):
-    """Warnings and notes from comparing the base's filament section with the preset it names (prusaslicer only)."""
+    """Warnings and notes from comparing the base's filament section with the preset it names (prusaslicer only).
+    With no vendor bundle to read (no slicer installed and no profiles folder named), it stays quiet: staging never
+    needed a slicer."""
+    import os
     from maceff_agentcad import stagecheck
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets import prusaslicer_config as pconfig
     from maceff_agentcad.targets import prusaslicer_presets as presets
+    from maceff_agentcad.targets.prusaslicer import slicer_program
     if not base_config or target.name != "prusaslicer":
+        return [], []
+    program = slicer_program()
+    if not program and not os.environ.get(presets.PROFILES_ENV):
         return [], []
     try:
         bundle = presets.Bundle.load(presets.find_bundle(None))
-    except TargetError as e:
-        return [], [f"the base's filament settings were not compared with its named preset: {e}"]
+    except TargetError:
+        return [], [f"the base's filament settings were not compared with its named preset: no vendor bundle was "
+                    f"found (put prusa-slicer on PATH, or set {presets.PROFILES_ENV} to its profiles folder)"]
+    notes = []
+    defaults = None
+    if program:
+        try:
+            defaults = presets.slicer_defaults(program)
+        except TargetError as e:
+            notes.append(f"filament keys the preset leaves to the slicer's default were not compared: {e}")
     percent = frozenset(presets.shipped_percent_keys()["keys"])
-    return stagecheck.filament_preset_drift(pconfig.load(base_config), bundle, percent)
+    warnings, more = stagecheck.filament_preset_drift(pconfig.load(base_config), bundle, percent, defaults=defaults)
+    return warnings, notes + more
 
 
 def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer, base_config=None):

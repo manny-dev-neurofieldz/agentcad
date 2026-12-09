@@ -5,6 +5,7 @@ from pathlib import Path
 
 from maceff_agentcad import stagecheck
 from maceff_agentcad.targets import prusaslicer_presets as presets
+from tests.test_prusaslicer_target import base  # noqa: F401
 
 DATA = Path(__file__).parent / "data" / "base_config"
 
@@ -69,3 +70,55 @@ def test_a_long_list_of_changes_is_shortened():
             "full_fan_speed_layer": "9"}
     warnings, _ = stagecheck.filament_preset_drift(base_for(**many), bundle())
     assert "5 key(s)" in warnings[0] and "and 2 more" in warnings[0]
+
+
+def test_a_key_the_preset_leaves_to_the_slicer_default_is_judged_against_that_default():
+    # Test CF's chain never sets filament_vendor (only Test PLA does): its value is the slicer's default.
+    defaults = {"filament_vendor": "(Unknown)"}
+    warnings, _ = stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle(),
+                                                   defaults=defaults)
+    assert len(warnings) == 1 and "filament_vendor = Maker" in warnings[0] and "the slicer default" in warnings[0]
+    assert stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="(Unknown)"), bundle(),
+                                            defaults=defaults) == ([], [])
+
+
+def test_without_the_slicer_defaults_a_default_key_is_left_unjudged():
+    assert stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle()) == ([], [])
+
+
+def test_keys_the_slicer_was_seeded_with_to_find_its_defaults_are_not_judged_against_them():
+    defaults = {"temperature": "200", "layer_height": "0.2"}
+    settings = base_for("Test CF")
+    settings["temperature"] = "250"
+    assert stagecheck.filament_preset_drift(settings, bundle(), defaults=defaults) == ([], [])
+
+
+def test_the_same_filament_on_every_extruder_compares_each_value():
+    same = base_for(filament_settings_id='"Test PLA";"Test PLA"', temperature="215,215")
+    assert stagecheck.filament_preset_drift(same, bundle()) == ([], [])
+    one_off = base_for(filament_settings_id='"Test PLA";"Test PLA"', temperature="215,240")
+    warnings, _ = stagecheck.filament_preset_drift(one_off, bundle())
+    assert len(warnings) == 1 and "temperature = 215,240" in warnings[0]
+
+
+def test_stage_names_a_drifted_filament_through_the_command(tmp_path, monkeypatch, capsys, base):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.setenv(presets.PROFILES_ENV, str(DATA / "TestVendor.ini"))
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    text = Path(base).read_text() + '\nfilament_settings_id = "Test PLA"\ntemperature = 240\n'
+    Path(base).write_text(text)
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = stage(capsys, project, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "filament settings differ" in out and "temperature = 240" in out and "Test PLA" in out
+
+
+def test_no_bundle_and_no_slicer_is_quiet(tmp_path, monkeypatch, capsys, base):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.delenv(presets.PROFILES_ENV, raising=False)
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    Path(base).write_text(Path(base).read_text() + '\nfilament_settings_id = "Test PLA"\n')
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = stage(capsys, project, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "--bundle" not in out + err and "filament settings" not in out + err
