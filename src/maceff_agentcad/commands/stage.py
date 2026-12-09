@@ -21,6 +21,41 @@ def bed_transform(points, pose, bed_centre):
     return T.tolist(), (hi - lo)
 
 
+def _support_need(stl, pose, part_qs, printer):
+    """What one part asks of the plate's support threshold (stagecheck.support_needs), or None when the
+    printer has no overhang limit or the mesh cannot be read: unsure is no warning."""
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad import stagecheck
+    default = qcmod.limits(printer, qcmod.QCSettings()).get("max_overhang_deg")
+    limit = qcmod.limits(printer, part_qs).get("max_overhang_deg")
+    mesh = qcmod.load_mesh(stl)
+    if part_qs.severity.get("max_overhang") == "off" or mesh is None:
+        return None
+    if default is None or limit is None:
+        return None
+    return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
+
+
+def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer):
+    """The warning lines for the plate just written (stagecheck); notes are printed as they arise."""
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad import stagecheck
+    read_back = []
+    overrides = stagecheck.object_overrides(job, written, notes=read_back)
+    for n in read_back:
+        print(f"  note: {n}", file=sys.stderr)
+    warnings = stagecheck.override_warnings(overrides, target.name)
+    exempt = {name for name, keys in overrides.items() if "support_material_threshold" in keys}
+    if intent.get("supports") is False:
+        return warnings                             # no supports asked for: QC's overhang check is the judge
+    if len(parts) > 1:
+        for engine, names in grid_parts.items():
+            print(f"  note: {stagecheck.grid_note(names, engine)}")
+        if qcmod.limits(qc_printer, qcmod.QCSettings()).get("max_overhang_deg") is None:
+            print(f"  note: {stagecheck.skipped_note(qc_printer.label)}")
+    return warnings + stagecheck.support_conflicts(needs, exempt)
+
+
 def _refuse(message):
     print(f"Error: {message}", file=sys.stderr)
     return 2
@@ -94,12 +129,23 @@ def cmd_stage(args):
     bed_from = f"its bed from {printer.source}" if printer else "the QC printer's bed"
     printer = printer or qc_printer
     centre = printer.bed_centre()
+    grid_parts = {}                                 # parts of a grid engine, left out of the support check
+    needs = []                                      # what each part asks of the plate's support threshold
     placed = []                                     # each part posed and centred on the bed, with its depth in y
     for part_name, stl, part_cfg in finalized:
         part_qc = qcmod.settings(part_cfg) or qs
         V, _ = read_stl(stl)
         T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
         placed.append((part_name, stl, part_cfg, T, float(extent[1])))
+        pose = part_qc.pose if part_qc.pose is not None else qs.pose
+        from maceff_agentcad import stagecheck
+        if part_cfg.engine in stagecheck.GRID_ENGINES:
+            grid_parts.setdefault(part_cfg.engine, []).append(part_name)
+            need = None
+        else:
+            need = _support_need(stl, pose, part_qc, qc_printer)
+        if need is not None:
+            needs.append((part_name, need))
     # the parts in a row along y, GAP_MM apart edge to edge, the whole row centred on the bed
     row = sum(depth for *_, depth in placed) + GAP_MM * (len(placed) - 1)
     bed_depth = float(printer.build_volume[1])
@@ -134,6 +180,13 @@ def cmd_stage(args):
         print(f"  conflict: {c}")
     for u in unmapped:
         print(f"  not mapped: {u}")
+    try:
+        warnings = _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer)
+    except Exception as e:                          # advisory only: the files are written, the exit status is not its to change
+        print(f"warning check failed: {e}", file=sys.stderr)
+        warnings = []
+    for w in warnings:
+        print(f"  warning: {w}")
     if args.slice:
         return _slice_and_read(target, written, out_dir, cfg)
     return 0
