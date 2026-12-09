@@ -152,6 +152,9 @@ def case_hash(case):
     return hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()[:16]
 
 
+TOOL = "maceff_agentcad"    # the console script the sessions call; a run refuses to start without it
+
+
 def find_claude(claude):
     found = shutil.which(claude)
     if not found:
@@ -350,6 +353,10 @@ def cmd_run(args):
                 raise Refused(f"no case named '{n}' (cases: {', '.join(sorted(names))})")
         cases = [c for c in cases if c["name"] in args.only]
     claude = find_claude(args.claude)
+    if shutil.which(TOOL) is None:
+        raise Refused(f"{TOOL} is not on PATH: every session would answer 'command not found' and fail for that "
+                      "reason alone. Put the environment that installs it on PATH (activate it, or prepend its bin "
+                      "folder) and run again")
     if args.jobs < 1:
         raise Refused("--jobs must be at least 1")
     if args.timeout is not None and args.timeout < 1:
@@ -460,21 +467,35 @@ def norm_lines(command: str) -> str:
     return "\n".join(norm_command(line) for line in command.splitlines())
 
 
+class _Word(str):
+    """A word that had single-quoted characters: ``live`` is the word with those characters blanked (NUL), so a
+    check for a live $( ) group does not see text the shell never expands."""
+    live = ""
+
+
+def _word(text, sq):
+    if not sq:
+        return text
+    w = _Word(text)
+    w.live = "".join("\0" if i in sq else c for i, c in enumerate(text))
+    return w
+
+
 def split_commands(command: str):
     """The commands of a line as lists of words, split at ; & && | || ( ) backticks and line breaks outside
     quotes, with the quotes removed from the words (so a quoted argument stays one word). Redirections vanish:
     2>&1, &>f, > f and >f add no word. The & of 2>&1 or &> joins nothing, and the $ of $( belongs to the group."""
-    cmds, words, cur, have = [], [], [], False
+    cmds, words, cur, have, sq = [], [], [], False, set()
     quote, i, n = None, 0, len(command)
     drop = False                                  # the next word is the target of a redirection
 
     def end_word():
-        nonlocal cur, have, drop
+        nonlocal cur, have, drop, sq
         if have and not drop:
-            words.append("".join(cur))
+            words.append(_word("".join(cur), sq))
         if have:
             drop = False
-        cur, have = [], False
+        cur, have, sq = [], False, set()
 
     def end_cmd():
         nonlocal words
@@ -492,6 +513,8 @@ def split_commands(command: str):
                 i += 1
                 cur.append(command[i])
             else:
+                if quote == "'":
+                    sq.add(len(cur))
                 cur.append(ch)
         elif ch in "'\"":
             quote, have = ch, True
@@ -504,7 +527,7 @@ def split_commands(command: str):
                 i += 1
                 continue
             if have and all(c.isdigit() or c == "&" for c in cur):  # 2> or &>: the descriptor is no word
-                cur, have = [], False
+                cur, have, sq = [], False, set()
             else:
                 end_word()
             here = ch == "<" and command[i + 1:i + 2] == "<"        # << and <<<: the word is text, keep it
@@ -513,7 +536,7 @@ def split_commands(command: str):
             drop = not here
         elif ch in "(`":
             if ch == "(" and cur == ["$"]:                         # $( opens a group, it is no word
-                cur, have = [], False
+                cur, have, sq = [], False, set()
             end_cmd()
             drop = False
         elif ch in ";|\n)" or (ch == "&" and command[i + 1:i + 2] != ">"):
@@ -536,13 +559,55 @@ def _is_help_word(word: str) -> bool:
     return bool(HELP_RX.fullmatch(word))
 
 
-def runs_of(command: str):
+def _payload_of(ws):
+    """The command line a shell command carries as one word (sh -c 'LINE', eval LINE, trap 'LINE' SIG), else None."""
+    i = _command_index(ws)
+    if i is None:
+        return None
+    base, rest = ws[i].rsplit("/", 1)[-1], ws[i + 1:]
+    if base == "eval":
+        return " ".join(rest)
+    if base == "trap":
+        rest = rest[1:] if rest[:1] == ["--"] else rest
+        return rest[0] if rest else None
+    if base in _SHELLS:
+        j = 0
+        while j < len(rest) and rest[j].startswith(("-", "+")):
+            a = rest[j]
+            if not a.startswith("--") and "c" in a:
+                return rest[j + 1] if j + 1 < len(rest) else None
+            j += 2 if a in _SHELL_VALUE_OPTS or (not a.startswith("--") and len(a) > 2 and a[-1] in "oO") else 1
+    return None
+
+
+MAX_PAYLOAD_DEPTH = 20
+_DEPTH_NOTED = []
+
+
+def _asks_for_help(ws, depth=0):
+    """A command asks for help by a word of its own, or by being a shell whose payload is only help. Payloads
+    nested deeper than MAX_PAYLOAD_DEPTH are read as help (so nothing of them is credited) and the harness says so."""
+    if any(_is_help_word(w) for w in ws):
+        return True
+    payload = _payload_of(ws)
+    if payload is None:
+        return False
+    if depth >= MAX_PAYLOAD_DEPTH:
+        if not _DEPTH_NOTED:
+            _DEPTH_NOTED.append(1)
+            print(f"acceptance: a command nests shell payloads deeper than {MAX_PAYLOAD_DEPTH}; "
+                  "read as help, nothing of it is credited", file=sys.stderr)
+        return True
+    return not runs_of(payload, depth + 1)
+
+
+def runs_of(command: str, depth=0):
     """The part of a Bash command that ran for real: the whole command text when no command of it asks for help,
     nothing when every one does, else the commands that do not (each as its words joined by single spaces).
     A command asks for help when one of its own words is --help (or a prefix of it from --h up) or a cluster starting -h (see _is_help_word).
     Redirections and groups decide nothing: the words are split as split_commands says."""
     cmds = split_commands(command)
-    real = [c for c in cmds if not any(_is_help_word(w) for w in c)]
+    real = [c for c in cmds if not _asks_for_help(c, depth)]
     if len(real) == len(cmds):
         return [command]
     return [" ".join(c) for c in real]
@@ -565,6 +630,7 @@ _WRAPPERS = {"env": ({"-u", "-C", "-S", "--unset", "--chdir"}, 0),
              "xargs": ({"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, 0), "watch": ({"-n", "-d"}, 0),
              "taskset": (set(), 1), "chrt": (set(), 1)}
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+_SHELL_VALUE_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}      # options taking a separate value
 _OLD_NAMES = {"agentcad", "maceff_agentcad", "maceff_agentcad.cli"}
 _OLD_TOKEN = re.compile(r"(?<![\w.-])maceff_agentcad(?:\.cli)?(?![\w./-])")
 _POLICY_READS = {"list", "navigate", "read"}
@@ -593,7 +659,7 @@ def _command_index(ws):
             if _ASSIGN.fullmatch(a):
                 i += 1
             elif a.startswith("-") and len(a) > 1:
-                if base == "command" and a in ("-v", "-V"):        # a query, not a call
+                if base == "command" and _is_lookup_flag(a):        # a query, not a call
                     return None
                 i += 2 if a in value_flags else 1
             else:
@@ -608,16 +674,252 @@ def _rest_is_policy_read(rest):
 
 # commands that only read or list: the new name in their words is a path or a pattern, not a call
 _READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cd", "cat", "head", "tail", "less", "wc", "which", "type",
-            "pip", "pip3", "git", "stat", "file", "diff", "tree"}
+            "pip", "pip3", "git", "stat", "file", "diff", "tree", "hash", "whereis"}
+
+
+_LOOKUP_NAME = re.compile(r"[^\s$`]+")
+_LOOKUPS = {"hash", "whereis", "type", "which"}
+_SHELL_READERS = {"sh", "bash", "zsh", "dash", "ksh"}
+
+
+def _is_lookup_flag(a):
+    """An option cluster of `command` that asks a question: -v, -V, -pv, -vp (and -p before a -v)."""
+    return bool(re.fullmatch(r"-[pvV]+", a)) and bool(set(a) & {"v", "V"})
+
+
+def _lookup_at(ws):
+    """The index just past a `command -v` (any of its option forms, after leading keywords, assignments and
+    wrappers such as env), or None when the command is no such lookup."""
+    for j, w in enumerate(ws):
+        if w.rsplit("/", 1)[-1] == "command":
+            k = j + 1
+            seen = False
+            while k < len(ws) and ws[k].startswith("-"):
+                if _is_lookup_flag(ws[k]):
+                    seen = True
+                elif ws[k] == "--":
+                    k += 1
+                    break
+                elif ws[k] != "-p":
+                    return None
+                k += 1
+            return k if seen else None
+        base = w.rsplit("/", 1)[-1]
+        if not (w in _LEAD or _ASSIGN.fullmatch(w) or base in _WRAPPERS or w.startswith("-")):
+            return None
+    return None
+
+
+def _first_word(segment):
+    ws = segment.split()
+    while ws and (ws[0] in _LEAD or _ASSIGN.fullmatch(ws[0])):
+        ws = ws[1:]
+    return ws
+
+
+def _is_lookup_text(segment):
+    ws = _first_word(segment)
+    if not ws:
+        return False
+    if ws[0].rsplit("/", 1)[-1] in _LOOKUPS:
+        return True
+    return _lookup_at(ws) is not None
+
+
+# commands that only read a path they are given: a lookup's output as their argument is a path, not a call
+_PATH_READERS = {"ls", "file", "realpath", "readlink", "head", "tail", "cat", "test", "[", "echo", "printf",
+                 "dirname", "basename", "stat", "wc", "du"}
+
+
+def _segments(command):
+    """The simple commands of a line, in one pass: each as (text with every $( ) or backtick group replaced by
+    a placeholder word part, the groups' inner texts, whether the next command reads this one through a pipe)."""
+    segs, cur, groups, i, n = [], [], [], 0, len(command)
+    while i < n:
+        c = command[i]
+        if command.startswith("$(", i) or c == "`":
+            if c == "`":
+                end = command.find("`", i + 1)
+                inner_start = i + 1
+            else:
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if command.startswith("$(", j):
+                        depth += 1
+                        j += 2
+                        continue
+                    if command[j] == ")":
+                        depth -= 1
+                    j += 1
+                end = j - 1 if depth == 0 else -1
+                inner_start = i + 2
+            if end < 0:
+                cur.append(command[i:])
+                break
+            cur.append("\x00%d\x00" % len(groups))
+            groups.append(command[inner_start:end])
+            i = end + 1
+            continue
+        if c == "$" and command.startswith("${", i):     # ${NAME} is a parameter, not a { } group
+            close = command.find("}", i + 2)
+            if close > 0:
+                cur.append(command[i:close + 1])
+                i = close + 1
+                continue
+        if c in ";&|\n(){":
+            piped = c == "|" and not command.startswith("||", i) and (i == 0 or command[i - 1] != "|")
+            segs.append(("".join(cur), groups, piped))
+            cur, groups = [], []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    segs.append(("".join(cur), groups, False))
+    return segs
+
+
+_PLACEHOLDER = re.compile("\x00(\\d+)\x00")
+
+
+def _lookup_output_runs(command):
+    """True when the output of a lookup that names the module token is run. Decided per simple command by its
+    command word (the wrapper walk the rest of the check uses): a lookup group, or a variable set from one, as
+    the command word is a call; as an argument of a known path reader (ls, file, realpath, test, [, echo ...)
+    it is a path; anywhere else it is a call. A lookup piped into a shell, into xargs with no reader after it,
+    or into any command but a reader is a call. One pass over the line."""
+    segs = _segments(command)
+    names = set()                                   # variables set from a lookup naming the token
+    for k, (text, groups, piped) in enumerate(segs):
+        ws = text.split()
+        hits = {int(m.group(1)) for m in _PLACEHOLDER.finditer(text)
+                if _OLD_TOKEN.search(groups[int(m.group(1))]) and _is_lookup_text(groups[int(m.group(1))])}
+        uses = [j for j, w in enumerate(ws) if any("$" + v in w or "${" + v + "}" in w for v in names)]
+        flagged = [j for j, w in enumerate(ws) if any(int(m.group(1)) in hits for m in _PLACEHOLDER.finditer(w))]
+        for j in list(flagged):                      # NAME=$(lookup) on its own sets a variable, no call yet
+            m = re.fullmatch("([A-Za-z_]\\w*)=\"?\x00\\d+\x00\"?", ws[j])
+            if m:
+                names.add(m.group(1))
+                flagged.remove(j)
+        if flagged or uses:
+            ci = _command_index(ws)
+            if ci is None:
+                return True
+            base = ws[ci].rsplit("/", 1)[-1].strip('"')
+            if ci in flagged or ci in uses or base not in _PATH_READERS:
+                return True
+        if piped and k + 1 < len(segs) and _OLD_TOKEN.search(text.replace("\x00", " ") + " ".join(groups)) \
+                and _is_lookup_text(text):
+            nxt = segs[k + 1][0].split()
+            ci = _command_index(nxt)
+            nb = nxt[ci].rsplit("/", 1)[-1] if ci is not None else ""
+            if nb not in _PATH_READERS and nb not in _READERS:
+                return True
+    return False
+
+
+def _without_lookup_names(ws):
+    """A lookup (`command -v NAME`, its option forms, after env and the like) looks NAME up and does not run it:
+    the looked-up NAME is dropped and nothing else, so a group or a further argument is still read."""
+    k = _lookup_at(ws)
+    if k is None:
+        return ws
+    return ws[:k] + [w for w in ws[k:] if w.startswith("-") or not _LOOKUP_NAME.fullmatch(w)]
+
+
+_PAGERS = {"less", "more", "man", "most"}
+# environment variables whose value is a command a reader may run (a path in any other variable is no call)
+_COMMAND_VARS = {"PAGER", "GIT_PAGER", "MANPAGER", "EDITOR", "VISUAL", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
+                 "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "SSH_ASKPASS", "LESSOPEN",
+                 "LESSCLOSE", "SHELL", "BROWSER", "BASH_ENV", "ENV", "PROMPT_COMMAND", "GIT_PROXY_COMMAND",
+                 "GIT_EXEC_PATH", "PYTHONSTARTUP"}
+
+
+def _git_key_runs(key):
+    """A git config key whose value is a command git runs."""
+    key = key.lower()
+    return (key.startswith(("alias.", "pager.")) or key in {
+        "core.pager", "core.editor", "core.sshcommand", "core.askpass", "core.fsmonitor", "sequence.editor",
+        "diff.external", "credential.helper", "gpg.program", "gpg.ssh.program", "web.browser", "core.hookspath",
+        "core.gitproxy", "sendemail.sendmailcmd", "include.path", "uploadpack.packobjectshook"}
+        or (key.startswith(("remote.", "includeif.")) and key.endswith((".uploadpack", ".receivepack", ".path")))
+        or key.endswith((".textconv", ".command", ".driver", ".clean", ".smudge", ".process", ".cmd", ".helper")))
+_GIT_EXEC_SUBS = {"submodule": {"foreach"}, "rebase": {"-x", "--exec"}, "bisect": {"run"},
+                  "filter-branch": {"--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
+                                    "--commit-filter", "--parent-filter", "--tag-name-filter"}}
+_GIT_PACK_FLAGS = ("--upload-pack", "--receive-pack", "--exec")
+_RAW_TOKEN_GROUP = re.compile(r"(?:\$\(|`)[^`)]*?" + _OLD_TOKEN.pattern + r"(?!\s+policy\s+(?:list|navigate|read)\b)")
+
+
+def _git_runs_token(rest):
+    """git carries a shell line in: -c key=VALUE (an alias starting with !, or any value holding the token), and
+    the subcommands that run one (submodule foreach, rebase -x/--exec, bisect run, filter-branch filters, the
+    --upload-pack family). A pattern or a path after grep, log, diff ... is no call."""
+    sub, k = None, 0
+    while k < len(rest):
+        w = rest[k]
+        if w == "-c" and k + 1 < len(rest):
+            kv = rest[k + 1]
+            if _OLD_TOKEN.search(kv) and _git_key_runs(kv.split("=", 1)[0]):
+                return True
+            k += 2
+        elif w in ("-C", "--git-dir", "--work-tree", "--namespace"):
+            k += 2
+        elif w.startswith("-"):
+            k += 1
+        else:
+            sub = w
+            break
+    if sub is None:
+        return False
+    after = rest[k + 1:]
+    flags = _GIT_EXEC_SUBS.get(sub, set())
+    for j, w in enumerate(after):
+        joined = any(w.startswith(f) and len(w) > len(f) for f in flags if f.startswith("-"))
+        packed = w.startswith(_GIT_PACK_FLAGS)
+        if w in flags or joined or packed:
+            tail = re.sub(r"^-x|^--[\w-]+=?", "", w) if (joined or packed) else ""
+            if _OLD_TOKEN.search(" ".join([tail] + after[j + 1:])) or _OLD_TOKEN.search(" ".join(after[j:])):
+                return True
+    return False
+
+
+def _only_pure_lookups(word):
+    """True when every $( ) or backtick group of the word that holds the token is one simple lookup and nothing
+    else (no ;, &, |, newline or nested group inside it)."""
+    groups = [g for (_, gs, _) in _segments(word) for g in gs]
+    held = [g for g in groups if _OLD_TOKEN.search(g)]
+    return bool(held) and all(_is_lookup_text(g) and not re.search(r"[;&|\n`]|\$\(", g) for g in held)
+
+
+def _reader_runs_token(base, rest):
+    """True when a reader's arguments carry a call: a live (not single-quoted) $( ) or backtick group holding the
+    token; a pager's |LINE or !LINE; for rg --pre=CMD; for git a shell line (see _git_runs_token). A token that is a
+    path or a pattern (grep -rn 'maceff_agentcad render' docs, git grep run src/maceff_agentcad) is no call."""
+    for k, w in enumerate(rest):
+        if not _OLD_TOKEN.search(w):
+            continue
+        live = getattr(w, "live", None) or w
+        if _RAW_TOKEN_GROUP.search(live) and not _only_pure_lookups(live):
+            return True                                   # a pure lookup's output is decided by _lookup_output_runs
+        if base in _PAGERS and re.match(r"\+?\s*[|!]", w):
+            return True
+        if base == "rg" and (w.startswith("--pre=") or (k and rest[k - 1] == "--pre")):
+            return True
+    return base == "git" and _git_runs_token(rest)
 
 
 def _words_name_new(ws):
     """True when a word of the command holds the module token maceff_agentcad (the underscore name, which no
     executable carries) other than as ``policy list|navigate|read``: anywhere, in a quoted payload, a variable
     assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
+    ws = _without_lookup_names(ws)
     i = _command_index(ws)
-    if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
-        return False
+    if i is not None and ws[i].rsplit("/", 1)[-1] in (_READERS | _PATH_READERS) - {"echo", "printf"}:
+        if any(_OLD_TOKEN.search(w) and (w.split("=", 1)[0] in _COMMAND_VARS
+                                         or re.fullmatch(r"GIT_CONFIG_VALUE_\d+", w.split("=", 1)[0]))
+               for w in ws[:i]):
+            return True                                               # GIT_EDITOR=..., PAGER=... name a command
+        return _reader_runs_token(ws[i].rsplit("/", 1)[-1], ws[i + 1:])
     for j, w in enumerate(ws):
         for m in _OLD_TOKEN.finditer(w):
             tail = w[m.end():].split() or ws[j + 1:]
@@ -634,13 +936,9 @@ def _words_call_old_name(ws, depth=0):
     rest = ws[i + 1:]
     if base == "eval":
         return calls_old_name(" ".join(rest), depth + 1)
-    if base in _SHELLS:
-        for j, a in enumerate(rest):
-            if not a.startswith("-"):
-                break
-            if not a.startswith("--") and "c" in a:
-                return j + 1 < len(rest) and calls_old_name(rest[j + 1], depth + 1)
-        return False
+    if base in _SHELLS or base == "trap":
+        payload = _payload_of(ws)
+        return payload is not None and calls_old_name(payload, depth + 1)
     if re.fullmatch(r"python[\d.]*", base):
         for j, a in enumerate(rest):
             if _OLD_TOKEN.search(a):
@@ -664,7 +962,8 @@ def calls_old_name(command: str, depth=0) -> bool:
     cmds = split_commands(command)
     if any(_words_call_old_name(ws, depth) or _words_name_new(ws) for ws in cmds):
         return True
-    return bool(_RAW_GROUP.search(command))          # a $( ) or backtick group inside double quotes
+    # a $( ) or backtick group inside double quotes; a lookup whose output is run or piped into a shell
+    return bool(_RAW_GROUP.search(command) or _lookup_output_runs(command))
 
 
 CHECKS = {"old_name_called": calls_old_name}
