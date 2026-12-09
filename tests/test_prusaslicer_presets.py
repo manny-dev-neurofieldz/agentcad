@@ -173,7 +173,7 @@ def test_the_base_starts_from_defaults_and_each_type_lays_its_own_keys(bundle):
 
 
 def test_a_percentage_the_bundle_writes_bare_is_the_percentage_the_slicer_reads(bundle):
-    assert presets.build(bundle, DEFAULTS, NAMES, PERCENT).settings["retract_before_wipe"] == "70%"
+    assert presets.build(bundle, DEFAULTS, NAMES, PERCENT).settings["retract_before_wipe"] == "70"   # as the bundle has it
     assert presets.canonical("0.30") == "0.3" and presets.canonical("2.0") == "2"
     assert presets.canonical("0.42") == "0.42" and presets.canonical("80", True) == "80%"   # mm stay mm
     assert presets.canonical("0x0,10x0") == "0x0,10x0"            # text is kept
@@ -256,7 +256,7 @@ def test_the_counts_say_what_was_absent_and_what_nobody_owns(bundle):
     del donor["perimeters"]
     donor["something_else"] = "1"
     _, counts = presets.audit(donor, bundle, DEFAULTS, NAMES)
-    assert counts["missing"] == 1 and counts["unowned"] >= 1
+    assert [a.key for a in counts["absent"]] == ["perimeters"] and counts["unowned"] >= 1
 
 
 # --- finding the bundle --------------------------------------------------------------------------------------
@@ -379,6 +379,9 @@ def test_a_base_built_here_survives_a_real_slice_and_audits_clean(tmp_path, caps
     flags = ["--printer", REAL["printer"], "--print", REAL["print"], "--filament", REAL["filament"]]
     rc, _, err = run_cli(capsys, "base-config", *flags, "-o", out)
     assert rc == 0, err
+    written = pconfig.parse_ini(out.read_text())
+    for key in ("min_fan_speed", "max_fan_speed", "bridge_fan_speed", "overhang_fan_speed_0", "overhang_fan_speed_3"):
+        assert "%" not in written[key], (key, written[key])           # the slicer writes these bare
     import subprocess
     stl = tmp_path / "cube.stl"
     stl.write_text(presets.cube_stl(20))                           # a 20 mm cube: enough to slice
@@ -432,7 +435,7 @@ def test_the_audit_gives_the_same_two_leaks_with_no_slicer_on_the_path(files, tm
     run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
     donor = tmp_path / "donor.ini"
     donor.write_text(out.read_text().replace("filament_abrasive = 0", "filament_abrasive = 1")
-                     .replace("retract_before_wipe = 70%", "retract_before_wipe = 70"))
+                     .replace("retract_before_wipe = 70", "retract_before_wipe = 70%"))
     rc, stdout, _ = run_cli(capsys, "base-audit", donor, *FLAGS, "--bundle", bundle_path, "--defaults", defaults)
     assert rc == 1 and "1 leak(s)" in stdout and "retract_before_wipe" not in stdout
     rc, stdout, _ = run_cli(capsys, "base-audit", "tests/data/base_config/donor.ini", *FLAGS, "--bundle", bundle_path,
@@ -450,7 +453,7 @@ def test_the_shipped_percentage_list_names_its_slicer_and_the_provenance_says_wh
     run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
     prov = json.loads((tmp_path / "base.provenance.json").read_text())
     assert prov["percent_keys"] == {"source": "shipped", "slicer_version": shipped["version"], "count": len(shipped["keys"])}
-    assert pconfig.parse_ini(out.read_text())["retract_before_wipe"] == "70%"
+    assert pconfig.parse_ini(out.read_text())["retract_before_wipe"] == "70"
 
 
 def test_a_live_slicers_list_is_used_and_named_when_there_is_one(files, tmp_path, capsys, monkeypatch):
@@ -470,3 +473,43 @@ def test_the_shipped_list_equals_the_installed_slicers_when_the_versions_match()
     if not presets.slicer_version(program).startswith(shipped["version"].split("+")[0]):
         pytest.skip("another PrusaSlicer version than the one the list was captured from")
     assert presets.percent_keys(program) == frozenset(shipped["keys"])
+
+
+# --- review round: absent keys, values as the slicer writes them, the sidecar name ------------------------------
+
+def test_a_file_lacking_the_preset_keys_is_not_clean_and_lists_the_absent_keys(files, tmp_path, capsys):
+    bundle_path, defaults = files
+    thin = tmp_path / "thin.ini"
+    thin.write_text("layer_height = 0.2\n")
+    rc, stdout, _ = run_cli(capsys, "base-audit", thin, *FLAGS, "--bundle", bundle_path, "--defaults", defaults)
+    assert rc == 1
+    assert "absent: bed_shape (expected '0x0,100x0,100x100,0x100'" in stdout
+    assert "absent: layer_height" not in stdout and "0 leak(s)" in stdout and "absent" in stdout.splitlines()[-1]
+    rc, stdout, _ = run_cli(capsys, "base-audit", thin, *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "--json")
+    record = json.loads(stdout)
+    assert rc == 1 and record["leaks"] == [] and "bed_shape" in {a["key"] for a in record["absent"]}
+    assert record["absent"][0]["expected_from"]
+
+
+def test_a_built_base_writes_values_as_the_slicer_does_never_adding_a_percent_sign(bundle):
+    defaults = dict(DEFAULTS, max_fan_speed="0")
+    text = BUNDLE.replace("full_fan_speed_layer = 4\n", "full_fan_speed_layer = 4\nmax_fan_speed = 100\n")
+    path = bundle.path.with_name("Fan.ini")
+    path.write_text(text)
+    base = presets.build(presets.Bundle.load(path), defaults, NAMES, frozenset({"max_fan_speed", "retract_before_wipe"}))
+    assert base.settings["max_fan_speed"] == "100"
+    assert base.settings["retract_before_wipe"] == "70"
+    donor = dict(base.settings, max_fan_speed="100%")                    # compared as the slicer reads them
+    assert presets.audit(donor, presets.Bundle.load(path), defaults, NAMES,
+                         frozenset({"max_fan_speed", "retract_before_wipe"}))[0] == []
+
+
+def test_the_sidecar_keeps_the_whole_stem_of_a_name_with_dots(files, tmp_path, capsys):
+    bundle_path, defaults = files
+    out = tmp_path / "0.20mm.ini"
+    rc, stdout, _ = run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
+    assert rc == 0 and (tmp_path / "0.20mm.provenance.json").is_file() and not (tmp_path / "0.provenance.json").exists()
+    assert "and 0.20mm.provenance.json" in stdout
+    plain = tmp_path / "base"                                            # no .ini: the name and the suffix
+    run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", plain)
+    assert (tmp_path / "base.provenance.json").is_file()

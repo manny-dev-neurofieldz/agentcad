@@ -44,7 +44,8 @@ def cmd_base_config(args):
         bundle, defaults, names, version, (percent, percent_from) = _context(args)
         base = presets.build(bundle, defaults, names, percent)
         out = Path(args.output)
-        sidecar = out.with_name(out.name[:-4] if out.suffix == ".ini" else out.name).with_suffix(".provenance.json")
+        stem = out.name[:-len(".ini")] if out.name.endswith(".ini") else out.name
+        sidecar = out.with_name(stem + ".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
         out.write_text(presets.format_ini(base, header), encoding="utf-8")
         sidecar.write_text(json.dumps(presets.provenance(base, bundle, version, percent_from), indent=2, sort_keys=True) + "\n",
@@ -74,16 +75,20 @@ def cmd_base_audit(args):
         leaks, counts = presets.audit(settings, bundle, defaults, names, percent)
     except TargetError as e:
         return _refuse(e)
+    absent = counts["absent"]
     if args.json:
-        print(json.dumps({"file": Path(args.file).name, "leaks": [x.to_dict() for x in leaks], **counts}, indent=2))
+        print(json.dumps({"file": Path(args.file).name, "leaks": [x.to_dict() for x in leaks],
+                          "absent": [x.to_dict() for x in absent], "checked": counts["checked"],
+                          "unowned": counts["unowned"]}, indent=2))
     else:
         for x in leaks:
             print(f"  leak: {x.key} = {x.found!r} in the file; expected {x.expected!r} "
                   f"(from {x.expected_from})")
-        print(f"{Path(args.file).name}: {counts['checked']} preset keys checked, {len(leaks)} leak(s); "
-              f"{counts['missing']} preset keys absent from the file, {counts['unowned']} keys no preset owns "
-              f"not judged")
-    return 1 if leaks else 0
+        for x in absent:
+            print(f"  absent: {x.key} (expected {x.expected!r}, from {x.expected_from}); the slicer would use its default")
+        print(f"{Path(args.file).name}: {counts['checked']} preset keys checked, {len(leaks)} leak(s), "
+              f"{len(absent)} absent; {counts['unowned']} keys no preset owns not judged")
+    return 1 if leaks or absent else 0
 
 
 def _common(p):

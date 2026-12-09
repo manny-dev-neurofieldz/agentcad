@@ -336,7 +336,7 @@ def build(bundle: Bundle, defaults: Dict[str, str], names: Dict[str, str], perce
             if key not in defaults:
                 dropped.append(f"{kind}:{key}")
                 continue
-            settings[key] = canonical(value, key in percent)
+            settings[key] = canonical(value)               # as the slicer writes it: a percent sign is the bundle's, never added
             source[key] = {"type": kind, "preset": names[kind], "ancestor": ancestor[key]}
     for kind, key in ID_KEYS.items():
         if key in settings:
@@ -373,6 +373,18 @@ class Leak:
                 "expected_from": self.expected_from}
 
 
+@dataclass
+class Absent:
+    """A key a preset owns that the file does not carry: the slicer would fill it with its own default."""
+    key: str
+    kind: str
+    expected: str
+    expected_from: str
+
+    def to_dict(self) -> dict:
+        return {"key": self.key, "owner": self.kind, "expected": self.expected, "expected_from": self.expected_from}
+
+
 def _origin(entry: dict) -> str:
     if entry.get("from") == "default":
         return "the slicer default"
@@ -383,7 +395,7 @@ def _origin(entry: dict) -> str:
 def audit(file_settings: Dict[str, str], bundle: Bundle, defaults: Dict[str, str], names: Dict[str, str],
           percent: frozenset = frozenset()) -> Tuple[List[Leak], dict]:
     """Every key a preset type owns whose value in ``file_settings`` differs from the derivation of the named
-    presets, as leaks; and counts: ``checked``, ``missing`` (owned keys the file lacks) and ``unowned`` (keys in
+    presets, as leaks; and counts: ``checked``, ``absent`` (a list of the owned keys the file lacks) and ``unowned`` (keys in
     the file no preset type owns, never judged). Private keys and the ``*_settings_id`` names are not judged."""
     from maceff_agentcad.gcode.compare import is_private
 
@@ -394,15 +406,16 @@ def audit(file_settings: Dict[str, str], bundle: Bundle, defaults: Dict[str, str
             owner.setdefault(key, kind)
     skip = set(ID_KEYS.values()) | DERIVED_KEYS
     leaks: List[Leak] = []
-    checked = missing = 0
+    checked = 0
+    absent: List[Absent] = []
     for key in sorted(owner):
         if key in skip or is_private(key) or key not in base.settings:
             continue
         if key not in file_settings:
-            missing += 1
+            absent.append(Absent(key, owner[key], base.settings[key], _origin(base.source[key])))
             continue
         checked += 1
         if canonical(file_settings[key], key in percent) != canonical(base.settings[key], key in percent):
             leaks.append(Leak(key, owner[key], file_settings[key], base.settings[key], _origin(base.source[key])))
     unowned = sum(1 for k in file_settings if k not in owner and k not in skip and not is_private(k))
-    return leaks, {"checked": checked, "missing": missing, "unowned": unowned}
+    return leaks, {"checked": checked, "absent": absent, "unowned": unowned}
