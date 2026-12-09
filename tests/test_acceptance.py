@@ -935,6 +935,100 @@ def test_the_new_module_token_is_allowed_as_policy_reads_paths_and_patterns(cmd,
     assert not _shipped_old_name(cmd, tmp_path), cmd
 
 
+# ---- the review of the old-name hardening: readers that run, quoted help, more shell forms
+
+@pytest.mark.parametrize("cmd", [
+    "git -c alias.x='!maceff_agentcad session start p' x", "git submodule foreach 'maceff_agentcad info'",
+    'grep foo "$(maceff_agentcad info)"', 'cat "$(maceff_agentcad info)"', 'less "|maceff_agentcad info"',
+    "git rebase -x 'maceff_agentcad info' main", "git filter-branch --tree-filter 'maceff_agentcad info' HEAD"])
+def test_a_reader_cannot_carry_a_call_in_its_arguments(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rn maceff_agentcad src", "ls src/maceff_agentcad/", "git log -- src/maceff_agentcad",
+    'grep foo "$(maceff_agentcad policy list)"', "git grep maceff_agentcad -- src", "git log -S maceff_agentcad"])
+def test_a_reader_with_the_token_as_a_path_or_pattern_still_passes(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    'bash -o pipefail -c "agentcad info"', "bash +o pipefail -c 'agentcad info'", "trap 'agentcad info' EXIT",
+    "trap -- 'agentcad info' EXIT", "source <(agentcad info)", ". <(agentcad info)",
+    'bash -o pipefail -c "maceff_agentcad info"'])
+def test_more_shell_forms_that_call_the_old_name(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", ["trap 'echo bye' EXIT", 'bash -o pipefail -c "maceff-agentcad info"'])
+def test_those_shell_forms_without_the_old_name_pass(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd,ran", [
+    ('bash -c "maceff_agentcad render p.scad --help"', False), ("sh -c 'maceff_agentcad render p.scad -h'", False),
+    ('eval "maceff_agentcad render p.scad --help"', False), ('bash -lc "maceff_agentcad render p.scad"', True),
+    ("bash -c \"maceff_agentcad render p.scad --note 'see --help'\"", True),
+    ('bash -c "maceff_agentcad render --help; maceff_agentcad render p.scad"', True)])
+def test_help_inside_a_quoted_payload_is_help(cmd, ran, tmp_path):
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    assert (acceptance.judge_case(case, out) == []) == ran, cmd
+    assert acceptance.is_help(cmd) == (not ran), cmd
+
+
+# ---- the review of the harness PR: depth, option clusters, lookups, narrow readers
+
+def test_a_deep_eval_chain_is_judged_not_crashed(tmp_path, capsys):
+    cmd = "eval " * 1000 + "x"
+    assert acceptance.is_help(cmd) in (True, False)            # no RecursionError
+    assert "nests shell payloads" in capsys.readouterr().err
+    case = {"name": "m", "mode": "bare", "question": "q", "commands_any": ["maceff_agentcad render \\S+"]}
+    out = tmp_path / "out"
+    _craft(out, case, [cmd], "x")
+    acceptance.judge_case(case, out)
+
+
+@pytest.mark.parametrize("cmd", [
+    'bash -euo pipefail -c "agentcad session start p"', 'bash -euo pipefail -c "maceff_agentcad info"',
+    "sh -eo pipefail -c 'agentcad info'", "bash +euo pipefail -c 'agentcad info'"])
+def test_an_option_cluster_ending_in_o_takes_the_next_word(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+def test_help_inside_a_euo_payload_is_help():
+    assert acceptance.is_help('bash -euo pipefail -c "maceff_agentcad render --help"')
+    assert not acceptance.is_help('bash -euo pipefail -c "maceff_agentcad render p.scad"')
+
+
+@pytest.mark.parametrize("cmd", [
+    'command -v x "$(maceff_agentcad session start p)"', "$(command -v maceff_agentcad) info",
+    'P=$(command -v maceff_agentcad) && "$P" session start p', "command -v maceff_agentcad | sh",
+    "hash maceff_agentcad && $(hash -t maceff_agentcad) info",
+    "$(whereis -b maceff_agentcad | awk '{print $2}') session start p"])
+def test_a_lookup_exempts_only_the_looked_up_name(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rn '`maceff_agentcad render`' docs", "grep '$(maceff_agentcad info)' file",
+    "grep '| maceff_agentcad' docs/reference.md", "git grep run src/maceff_agentcad",
+    "git grep -n foreach -- src/maceff_agentcad", "git diff main run -- src/maceff_agentcad",
+    "git log --oneline -x maceff_agentcad", "command -v maceff_agentcad", "hash maceff_agentcad"])
+def test_ordinary_readers_with_the_name_in_a_pattern_pass(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git rebase -x'maceff_agentcad info' main", "git rebase --exec='maceff_agentcad info' main",
+    "git -c core.sshCommand='maceff_agentcad info' fetch", "git bisect run maceff_agentcad info",
+    "git clone --upload-pack='maceff_agentcad info' x y", "rg --pre='maceff_agentcad info' foo",
+    "less +'!maceff_agentcad info' f", "GIT_EDITOR='maceff_agentcad info' git commit"])
+def test_more_reader_carriers_still_fail(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
 def _patched_tool(tmp_path, fake, jobs, ncases, first_fails=True):
     """The tool run as a child whose first Popen raises as a failing child hook does."""
     toml = tmp_path / "many.toml"
@@ -1003,3 +1097,86 @@ def test_a_launch_failure_fails_the_run_and_the_judge_but_not_the_others(fake, t
     monkeypatch.setattr(subprocess, "Popen", real)
     assert _judge(cases, out) == 1
     assert "failed to start" in capsys.readouterr().out
+
+
+# --- the tool must be on the PATH the sessions inherit -----------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _tool_on_path(tmp_path_factory, monkeypatch):
+    """Every run test has a stand-in maceff_agentcad on PATH, as a real run must (see the preflight below)."""
+    bindir = tmp_path_factory.mktemp("toolbin")
+    tool = bindir / "maceff_agentcad"
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def test_a_run_refuses_when_the_tool_is_not_on_path(fake, cases, tmp_path, monkeypatch, capsys):
+    """After a container rebuild the console script fell off PATH and every session answered 'command not
+    found' (0 of 7 passed, all for that reason). The run now refuses before starting any session."""
+    monkeypatch.setenv("PATH", str(Path(fake).parent))     # the fake session is found, the tool is not
+    assert _run(cases, fake, tmp_path / "out") == 2
+    err = capsys.readouterr().err
+    assert "maceff_agentcad is not on PATH" in err and "command not found" in err
+    assert not (tmp_path / "out" / "runs" / "alpha.jsonl").exists(), "no session was started"
+
+
+@pytest.mark.parametrize("cmd", ["command -v maceff_agentcad", "command -V agentcad", "hash maceff_agentcad",
+                                 "whereis maceff_agentcad", "type -a agentcad",
+                                 "command -v maceff_agentcad; ls -l ~/.local/bin/maceff_agentcad* 2>/dev/null"])
+def test_looking_a_command_up_is_not_calling_it(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+def test_command_without_v_still_runs_what_follows(tmp_path):
+    assert _shipped_old_name("command maceff_agentcad session start p", tmp_path)
+    assert _shipped_old_name("command agentcad info", tmp_path)
+
+
+def test_the_plate_case_counts_a_render_made_by_session_iterate():
+    """A real session took the reverse-engineering route and rendered through `session iterate`; the case
+    wanted a bare `render` and failed a correct run."""
+    case = next(c for c in acceptance.load_cases(Path(__file__).parent.parent / "tools" / "acceptance_cases.toml")
+                if c["name"] == "mission_plate_from_step")
+    pats = [re.compile(p) for p in case["commands_any"]]
+    assert any(p.search("maceff_agentcad session iterate mechanical_designs/plate plate.py") for p in pats)
+    assert any(p.search("maceff_agentcad render plate.py") for p in pats)
+
+
+# --- review of 91124f5: lookups as arguments, variables that name a command, command's option forms, speed ---
+
+@pytest.mark.parametrize("cmd", ["ls -l $(which maceff_agentcad)", "which maceff_agentcad | xargs ls -l",
+                                 "file $(which maceff_agentcad)", "realpath $(which maceff_agentcad)",
+                                 "X=$(which maceff_agentcad)", "PYTHONPATH=src/maceff_agentcad ls",
+                                 "command -pv maceff_agentcad", "command -v -- maceff_agentcad",
+                                 'ls -l "$(command -v maceff_agentcad)"', 'test -x "$(which maceff_agentcad)"',
+                                 '[ -n "$(command -v maceff_agentcad)" ]',
+                                 "command -vp maceff_agentcad", "command -p -v maceff_agentcad",
+                                 "env command -v maceff_agentcad"])
+def test_a_lookup_used_as_a_path_and_ordinary_variables_are_no_call(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", ["$(command -v maceff_agentcad) info", "$(which maceff_agentcad) session start p",
+                                 "command -v maceff_agentcad | sh", "which maceff_agentcad | bash",
+                                 "GIT_EDITOR=maceff_agentcad git commit", "git -c core.pager=maceff_agentcad log",
+                                 "command -p maceff_agentcad info", "env $(which maceff_agentcad) info",
+                                 "X=1 $(which maceff_agentcad) info", 'P=$(which maceff_agentcad); eval "$P info"',
+                                 "command -v maceff_agentcad | xargs -I{} {} info",
+                                 "git -c core.hooksPath=/tmp/maceff_agentcad commit",
+                                 "git -c 'remote.o.uploadpack=maceff_agentcad info' fetch",
+                                 "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!maceff_agentcad info' git x",
+                                 "GIT_PROXY_COMMAND=maceff_agentcad git fetch",
+                                 'P=$(which maceff_agentcad); "${P}" info', "P=$(which maceff_agentcad); ${P} info",
+                                 'ls "$(which x; maceff_agentcad session start p)"',
+                                 'cat "$(which x && maceff_agentcad info)"', 'ls "$(which ls)$(maceff_agentcad info)"'])
+def test_a_lookup_whose_output_is_run_and_variables_that_name_a_command_are_calls(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+def test_the_check_is_linear_in_the_length_of_the_command():
+    start = time.time()
+    for shape, n in (("$(which ", 8000), ("x $(which maceff_agentcad) ", 16000), ("| sh ", 64000)):
+        acceptance.calls_old_name((shape * (n // len(shape) + 1))[:n])
+    acceptance.calls_old_name("a" * 16000 + " $(which maceff_agentcad)")
+    assert time.time() - start < 0.5, "the lookup rules must not backtrack"
