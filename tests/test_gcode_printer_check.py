@@ -304,3 +304,19 @@ def test_the_flags_disagreeing_with_the_slicers_key_and_the_missing_flag_are_tol
     assert any("not checked" in n and "PLA-CF" in n for n in res.notes)
     res = _check("M862.1 P0.4\n", {"nozzle_high_flow": "1"}, None, printer=printers.Printer("x", "X", "fdm", (1, 1, 1), 0.4, model="MK4", nozzle_high_flow=False))
     assert _by(res)["M862.1 high flow"].severity == "error"
+
+
+def test_unread_lines_are_said_even_when_no_printer_is_chosen():
+    m = m862.parse("M862.1 Pzz\nM862.3 P \"MK4\"\nM862.3 P \"XL\"\n")
+    out = printer_check.check(None, m, {}, None, "the file names no printer model")
+    text = "\n".join(out.notes)
+    assert "not read" in text and "XL" in text
+
+
+def test_high_flow_from_the_configuration_is_not_said_to_be_the_m862_line():
+    m = m862.parse("M862.1 P0.4\n")
+    p = printers.Printer(name="hf", label="hf", process="fdm", build_volume=(250, 210, 220), nozzle_mm=0.4,
+                         nozzle_high_flow=False)
+    out = printer_check.check(p, m, {"nozzle_high_flow": "1"}, None, "test")
+    msg = " ".join(f.message for f in out.findings if f.key == "M862.1 high flow")
+    assert "nozzle_high_flow = 1" in msg and "M862.1 line says F1" not in msg

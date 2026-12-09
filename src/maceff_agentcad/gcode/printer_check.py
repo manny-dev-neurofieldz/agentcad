@@ -108,6 +108,8 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
     """Findings and notes of one file against one printer. ``config`` is the file's embedded configuration
     (``filament_abrasive``, ``nozzle_high_flow``), ``material`` the intended material (None: not stated)."""
     out = PrinterCheck()
+    out.notes.extend(f"printer checks: not read: {u}" for u in m.unread)
+    out.notes.extend(f"printer checks: {c}" for c in m.conflicts)
     if printer is None:
         out.notes.append(f"printer checks: no printer to compare with ({why}); pass --printer NAME")
         return out
@@ -115,8 +117,6 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
     if printer.process != "fdm":
         out.notes.append(f"printer checks: {printer.name} is a {printer.process} printer; the M862 lines are an FDM firmware's")
         return out
-    out.notes.extend(f"printer checks: not read: {u}" for u in m.unread)
-    out.notes.extend(f"printer checks: {c}" for c in m.conflicts)
     if not m.found:
         out.notes.append("printer checks: the file carries no M862 lines (a slicer or start G-code that writes none)")
     reg = f"the printer registry ({printer.name}, {printer.source})"
@@ -149,21 +149,23 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
                 f"model: the G-code's M862.3 line says {m.model}; as {reg} says, the printer is {printer.model}.",
                 "slice with the printer profile of the machine the file will run on.")
     # high flow: the M862.1 F word, else the slicer's own nozzle_high_flow
+    hf_said = "the G-code's M862.1 line says F{}"
     if m.high_flow is None:
         m.high_flow = _flag(config.get("nozzle_high_flow"))[0]
+        hf_said = "the file's configuration says nozzle_high_flow = {}"
     if m.high_flow is not None:
         if printer.nozzle_high_flow is None:
-            out.notes.append(f"printer checks: not checked: high-flow nozzle (M862.1 F{int(m.high_flow)}; {printer.name} "
+            out.notes.append(f"printer checks: not checked: high-flow nozzle ({hf_said.format(int(m.high_flow))}; {printer.name} "
                              "has no nozzle_high_flow in the registry)")
         elif m.high_flow != printer.nozzle_high_flow:
             say = lambda b: "a high-flow nozzle" if b else "a standard nozzle"
             add("M862.1 high flow", "error", f"F{int(m.high_flow)}", f"F{int(printer.nozzle_high_flow)}",
-                f"high flow: the G-code's M862.1 line says F{int(m.high_flow)} ({say(m.high_flow)}); as {reg} says, "
+                f"high flow: {hf_said.format(int(m.high_flow))} ({say(m.high_flow)}); as {reg} says, "
                 f"the printer has {say(printer.nozzle_high_flow)}.",
                 "slice with the printer profile whose nozzle type is installed.")
         else:
             add("M862.1 high flow", "ok", f"F{int(m.high_flow)}", f"F{int(printer.nozzle_high_flow)}",
-                f"high flow: the G-code's M862.1 line says F{int(m.high_flow)}, as {reg} says.")
+                f"high flow: {hf_said.format(int(m.high_flow))}, as {reg} says.")
     # abrasive filament: the slicer's own key too
     slicer_abr, which = _flag(config.get("filament_abrasive"))
     file_abr = m.abrasive if m.abrasive is not None else slicer_abr
