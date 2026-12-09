@@ -1,0 +1,14 @@
+# An intent that states layer_height twice and brim_width twice, for the provenance recipe in the gcode policy:
+# each key's winning table is named in the check's lines. The slice has 0.2 mm layers, 6 walls, a 5 mm brim
+# and 80% infill.
+[print]
+layer_height = 0.15
+walls = 6
+
+[slice]
+layer_height = 0.2
+brim_width = 3
+
+[slice.prusaslicer]
+brim_width = 5
+fill_density = "40%"

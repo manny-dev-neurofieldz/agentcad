@@ -13,8 +13,8 @@ without one, ``sentence()`` composes the settings check's sentence from the
 other fields.
 """
 
-from dataclasses import asdict, dataclass, fields
-from typing import Any, Dict, Optional
+from dataclasses import asdict, dataclass, field, fields
+from typing import Any, Dict, List, Optional
 
 SEVERITIES = ("error", "warning", "ok")
 
@@ -44,6 +44,8 @@ class Finding:
     uncertainty: Optional[float] = None
     #: The usual fix.
     fix: str = ""
+    #: Earlier intent tables whose value for this key lost to the one named in ``source``, e.g. ["[print] layer_height"].
+    overridden: List[str] = field(default_factory=list)
     #: A sentence the rule composed; ``sentence()`` returns it (with the fix) when set.
     message: str = ""
 
