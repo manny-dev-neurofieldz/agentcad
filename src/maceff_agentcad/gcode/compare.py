@@ -29,7 +29,7 @@ so is every difference that needs it.
 
 from typing import Dict, List, Optional
 
-from maceff_agentcad.gcode import check, supports
+from maceff_agentcad.gcode import check, layertime, supports
 from maceff_agentcad.gcode.model import SUPPORT_FEATURES
 from maceff_agentcad.gcode.sliced import (FILAMENT_KEY, MASS_KEY, Sliced, format_duration, is_setting_key, stated_total,
                                    summary_record)
@@ -151,10 +151,29 @@ def settings_diff(a_config: Dict[str, str], b_config: Dict[str, str]) -> Dict:
             "withheld": WITHHELD}
 
 
-def compare(a: Sliced, b: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
+def layer_time(a: Sliced, b: Sliced, band_mm: Optional[float] = None, time_source: str = "auto",
+               factor: float = layertime.DEFAULT_FACTOR) -> Dict:
+    """Layer time per height band of both files and B against A (``layertime.compare_bands``). Both files are read
+    from one source: when auto would choose differently for them, both use the estimate, and the note says so."""
+    src_a, src_b = (layertime.choose(s.model, time_source)["source"] for s in (a, b))
+    note = None
+    if time_source == "auto" and src_a != src_b:
+        time_source, note = "estimate", "the files would use different time sources (A: %s, B: %s); both use the estimate" % (src_a, src_b)
+    top = max(layertime.top_z(s.model) for s in (a, b))
+    width = band_mm if band_mm else layertime.default_band_mm(top)
+    ta, tb = (layertime.table(s.model, time_source, width) for s in (a, b))
+    out = layertime.compare_bands(ta, tb, factor)
+    out.update({"source": ta["source"] if ta["source"] == tb["source"] else None, "source_a": ta["source"],
+                "source_b": tb["source"], "note": "; ".join(n for n in (note, ta["note"] if ta["note"] == tb["note"] else f"A: {ta['note']}; B: {tb['note']}") if n), "band_mm": round(width, 9)})
+    return out
+
+
+def compare(a: Sliced, b: Sliced, min_area: float = DEFAULT_MIN_AREA, band_mm: Optional[float] = None,
+            time_source: str = "auto", factor: float = layertime.DEFAULT_FACTOR) -> Dict:
     """The comparison record of two sliced files (schema maceff_agentcad.gcode.compare/1)."""
     da, db = describe(a, min_area), describe(b, min_area)
-    return {"schema": SCHEMA, "a": da, "b": db, "delta": delta(da, db), "settings": settings_diff(a.config, b.config)}
+    return {"schema": SCHEMA, "a": da, "b": db, "delta": delta(da, db), "settings": settings_diff(a.config, b.config),
+            "layer_time": layer_time(a, b, band_mm, time_source, factor)}
 
 
 # --- text ---------------------------------------------------------------------------------------------------
@@ -259,7 +278,29 @@ def render_text(rec: Dict, all_settings: bool = False) -> List[str]:
                      + " (--min-area 0 counts them)")
     if notes:
         lines += [""] + [f"note: {n}" for n in notes]
-    return lines + [""] + _settings_lines(st, all_settings)
+    return lines + [""] + _layer_time_lines(rec["layer_time"]) + [""] + _settings_lines(st, all_settings)
+
+
+def _layer_time_lines(lt: Dict) -> List[str]:
+    """The per-band layer times of A and B and their ratio, the harmful direction flagged."""
+    if not lt["source"]:
+        return [f"layer time: unavailable (A: {lt['source_a']}, B: {lt['source_b']}; {lt['note']})"]
+    head = (f"layer time by {lt['band_mm']:g} mm band (source: {lt['source']}); "
+            f"flagged where B's layers are shorter than A's by over x{_trim(lt['factor'], 2)}")
+    out = [head, f"note: {lt['note']}", "      z from    z to  A layers  A mean s  B layers  B mean s   B/A    A/B"]
+    for r in lt["bands"]:
+        a, b = r["a"], r["b"]
+        def cell(x):
+            if not x:
+                return f"{'-':>8}  {'-':>8}"
+            return f"{x['layers']:8d}  " + (f"{x['mean_s']:8.1f}" if x["mean_s"] is not None else f"{'n/r':>8}")
+        cells = (cell(a), cell(b))
+        ratios = (f"{r['b_over_a']:6.2f} {r['a_over_b']:6.2f}" if r["b_over_a"] is not None else f"{'-':>6} {'-':>6}")
+        out.append(f"      {r['z_from']:6.2f}  {r['z_to']:6.2f}  {cells[0]}  {cells[1]}  {ratios}"
+                   + ("  SHORTER in B" if r["flagged"] else "  not resolved" if r["unresolved"] else ""))
+    out.append(f"{lt['flagged']} of {len(lt['bands'])} band(s) flagged"
+               + (f"; {lt['unresolved']} not resolved (too few M73 minute steps to time them)" if lt["unresolved"] else ""))
+    return out
 
 
 def _settings_lines(st: Dict, all_settings: bool) -> List[str]:
