@@ -12,3 +12,8 @@ print profile names in the configuration were set to generic ones before slicing
 `peg_x1.gcode.gz` and `peg_x4.gcode.gz` are two more real slices, for layer time: a plain 14 mm peg (a 48-sided
 cylinder of radius 2.45 mm written as an STL) sliced with the same configuration as `peg.gcode.gz`, one copy and
 then four copies on the plate (`prusa-slicer --duplicate 4`). The slicer states 3m 45s and 11m 17s.
+
+`cube_nozzle06.gcode.gz` is a second real slice, for the printer's own M862 checks: a 6 mm cube sliced by the
+same PrusaSlicer 2.9.6 with the peg's configuration changed to a 0.6 mm nozzle (`nozzle_diameter = 0.6`, the
+printer profile named "... 0.6 nozzle", 0.3 mm layers) and `filament_abrasive = 0`. Its `M862.1 P0.6 A0 F0`
+line disagrees with the registry's 0.4 mm MK4; `tests/test_gcode_printer_check.py` reads it.

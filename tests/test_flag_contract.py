@@ -705,6 +705,7 @@ COMMANDS = (
         Cell("--intent", ("--intent", "{D}/job_print.toml"), REFUSES, needs=("--project", "{D}/proj")),
         Cell("--json", ("--json",), CHANGES, needs=("--intent", "{D}/job_print.toml")),
         Cell("--json", ("--json",), CHANGES),
+        Cell("--printer", ("--printer", "form3"), CHANGES, shows="form3"),
     )),
     Command(("gcode", "supports"), SLICED_A, refused=(("badcrc", ("{D}/a_badcrc.bgcode",), "CRC"),), cells=(
         Cell("--contact-distance", ("--contact-distance", "0.05"), CHANGES),
