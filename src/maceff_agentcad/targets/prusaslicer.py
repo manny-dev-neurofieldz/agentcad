@@ -20,11 +20,13 @@ written. A job whose placement leaves the bed or the build height is refused bef
 """
 
 import difflib
+import errno
 import json
 import os
 import shutil
 import struct
 import subprocess
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -431,13 +433,33 @@ class PrusaSlicerTarget(OutputTarget):
         written = out_dir / f"{job.name}.3mf"
         sidecar = out_dir / f"{job.name}.placement.json"
         stamped = stamp.stamp_path(written)
-        tmps = [p.with_name(p.name + ".tmp") for p in (written, sidecar, stamped)]
+        finals = [stamp.real_target(p) for p in (written, sidecar, stamped)]     # a link is written through
+        tmps = [stamp.unique_name(f) for f in finals]                              # names nothing there has
+        from maceff_agentcad import __version__
+
+        def build(paths):
+            project.write_project(paths[0], job, insts, meshes, resolved.settings, resolved.objects)
+            paths[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
+            stamp.write_stamp(paths[0], __version__, sidecar, dest=paths[2], name=written.name)
+
         try:
-            project.write_project(tmps[0], job, insts, meshes, resolved.settings, resolved.objects)
-            tmps[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
-            from maceff_agentcad import __version__
-            stamp.write_stamp(tmps[0], __version__, sidecar, dest=tmps[2], name=written.name)
-            stamp.install(list(zip(tmps, (written, sidecar, stamped))))      # the stamp last
+            try:
+                build(tmps)
+            except OSError as e:
+                stamp.discard(tmps)
+                # a folder that takes no new names but whose files are writable: rewrite them in place, as before
+                if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS) or not all(
+                        f.is_file() and os.access(f, os.W_OK) for f in finals):
+                    raise
+                scratch = Path(tempfile.mkdtemp(prefix="maceff-agentcad-stage-"))
+                try:
+                    kept = [scratch / f.name for f in finals]
+                    build(kept)
+                    stamp.install_in_place(list(zip(kept, finals)))                  # the stamp last
+                finally:
+                    shutil.rmtree(scratch, ignore_errors=True)
+            else:
+                stamp.install(list(zip(tmps, finals)))                               # the stamp last
         except OSError as e:
             stamp.discard(tmps)
             raise TargetError(f"cannot write the project to {out_dir}: {e.strerror or e}") from None

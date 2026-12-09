@@ -222,7 +222,7 @@ def test_a_held_file_that_cannot_be_put_back_is_named_with_where_it_sits(tmp_pat
 
     def replace(src, dst):
         src, dst = Path(src), Path(dst)
-        if src.name == "p.stamp.json.tmp" or src.name == "p.3mf.prev":
+        if src.name == "p.stamp.json.tmp" or (src.name.endswith(".prev") and "p.3mf" in src.name):
             raise OSError(5, "Input/output error")      # the stamp cannot go in, and the held project cannot go back
         return real(src, dst)
     monkeypatch.setattr(stampmod.os, "replace", replace)
@@ -230,8 +230,9 @@ def test_a_held_file_that_cannot_be_put_back_is_named_with_where_it_sits(tmp_pat
         stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
                           (tmp_path / "p.stamp.json.tmp", tmp_path / "p.stamp.json")])
     err = capsys.readouterr().err
-    assert "p.3mf" in err and str(tmp_path / "p.3mf.prev") in err, err
-    assert (tmp_path / "p.3mf.prev").read_text() == "old project"
+    held = [q for q in tmp_path.iterdir() if q.name.endswith(".prev")]
+    assert len(held) == 1 and held[0].read_text() == "old project"
+    assert "p.3mf" in err and str(held[0]) in err, err
 
 
 def test_a_hold_that_cannot_be_removed_after_a_complete_install_is_a_note(tmp_path, monkeypatch, capsys):
@@ -247,4 +248,49 @@ def test_a_hold_that_cannot_be_removed_after_a_complete_install_is_a_note(tmp_pa
     stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
     assert (tmp_path / "p.3mf").read_text() == "new project"
     err = capsys.readouterr().err
-    assert "note:" in err and "p.3mf.prev" in err, err
+    assert "note:" in err and ".prev" in err, err
+
+
+# --- follow-ups: other people's names, read-only folders, links -----------------------------------------------
+
+def test_a_users_own_tmp_and_prev_files_are_never_touched(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    mine = {n: f"mine {n}".encode() for n in ("asm.3mf.tmp", "asm.3mf.prev", "asm.placement.json.tmp",
+                                               "asm.placement.json.prev", "asm.stamp.json.tmp",
+                                               "asm.stamp.json.prev")}
+    for n, data in mine.items():
+        (out / n).write_bytes(data)
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert {n: (out / n).read_bytes() for n in mine} == mine, "the user's own files are as they were"
+    assert sorted(q.name for q in out.iterdir()) == sorted(["asm.3mf", "asm.placement.json", "asm.stamp.json"] + list(mine))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
+def test_an_untouched_project_in_a_read_only_folder_is_rewritten_in_place_as_before(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    before = snapshot(out)
+    out.chmod(0o555)
+    try:
+        rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    finally:
+        out.chmod(0o755)
+    assert rc == 0 and "Traceback" not in err, (rc, err)
+    after = snapshot(out)
+    assert sorted(after) == sorted(before) and after["asm.3mf"] != before["asm.3mf"], "the same files, rewritten"
+    assert stampmod.changed_notice(out / "asm.3mf") is None, "the stamp describes the new project"
+
+
+def test_an_untouched_project_that_is_a_link_stays_a_link_and_its_target_is_updated(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
+    (out / "asm.3mf").symlink_to(real / "asm.3mf")
+    old = (real / "asm.3mf").read_bytes()
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert (out / "asm.3mf").is_symlink(), "the link is still a link"
+    assert (real / "asm.3mf").read_bytes() != old and (out / "asm.3mf").read_bytes() == (real / "asm.3mf").read_bytes()
+    assert stampmod.changed_notice(out / "asm.3mf") is None
+    assert not [q for q in list(out.iterdir()) + list(real.iterdir()) if q.name.endswith((".tmp", ".prev"))]

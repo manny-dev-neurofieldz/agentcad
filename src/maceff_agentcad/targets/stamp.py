@@ -7,7 +7,9 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import sys
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +72,18 @@ def write_stamp(project: Union[str, Path], version: str, placement: Optional[Uni
     return path
 
 
+def unique_name(final: Union[str, Path], suffix: str = ".tmp") -> Path:
+    """A name beside ``final`` that nothing there has: hidden, tied to the final name and to this run."""
+    final = Path(final)
+    return final.with_name(f".{final.name}.{os.getpid()}.{uuid.uuid4().hex[:10]}{suffix}")
+
+
+def real_target(path: Union[str, Path]) -> Path:
+    """Where a write to ``path`` lands: the path itself, or the file a link at that path points to."""
+    path = Path(path)
+    return Path(os.path.realpath(path)) if path.is_symlink() else path
+
+
 def discard(paths) -> None:
     """Remove temporary files, whatever state their folder is in."""
     for p in paths:
@@ -92,7 +106,7 @@ def install(pairs) -> None:
     try:
         for tmp, final in pairs:
             if Path(final).exists():
-                hold = Path(final).with_name(Path(final).name + ".prev")
+                hold = unique_name(final, ".prev")
                 os.replace(final, hold)
                 held.append((Path(final), hold))
             os.replace(tmp, final)
@@ -115,6 +129,13 @@ def install(pairs) -> None:
         except OSError as e:
             print(f"note: the earlier copy {hold} could not be removed ({e.strerror or e}); the new file is "
                   f"in place", file=sys.stderr)
+
+
+def install_in_place(pairs) -> None:
+    """For a folder that cannot take new names: copy each (source, final) over the existing final file, in
+    order (the stamp last), as stage always did. Not atomic: a failure part-way leaves the files written so far."""
+    for src, final in pairs:
+        shutil.copyfile(src, final)
 
 
 def load(project: Union[str, Path]) -> Optional[dict]:
