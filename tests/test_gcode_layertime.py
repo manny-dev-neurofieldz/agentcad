@@ -164,7 +164,7 @@ def test_the_golden_peg_reads_the_same_in_both_formats():
 
 # --- review round: M73 as marks at the edges of a band, what the notes say, the flags' limits, unrounded flags --------
 
-def _m73_print(n_layers, seconds, first_mark_layer=0, final=True, mark="M73 P{p} R{r}", header=None, rise_at=None):
+def _m73_print(n_layers, seconds, first_mark_layer=0, final=True, mark="M73 P{p} R{r}", header=None, rise_at=None, z_of=None):
     """A print of ``n_layers`` layers of ``seconds`` each (0.2 mm), with an M73 line whenever the whole minutes left
     change, from layer ``first_mark_layer`` on; ``final`` ends with R0; ``rise_at`` adds 5 minutes at that layer."""
     total = n_layers * seconds
@@ -176,7 +176,7 @@ def _m73_print(n_layers, seconds, first_mark_layer=0, final=True, mark="M73 P{p}
         body = ""
         if i >= first_mark_layer and r != last:
             body, last = mark.format(p=int(100 * i / n_layers), r=r) + "\n", r
-        out.append(_layer(round(0.2 * (i + 1), 1), body + _moves(1)))
+        out.append(_layer(z_of(i) if z_of else round(0.2 * (i + 1), 1), body + _moves(1)))
     if final:
         out.append("M73 P100 R0\n")
     return "".join(out)
@@ -266,3 +266,43 @@ def test_the_flag_is_decided_on_the_unrounded_times(tmp_path, capsys):
     small_a, small_b = _file(tmp_path, "sa.gcode", one_layer(34)), _file(tmp_path, "sb.gcode", one_layer(20))
     rc, rec, _ = _cli_json(capsys, "gcode", "compare", small_a, small_b, "--json")
     assert rec["layer_time"]["bands"][0]["flagged"] is True                                    # 0.34 s vs 0.2 s: 1.7
+
+
+def test_a_band_whose_layers_are_not_consecutive_is_timed_run_by_run(tmp_path, capsys):
+    """Two objects printed one after the other: z goes back down, so a height band holds two runs of layers."""
+    z_of = lambda i: round(0.2 * ((i % 150) + 1), 1)
+    f = _file(tmp_path, "seq.gcode", _m73_print(300, 12, z_of=z_of))        # 60 minutes
+    rc, rec, _ = _cli_json(capsys, "gcode", "summary", f, "--json", "--band-mm", "6")
+    lt = rec["layer_time"]
+    assert lt["source"] == "m73" and len(lt["bands"]) == 5
+    for b in lt["bands"]:
+        assert b["layers"] == 60 and b["resolved"] and 10.0 <= b["mean_s"] <= 14.0      # was 66.0 in every band
+    assert sum(b["mean_s"] * b["layers"] for b in lt["bands"]) == pytest.approx(3600, rel=0.05)
+
+
+def test_a_header_mark_is_the_start_of_the_first_layer(tmp_path):
+    with_header = _m73_print(300, 12, header="M73 P0 R60")
+    at = with_header.index("M73", with_header.index(";LAYER_CHANGE"))       # the first layer's own mark
+    with_header = with_header[:at] + with_header[at:].replace("R60", "R59", 1)
+    # the first layer holds its own M73 R59 line; the header said 60 before it began
+    assert "R59" in with_header
+    without = _m73_print(300, 12)
+    a = layertime.table(model.parse(with_header), "m73", 6.0)["bands"][0]["mean_s"]
+    b = layertime.table(model.parse(without), "m73", 6.0)["bands"][0]["mean_s"]
+    assert a == pytest.approx(b)
+
+
+def test_a_tiny_band_height_prints_its_digits(tmp_path, capsys):
+    f = _file(tmp_path, "t.gcode", _text([_layer(0.2, _moves(1))]))
+    rc, text, _ = run_cli(capsys, "gcode", "summary", f, "--band-mm", "1e-9")
+    assert rc == 0 and "1e-09 mm band" in text and "0.0 mm band" not in text
+
+
+def test_a_factor_of_exactly_one_flags_any_shorter_b(tmp_path, capsys):
+    """The rule is strictly more than the factor: equal times are not flagged, 10.00 against 9.99 is."""
+    one = lambda n: _text([_layer(0.2, f"G1 X{n} Y0 E1 F6000\n")])
+    a, b = _file(tmp_path, "a.gcode", one(1000)), _file(tmp_path, "b.gcode", one(999))
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", a, b, "--json", "--layer-time-factor", "1")
+    assert rec["layer_time"]["flagged"] == 1
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", a, a, "--json", "--layer-time-factor", "1")
+    assert rec["layer_time"]["flagged"] == 0

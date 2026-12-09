@@ -164,7 +164,7 @@ def layer_time(a: Sliced, b: Sliced, band_mm: Optional[float] = None, time_sourc
     ta, tb = (layertime.table(s.model, time_source, width) for s in (a, b))
     out = layertime.compare_bands(ta, tb, factor)
     out.update({"source": ta["source"] if ta["source"] == tb["source"] else None, "source_a": ta["source"],
-                "source_b": tb["source"], "note": "; ".join(n for n in (note, ta["note"] if ta["note"] == tb["note"] else f"A: {ta['note']}; B: {tb['note']}") if n), "band_mm": round(width, 3)})
+                "source_b": tb["source"], "note": "; ".join(n for n in (note, ta["note"] if ta["note"] == tb["note"] else f"A: {ta['note']}; B: {tb['note']}") if n), "band_mm": round(width, 9)})
     return out
 
 
@@ -285,7 +285,7 @@ def _layer_time_lines(lt: Dict) -> List[str]:
     """The per-band layer times of A and B and their ratio, the harmful direction flagged."""
     if not lt["source"]:
         return [f"layer time: unavailable (A: {lt['source_a']}, B: {lt['source_b']}; {lt['note']})"]
-    head = (f"layer time by {lt['band_mm']} mm band (source: {lt['source']}); "
+    head = (f"layer time by {lt['band_mm']:g} mm band (source: {lt['source']}); "
             f"flagged where B's layers are shorter than A's by over x{_trim(lt['factor'], 2)}")
     out = [head, f"note: {lt['note']}", "      z from    z to  A layers  A mean s  B layers  B mean s   B/A    A/B"]
     for r in lt["bands"]:

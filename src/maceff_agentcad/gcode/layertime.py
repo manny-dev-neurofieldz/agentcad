@@ -76,6 +76,7 @@ def _starts(model: GCodeModel) -> List[Optional[float]]:
     while k < len(marks) and marks[k][0] < 0:
         carried = marks[k][1]
         k += 1
+    header = carried                                # the mark before the first layer is its true start
     for layer in model.layers:
         first = None
         while k < len(marks) and marks[k][0] <= layer.index:
@@ -83,7 +84,7 @@ def _starts(model: GCodeModel) -> List[Optional[float]]:
                 first = marks[k][1]
             carried = marks[k][1]
             k += 1
-        out.append(first if first is not None else carried)
+        out.append(header if layer.index == 0 and header is not None else first if first is not None else carried)
     return out
 
 
@@ -164,6 +165,17 @@ def _groups(model: GCodeModel, band_mm: float) -> Dict[int, List[int]]:
     return out
 
 
+def _runs(idx: List[int]) -> List[List[int]]:
+    """Runs of consecutive layer indices."""
+    out: List[List[int]] = []
+    for i in idx:
+        if out and out[-1][-1] == i - 1:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
 def bands(model: GCodeModel, source: str, seconds: List[float], band_mm: float) -> List[Dict]:
     """Per height band: layer count, mean and min layer time in seconds (unrounded to 6 places), and ``resolved``.
     Estimate: from each layer's moves. M73: from the marks at the band's edges; no min; a band under
@@ -172,11 +184,13 @@ def bands(model: GCodeModel, source: str, seconds: List[float], band_mm: float) 
     last = model.m73_marks[-1][1] if model.m73_marks else None
     out = []
     for key, idx in sorted(_groups(model, band_mm).items()):
-        rec = {"z_from": round(key * band_mm, 3), "z_to": round((key + 1) * band_mm, 3), "layers": len(idx)}
+        rec = {"z_from": round(key * band_mm, 9), "z_to": round((key + 1) * band_mm, 9), "layers": len(idx)}
         if source == "m73":
-            a = starts[idx[0]]
-            b = starts[idx[-1] + 1] if idx[-1] + 1 < len(starts) else last
-            dur = None if a is None or b is None else a - b
+            dur: Optional[float] = 0.0
+            for run in _runs(idx):                  # a band can hold several runs (z went back down): each from its own marks
+                a = starts[run[0]]
+                b = starts[run[-1] + 1] if run[-1] + 1 < len(starts) else last
+                dur = None if dur is None or a is None or b is None else dur + (a - b)
             ok = dur is not None and dur >= M73_MIN_STEPS * 60
             rec.update(mean_s=round(dur / len(idx), 6) if ok else None, min_s=None, resolved=ok)
         else:
@@ -192,7 +206,7 @@ def table(model: GCodeModel, source: str = "auto", band_mm: Optional[float] = No
     width = band_mm if band_mm else default_band_mm(top_z(model))
     src = lt["source"]
     total = m73_total(model) if src == "m73" else sum(lt["seconds"])
-    return {"source": src, "note": lt["note"], "band_mm": round(width, 3), "total_s": round(total, 1),
+    return {"source": src, "note": lt["note"], "band_mm": round(width, 9), "total_s": round(total, 1),
             "bands": bands(model, src, lt["seconds"], width) if src else []}
 
 
@@ -204,7 +218,7 @@ def render_text(rec: Dict) -> List[str]:
     """The layer-time table of a summary as lines."""
     if not rec["source"]:
         return [f"  layer time: unavailable ({rec['note']})"]
-    lines = [f"  layer time by {rec['band_mm']} mm band (source: {rec['source']})", f"      note: {rec['note']}",
+    lines = [f"  layer time by {rec['band_mm']:g} mm band (source: {rec['source']})", f"      note: {rec['note']}",
              "      z from    z to  layers   mean s    min s"]
     for b in rec["bands"]:
         mn = "-" if b["min_s"] is None else _clock(b["min_s"])
