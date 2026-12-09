@@ -1141,3 +1141,30 @@ def test_the_plate_case_counts_a_render_made_by_session_iterate():
     pats = [re.compile(p) for p in case["commands_any"]]
     assert any(p.search("maceff_agentcad session iterate mechanical_designs/plate plate.py") for p in pats)
     assert any(p.search("maceff_agentcad render plate.py") for p in pats)
+
+
+# --- review of 91124f5: lookups as arguments, variables that name a command, command's option forms, speed ---
+
+@pytest.mark.parametrize("cmd", ["ls -l $(which maceff_agentcad)", "which maceff_agentcad | xargs ls -l",
+                                 "file $(which maceff_agentcad)", "realpath $(which maceff_agentcad)",
+                                 "X=$(which maceff_agentcad)", "PYTHONPATH=src/maceff_agentcad ls",
+                                 "git -c core.hooksPath=src/maceff_agentcad status", "command -pv maceff_agentcad",
+                                 "command -vp maceff_agentcad", "command -p -v maceff_agentcad",
+                                 "env command -v maceff_agentcad"])
+def test_a_lookup_used_as_a_path_and_ordinary_variables_are_no_call(cmd, tmp_path):
+    assert not _shipped_old_name(cmd, tmp_path), cmd
+
+
+@pytest.mark.parametrize("cmd", ["$(command -v maceff_agentcad) info", "$(which maceff_agentcad) session start p",
+                                 "command -v maceff_agentcad | sh", "which maceff_agentcad | bash",
+                                 "GIT_EDITOR=maceff_agentcad git commit", "git -c core.pager=maceff_agentcad log",
+                                 "command -p maceff_agentcad info"])
+def test_a_lookup_whose_output_is_run_and_variables_that_name_a_command_are_calls(cmd, tmp_path):
+    assert _shipped_old_name(cmd, tmp_path), cmd
+
+
+def test_the_check_is_linear_in_the_length_of_the_command():
+    start = time.time()
+    for n in (1000, 2000, 8000):
+        acceptance.calls_old_name(("$(which " * (n // 8))[:n])
+    assert time.time() - start < 0.5, "the lookup rules must not backtrack"
