@@ -178,7 +178,9 @@ def cmd_stage(args):
     except BaseException as e:                      # any failure: the operator's copy goes back
         for p, k in kept:
             try:
-                if not p.exists():
+                if p.is_symlink() and p.exists():
+                    k.unlink()                      # a link was never moved: the copy of its edited bytes goes
+                elif not p.exists():
                     k.rename(p)
             except OSError as back:
                 print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name}",
@@ -189,6 +191,11 @@ def cmd_stage(args):
     for p, k in kept:
         print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
               f"and the staged project is written fresh")
+    for path, final, kind in stamp.leftovers(out_dir, [f"{job.name}.3mf", f"{job.name}.placement.json",
+                                                         f"{job.name}.stamp.json"]):
+        what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
+                else f"an unfinished new copy of {final}; safe to delete")
+        print(f"  note: leftover from an interrupted stage: {path.name} ({what})")
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:

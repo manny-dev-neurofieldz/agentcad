@@ -294,3 +294,50 @@ def test_an_untouched_project_that_is_a_link_stays_a_link_and_its_target_is_upda
     assert (real / "asm.3mf").read_bytes() != old and (out / "asm.3mf").read_bytes() == (real / "asm.3mf").read_bytes()
     assert stampmod.changed_notice(out / "asm.3mf") is None
     assert not [q for q in list(out.iterdir()) + list(real.iterdir()) if q.name.endswith((".tmp", ".prev"))]
+
+
+# --- follow-ups, round 1 ----------------------------------------------------------------------------------
+
+def test_an_edited_project_that_is_a_link_stays_a_link_and_the_edited_bytes_are_kept_as_a_copy(
+        tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
+    (out / "asm.3mf").symlink_to(real / "asm.3mf")
+    resave_as_prusaslicer(real / "asm.3mf")
+    edited = (real / "asm.3mf").read_bytes()
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert (out / "asm.3mf").is_symlink(), "the link is still a link"
+    kept = list(out.glob("asm.edited-*.3mf"))
+    assert len(kept) == 1 and not kept[0].is_symlink() and kept[0].read_bytes() == edited
+    assert (real / "asm.3mf").read_bytes() != edited, "the target holds the fresh project"
+    assert stampmod.changed_notice(out / "asm.3mf") is None and f"kept as {kept[0].name}" in text
+
+
+def test_an_in_place_rewrite_that_stops_part_way_says_which_files_are_new_and_which_old(tmp_path):
+    (tmp_path / "a").write_text("old a")
+    (tmp_path / "b").write_text("old b")
+    (tmp_path / "c").write_text("old c")
+    for n in "abc":
+        (tmp_path / f"src_{n}").write_text(f"new {n}")
+    (tmp_path / "b").chmod(0o444)
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    with pytest.raises(OSError) as e:
+        stampmod.install_in_place([(tmp_path / f"src_{n}", tmp_path / n) for n in "abc"])
+    msg = str(e.value.strerror)
+    assert "Permission denied" in msg and "already rewritten: a" in msg and "still old: b, c" in msg, msg
+
+
+def test_a_leftover_of_an_interrupted_stage_is_named_on_the_next_run_and_left_alone(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    left = out / ".asm.3mf.99999999.abcdef0123.prev"          # a pid that is not running
+    left.write_text("earlier copy")
+    mine = out / ".asm.3mf.notmypattern.prev"
+    mine.write_text("someone else's")
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert f"note: leftover from an interrupted stage: {left.name}" in text and "earlier copy of asm.3mf" in text, text
+    assert mine.name not in text and left.read_text() == "earlier copy" and mine.exists()

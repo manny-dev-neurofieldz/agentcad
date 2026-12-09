@@ -7,6 +7,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -134,8 +135,38 @@ def install(pairs) -> None:
 def install_in_place(pairs) -> None:
     """For a folder that cannot take new names: copy each (source, final) over the existing final file, in
     order (the stamp last), as stage always did. Not atomic: a failure part-way leaves the files written so far."""
-    for src, final in pairs:
-        shutil.copyfile(src, final)
+    done = []
+    for i, (src, final) in enumerate(pairs):
+        try:
+            shutil.copyfile(src, final)
+        except OSError as e:
+            left = [Path(f).name for _, f in pairs[i:]]
+            raise OSError(e.errno, f"{e.strerror or e}; the in-place rewrite stopped at {Path(final).name}: "
+                                   f"already rewritten: {', '.join(done) or 'none'}; still old: {', '.join(left)}"
+                          ) from None
+        done.append(Path(final).name)
+
+
+_LEFTOVER = re.compile(r"^\.(?P<final>.+)\.(?P<pid>\d+)\.[0-9a-f]{10}\.(?P<kind>tmp|prev)$")
+
+
+def leftovers(folder: Union[str, Path], finals) -> list:
+    """Hidden files an earlier stage left in ``folder`` for these final names (it was killed between making
+    them and cleaning up), as (path, final name, kind); files of a run that is still alive are not listed."""
+    found = []
+    for p in sorted(Path(folder).glob(".*")):
+        m = _LEFTOVER.match(p.name)
+        if not m or m.group("final") not in finals:
+            continue
+        try:
+            os.kill(int(m.group("pid")), 0)
+            continue                                # that process is running: its files are in use
+        except ProcessLookupError:
+            pass
+        except OSError:
+            continue
+        found.append((p, m.group("final"), m.group("kind")))
+    return found
 
 
 def load(project: Union[str, Path]) -> Optional[dict]:
@@ -179,5 +210,8 @@ def keep_edited(project: Union[str, Path]) -> Optional[Path]:
     while kept.exists():
         n += 1
         kept = project.with_name(f"{project.stem}.edited-{tag}-{n}{project.suffix}")
-    project.rename(kept)
+    if project.is_symlink():                        # a link stays a link: the edited bytes are copied, and the fresh
+        shutil.copyfile(project, kept)              # project is written through the link to its target
+    else:
+        project.rename(kept)
     return kept
