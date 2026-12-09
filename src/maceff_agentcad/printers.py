@@ -9,7 +9,11 @@ config folder, ``$XDG_CONFIG_HOME/maceff-agentcad`` or ``~/.config/maceff-agentc
 every printer says where it was defined. A slicer's printer configuration (``bed_shape``,
 ``max_print_height``, ``nozzle_diameter``, as a sliced file carries it) describes a printer too.
 
-Each table holds ``label``, ``process``, ``build_volume = [x, y, z]`` and, for FDM, ``nozzle_mm``.
+Each table holds ``label``, ``process``, ``build_volume = [x, y, z]`` and, for FDM, ``nozzle_mm``. Three optional
+keys say what the printer's firmware will be told about: ``nozzle_hardened`` and ``nozzle_high_flow`` (true or
+false; left out means unknown, and a check that needs them says "not checked") and ``model`` (the model name
+the slicer writes into its ``M862.3`` line, such as ``MK4``; a file's model may add letters, so ``MK4IS``
+matches ``MK4``).
 """
 
 import os
@@ -33,6 +37,19 @@ class Printer:
     nozzle_mm: Optional[float] = None
     source: str = "built in"
     bed_origin: Tuple[float, float] = (0.0, 0.0)    # the bed's lowest x and y: a slicer may put (0, 0) mid-bed
+    nozzle_hardened: Optional[bool] = None          # None: unknown (a check that needs it says it was not checked)
+    nozzle_high_flow: Optional[bool] = None         # None: unknown
+    model: Optional[str] = None                     # the model name a sliced file's M862.3 line carries, e.g. "MK4"
+
+    def matches_model(self, code: str) -> bool:
+        """Whether a model code a file carries (``M862.3``, or the slicer's ``printer_model``) is this printer's:
+        the registry's ``model`` or, without one, the printer's name (for choosing a printer only; a verdict needs
+        ``model``), compared without case, spaces or hyphens. The file's code may add letters (``MK4IS`` and
+        ``MK4S`` for ``MK4``) but not digits or dots (not ``MK40``, and ``MK3`` is not ``MK3.5``)."""
+        import re
+        norm = lambda t: re.sub(r"[\s\-_]+", "", t or "").upper()
+        mine, theirs = norm(self.model or self.name), norm(code)
+        return bool(mine) and bool(theirs) and re.fullmatch(re.escape(mine) + "[A-Z]*", theirs) is not None
 
     def bed_centre(self) -> Tuple[float, float]:
         """The middle of the bed, in the frame parts are placed in."""
@@ -58,12 +75,13 @@ class Printer:
     def to_dict(self) -> Dict[str, Any]:
         return {"name": self.name, "label": self.label, "process": self.process,
                 "build_volume": list(self.build_volume), "bed_origin": list(self.bed_origin),
-                "nozzle_mm": self.nozzle_mm, "source": self.source,
+                "nozzle_mm": self.nozzle_mm, "nozzle_hardened": self.nozzle_hardened,
+                "nozzle_high_flow": self.nozzle_high_flow, "model": self.model, "source": self.source,
                 "defaults": self.defaults()}
 
 
 BUILT_IN: Dict[str, Printer] = {
-    "mk4": Printer("mk4", "Original Prusa MK4", "fdm", (250.0, 210.0, 220.0), 0.4),
+    "mk4": Printer("mk4", "Original Prusa MK4", "fdm", (250.0, 210.0, 220.0), 0.4, model="MK4"),
     "form3": Printer("form3", "Formlabs Form 3", "resin", (145.0, 145.0, 185.0)),
 }
 
@@ -96,8 +114,14 @@ def from_table(name: str, table: Mapping[str, Any], source: str) -> Printer:
     except (KeyError, TypeError, ValueError):
         raise ValueError(f"printer {name} ({source}): build_volume must be three numbers [x, y, z]")
     nozzle = table.get("nozzle_mm")
+    flags = {}
+    for key in ("nozzle_hardened", "nozzle_high_flow"):
+        if table.get(key) is not None and not isinstance(table[key], bool):
+            raise ValueError(f"printer {name} ({source}): {key} must be true or false, not {table[key]!r}")
+        flags[key] = table.get(key)
+    model = table.get("model")
     return Printer(name, str(table.get("label", name)), process, (x, y, z),
-                   float(nozzle) if nozzle is not None else None, source)
+                   float(nozzle) if nozzle is not None else None, source, model=str(model) if model else None, **flags)
 
 
 def _read_tables(path: Path) -> Dict[str, Dict[str, Any]]:

@@ -13,6 +13,7 @@ The sliced file is the last artifact before plastic and the only one that record
 
 - What a sliced file is before it prints (its time, filament, layers, settings): `maceff_agentcad gcode summary`, for binary or plain G-code; `maceff_agentcad gcode info` for the header, blocks and metadata of a binary `.bgcode` only.
 - Whether the slicer used the settings the project asked for: `maceff_agentcad gcode check FILE --project PROJECT` (or `--intent` a TOML file).
+- Whether the printer will accept the file (its nozzle, model, hardened-nozzle and high-flow checks, which Prusa firmware makes from the `M862` lines): `maceff_agentcad gcode check FILE` reads them with no intent at all (section 13); `--printer NAME` picks the registry printer to compare with.
 - Where supports touch the part: `maceff_agentcad gcode supports`; the toolpaths as a page: `maceff_agentcad gcode view`.
 - Two slices of one part side by side: `maceff_agentcad gcode compare A B`.
 - A file on a printer: fetch it first (`maceff-agentcad-printer-hosts`).
@@ -73,6 +74,13 @@ The sliced file is the last artifact before plastic and the only one that record
 
 **12 Evolution and Feedback**
 - How does this policy change?
+
+**13 The Printer's Own Checks**
+- Which lines of a sliced file does the printer check, and what does each carry?
+- Which printer is the file compared with, and how is that chosen?
+- Which materials read as abrasive, and what is said of a line that does not read?
+- What is an error, what a warning, and what is "not checked"?
+- How is an abrasive-filament flag compared with the material?
 
 === CEP_NAV_BOUNDARY ===
 
@@ -176,6 +184,7 @@ layers                         70      70        0
 
 - A plain G-code file may be gzipped: `maceff_agentcad gcode summary FILE` unpacks it by its first bytes, and refuses one that starts like gzip and does not unpack.
 - Without an intent there is no verdict: `maceff_agentcad gcode check FILE` lists the file's key settings and says no intent was declared; `--project` or `--intent` gives it one, and an intent file that cannot be read is refused by its flag.
+- The printer's checks need a printer to compare with: `maceff_agentcad gcode check FILE --printer NAME` names one, and without it the check says "no printer to compare with" when the intent names none and the file's model matches no registry printer (section 13).
 - Supports are found only where the slicer labelled them: `maceff_agentcad gcode supports FILE` names the contact distance it used.
 
 ## 10 Integration with Other Policies
@@ -197,3 +206,49 @@ layers                         70      70        0
 ## 12 Evolution and Feedback
 
 This policy ships with maceff-agentcad and changes with the commands it governs; a change to a gcode command's behaviour updates this policy in the same pull request.
+
+## 13 The Printer's Own Checks
+
+A Prusa printer reads a few lines near the start of the G-code and warns before it heats, at the printer. `maceff_agentcad gcode check` reads the same lines first, from plain or binary files, and says what the printer will say:
+
+- `M862.1 P0.4 A1 F0`: the nozzle diameter (`P`), whether the filament is abrasive and needs a hardened nozzle (`A`), whether the nozzle is a high-flow one (`F`). Older files lack `A` and `F`.
+- `M862.3 P "MK4"`: the printer model.
+- `M862.5` (the G-code level) and `M862.6` (a firmware feature the file needs, one line each) are read but not compared.
+
+The file is compared with a registry printer (`maceff-agentcad-printers`). The printer is, in order: the one named by `--printer`; the intent file's own `[print] printer_profile` (a printer's label or name; the default profile a project carries without saying so does not count); the printer whose model matches the file's `M862.3` model (or `printer_model`), the one whose nozzle also matches when several do. The line `printer: NAME (where defined), why` says which was used. When none can be, the check says `no printer to compare with` and compares nothing; a resin printer has no `M862` lines to compare.
+
+Each comparison names both sides: `the G-code's M862.1 line` for what the file says and `the printer registry (NAME, where defined)` for what the registry says.
+
+- Nozzle diameter and model: a difference is an error (the printer would refuse the file), a match is ok. The model is compared only when the registry printer sets `model`; without it the check prints `not checked: model` (the printer's name still serves to choose it). A file's code may add letters to the registry's (`MK4IS` and `MK4S` match `MK4`) but not digits or dots (`MK3.5` is not `MK3`). Whether the firmware accepts the same variants is not known here.
+- High flow (`F`, else the slicer's `nozzle_high_flow`) and hardened nozzle (`A1`): compared with the registry's `nozzle_high_flow` and `nozzle_hardened`. A difference, or `A1` on a printer whose nozzle is registered as not hardened, is an error. The registry fields default to unknown (the built-in MK4 does not claim either), and unknown is not a verdict: the check prints `not checked: hardened nozzle` and goes on. Set the fields in a `[printers.NAME]` table to turn the notes into checks.
+- The abrasive flag against the material: the flag (`A`, else the slicer's `filament_abrasive`; a list for several extruders reads as true when any item is 1, and the finding names the extruder) is compared with the intended `[print] material`, whether or not the target maps it to a setting. `A1` for a material that is not abrasive (ASA, TPU, PLA) is a warning naming the flag, the slicer's key and the material: the printer will warn about the nozzle for a filament that does not need one, and a wrong flag is usually a filament profile left from another spool. `A0` for an abrasive material (`PETG-CF15`, `PA6-GF30`) is a warning too, since the printer will not warn. `A` and `filament_abrasive` disagreeing is a warning of its own. A project that states no material, or a file that states neither flag, gets a note, not a verdict.
+- Which materials read as abrasive: the name is split into words and numbers, and these words count: `cf` and `gf` (also `cfk`, `gfrp`, ... and joined to digits or after a hyphen, as in `PETG-CF15`, `PA11CF`), `carbon`, `abrasive`, `kevlar`, `aramid`, `glass` followed by `fiber`, `fibre`, `filled` or `reinforced` (a bare `glass` is a colour), and the metal and mineral fills `steel`, `bronze`, `brass`, `copper`, `metal`, `marble`, `stone`, `ceramic`, `glow`, `mineral`. A word after `non`, `not`, `no` or before `free` does not count (`non-abrasive PLA`, `carbon-free`). Whole words only: `Polycarbonate` is not a carbon fill. Fills not in the list (wood, silk, other pigments) read as not abrasive, so a mismatch there is not reported.
+- A line that does not read is told, never dropped: `M862.1P0.4A1`, lower case, indented, line-numbered (`N12`) and checksummed (`*57`) lines read; a known line with no numeric nozzle, no `P`, a flag that is not 0 or 1, or stray text gives `printer checks: not read: LINE: why`. Two lines of one kind that disagree (`M862.1 P0.4` then `M862.1 P0.6`) are told, and the last wins; a per-tool `T` word is not read as a tool.
+- Which printer is used when several match: the one whose nozzle also matches, then the first in registry order, and the `printer:` line names the others (`also matches mk4b; name one with --printer`). An intent whose `printer_profile` names no registry printer (a slicer profile name such as `Original Prusa MK4 Input Shaper 0.4 nozzle` is usual) says so and falls back to the file's model. A broken `printers.toml` is named, with its error, in a `not checked` note.
+
+A real slice of a 6 mm cube made for a 0.6 mm nozzle, checked against the MK4 the registry knows (0.4 mm):
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode check fixtures/golden_pair/cube_nozzle06.gcode.gz
+# exit 1
+printer: mk4 (built in), the file's model MK4
+ERROR: nozzle: the G-code's M862.1 line says 0.6 mm; as the printer registry (mk4, built in) says, the nozzle is 0.4 mm. The printer will refuse the file at start. Fix: slice with the printer profile of the installed nozzle, or correct nozzle_mm in the registry if the nozzle was changed.
+ok: model: the G-code's M862.3 line says MK4, as the printer registry (mk4, built in) says.
+```
+
+The error is the one the printer would raise, found before the file is sent. Next: re-slice with the installed nozzle's profile, or, if the nozzle was changed, correct `nozzle_mm` in the project's `[printers.mk4]` table.
+
+The golden peg was sliced for an abrasive-flagged filament profile while its intent says ASA:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad gcode check fixtures/golden_pair/peg.bgcode --intent fixtures/golden_pair/peg_intent.toml
+# exit 1
+printer: mk4 (built in), the file's model MK4
+not checked: hardened nozzle
+warning: abrasive filament: M862.1 A1 (filament_abrasive = 1 in its configuration) marks the filament abrasive; [print] material says ASA, which is not abrasive.
+```
+
+Next: look at the filament profile's `filament_abrasive` setting and re-slice; to turn the `not checked` into a verdict, declare `nozzle_hardened` for the printer (`maceff-agentcad-printers`, section 3).
+
