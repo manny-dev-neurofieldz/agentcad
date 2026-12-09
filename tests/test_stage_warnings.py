@@ -14,14 +14,14 @@ from tests.test_prusaslicer_target import private_config_folder  # noqa: F401
 from tests.test_qc import FakeBoxEngine
 
 
-def tilted_plate(tmp_path, monkeypatch, capsys, parts):
+def tilted_plate(tmp_path, monkeypatch, capsys, parts, name="asm"):
     """A finalized assembly of 20 x 10 x 40 box parts, each (name, tilt_deg, [qc.limits] overhang or None). A
     box tilted by t degrees about y has a bottom face turned down 90 - t degrees from vertical."""
     monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
-    parent = tmp_path / "designs" / "asm"
+    parent = tmp_path / "designs" / name
     parent.mkdir(parents=True)
     (parent / "maceff-agentcad.toml").write_text(
-        f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n[output]\nbase_dir = "{tmp_path}"\n'
+        f'[project]\nname = "{name}"\nengine = "fake"\nparts = ["parts/*"]\n[output]\nbase_dir = "{tmp_path}"\n'
         'sub_dir = "designs"\n' + SMALL_PRINTER + '[qc]\nprinter = "synth"\n')
     for name, tilt, limit in parts:
         folder = parent / "parts" / name

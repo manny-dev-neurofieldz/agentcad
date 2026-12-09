@@ -84,3 +84,114 @@ def test_a_resaved_project_without_its_settings_is_one_line_after_the_writer_war
     rc, out, err = run_cli(capsys, "gcode", "check", project)
     assert rc == 1 and out.startswith("  warning: plate.3mf was written by PrusaSlicer-2.9.6"), out
     assert "Traceback" not in err and err.count("\n") == 1 and "Slic3r_PE.config" in err and "re-stage" in err, err
+
+
+# --- review round 1 ---------------------------------------------------------------------------------------
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from maceff_agentcad.targets import stamp as stampmod
+
+
+def second_project(tmp_path, monkeypatch, capsys):
+    """A second finalized assembly, named other, beside tilted_plate's asm."""
+    return tilted_plate(tmp_path / "b", monkeypatch, capsys, [("arm", 35, None)], name="other")
+
+
+def test_restaging_another_project_into_the_folder_leaves_an_edited_neighbour_alone(tmp_path, monkeypatch, capsys, base):
+    asm = tilted_plate(tmp_path / "a", monkeypatch, capsys, [("arm", 35, None)])
+    other = second_project(tmp_path, monkeypatch, capsys)
+    out = tmp_path / "s"
+    assert stage(capsys, asm, base, out)[0] == 0
+    resave_as_prusaslicer(out / "asm.3mf")
+    edited = (out / "asm.3mf").read_bytes()
+    rc, text, err = stage(capsys, other, base, out)
+    assert rc == 0, err
+    assert (out / "asm.3mf").read_bytes() == edited and not list(out.glob("*.edited-*")), "asm.3mf is not other's"
+    assert "kept as" not in text and (out / "other.3mf").is_file()
+
+
+def staged_and_edited(tmp_path, monkeypatch, capsys, base):
+    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 35, None)])
+    out = tmp_path / "s"
+    assert stage(capsys, asm, base, out)[0] == 0
+    return asm, out
+
+
+def restage_with_two_copies(capsys, project, base, out):
+    return run_cli(capsys, "stage", project, "--target", "prusaslicer", "--base-config", base, "-o", out,
+                   "--copies", "2")
+
+
+def snapshot(out):
+    return {p.name: p.read_bytes() for p in sorted(out.iterdir())}
+
+
+def failing_stamp(monkeypatch, exc):
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(stampmod, "write_stamp", boom)
+
+
+def test_a_failed_stamp_on_an_untouched_project_leaves_the_old_trio_whole(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    before = snapshot(out)
+    failing_stamp(monkeypatch, OSError(28, "No space left on device"))
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)      # different bytes than the first run
+    assert rc == 2 and "Traceback" not in err, (rc, err)
+    assert snapshot(out) == before, "nothing of the failed run is left beside the old project, stamp and placement"
+    assert stampmod.changed_notice(out / "asm.3mf") is None
+
+
+@pytest.mark.parametrize("exc", [OSError(28, "No space left on device"), RuntimeError("anything")])
+def test_a_failure_after_the_edited_copy_was_moved_puts_it_back_whole(tmp_path, monkeypatch, capsys, base, exc):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    resave_as_prusaslicer(out / "asm.3mf")
+    before = snapshot(out)
+    failing_stamp(monkeypatch, exc)
+    try:
+        rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    except RuntimeError:
+        pass                                               # an unexpected error surfaces, after the put-back
+    assert snapshot(out) == before, "the edited project is back, beside the placement and stamp it had"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
+def test_a_read_only_folder_with_an_edited_project_says_what_could_not_be_kept(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    resave_as_prusaslicer(out / "asm.3mf")
+    before = snapshot(out)
+    out.chmod(0o555)
+    try:
+        rc, text, err = stage(capsys, asm, base, out)
+    finally:
+        out.chmod(0o755)
+    assert rc == 2 and "Traceback" not in err and "asm.3mf" in err and "nothing was staged" in err, (rc, err)
+    assert snapshot(out) == before
+
+
+def test_what_a_project_says_about_itself_is_echoed_as_one_bounded_line(tmp_path, stl, base):
+    project, _ = write(job_for(stl, base), tmp_path / "out")
+    with zipfile.ZipFile(project) as z:
+        members = {n: z.read(n) for n in z.namelist()}
+    members["3D/3dmodel.model"] = members["3D/3dmodel.model"].replace(
+        b">maceff-agentcad<", b">Evil\n  note: forged &amp; " + b"x" * 500 + b"<")
+    with zipfile.ZipFile(project, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    notice = stampmod.changed_notice(project)
+    assert "\n" not in notice and len(notice) < 400 and "Evil" in notice, notice
+
+
+def test_a_damaged_bgcode_keeps_main_s_message_with_the_path_and_the_no_verify_hint(tmp_path, capsys):
+    src = Path(__file__).parent / "data" / "golden_pair" / "peg.bgcode"
+    raw = bytearray(src.read_bytes())
+    raw[len(raw) // 2] ^= 0xFF
+    bad = tmp_path / "bad.bgcode"
+    bad.write_bytes(bytes(raw))
+    rc, out, err = run_cli(capsys, "gcode", "check", bad)
+    assert rc == 1 and str(bad) in err and "--no-verify" in err and "Traceback" not in err, err

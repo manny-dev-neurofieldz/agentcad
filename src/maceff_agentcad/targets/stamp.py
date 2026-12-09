@@ -5,6 +5,7 @@ from elsewhere) is never reported on."""
 
 import hashlib
 import json
+import os
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,16 +46,63 @@ def _utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def write_stamp(project: Union[str, Path], version: str, placement: Optional[Union[str, Path]] = None) -> Path:
-    """Record what stage just wrote: the writer, the UTC time, the md5 of the project and its application."""
+def clean(text: object, limit: int = 80) -> str:
+    """Text read from a file, made safe to echo: printable ASCII on one line, at most ``limit`` characters."""
+    out = "".join(c if " " <= c <= "~" else "?" for c in " ".join(str(text).split()))
+    return out if len(out) <= limit else out[:limit - 3] + "..."
+
+
+def write_stamp(project: Union[str, Path], version: str, placement: Optional[Union[str, Path]] = None,
+                dest: Optional[Union[str, Path]] = None, name: Optional[str] = None) -> Path:
+    """Record what stage just wrote: the writer, the UTC time, the md5 of the project and its application.
+    ``dest`` and ``name`` write the stamp of a project that is about to be renamed (under a temporary name now,
+    ``name`` once installed); by default the stamp sits beside the project."""
     project = Path(project)
+    final = Path(name) if name else project
     data = {"writer": f"{WRITER} {version}", "written_utc": _utc(datetime.now(timezone.utc).timestamp()),
-            "project": project.name, "md5": md5_of(project), "application": application_of(project)}
+            "project": final.name, "md5": md5_of(project), "application": application_of(project)}
     if placement is not None:
         data["placement"] = Path(placement).name
-    path = stamp_path(project)
+    path = Path(dest) if dest else stamp_path(project)
     path.write_text(json.dumps(data, indent=1) + "\n")
     return path
+
+
+def discard(paths) -> None:
+    """Remove temporary files, whatever state their folder is in."""
+    for p in paths:
+        try:
+            Path(p).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def install(pairs) -> None:
+    """Rename each (temporary, final) pair into place, in order, as one step: what was there before is held
+    aside and put back if any rename fails, and the temporary files of a failed run are removed."""
+    held = []                                       # (final, hold) for files that were there
+    placed = []
+    try:
+        for tmp, final in pairs:
+            if Path(final).exists():
+                hold = Path(final).with_name(Path(final).name + ".prev")
+                os.replace(final, hold)
+                held.append((Path(final), hold))
+            os.replace(tmp, final)
+            placed.append(Path(final))
+    except BaseException:
+        for final in placed:
+            if final not in [f for f, _ in held]:
+                final.unlink(missing_ok=True)
+        for final, hold in held:
+            try:
+                os.replace(hold, final)
+            except OSError:
+                pass
+        discard([tmp for tmp, _ in pairs])
+        raise
+    for _, hold in held:
+        hold.unlink(missing_ok=True)
 
 
 def load(project: Union[str, Path]) -> Optional[dict]:
@@ -79,9 +127,10 @@ def changed_notice(project: Union[str, Path]) -> Optional[str]:
         mtime = _utc(project.stat().st_mtime)
     except OSError:
         return None
-    app = application_of(project) or "an unknown application"
-    return (f"{project.name} was written by {app} at {mtime}, not by {stamped.get('writer', WRITER)}'s stage at "
-            f"{stamped.get('written_utc', 'an unknown time')}; its settings and placement may no longer be "
+    app = clean(application_of(project) or "an unknown application")
+    return (f"{clean(project.name)} was written by {app} at {mtime}, not by "
+            f"{clean(stamped.get('writer', WRITER))}'s stage at "
+            f"{clean(stamped.get('written_utc', 'an unknown time'), 30)}; its settings and placement may no longer be "
             f"what stage wrote")
 
 

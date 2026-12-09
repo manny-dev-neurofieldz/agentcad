@@ -164,14 +164,28 @@ def cmd_stage(args):
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
     from maceff_agentcad.targets import stamp
-    kept = [(p, stamp.keep_edited(p)) for p in sorted(out_dir.glob("*.3mf"))] if out_dir.is_dir() else []
-    kept = [(p, k) for p, k in kept if k is not None]
+    kept = []                                       # only this job's own project is ever moved aside
+    mine = out_dir / f"{job.name}.3mf"
+    try:
+        moved = stamp.keep_edited(mine) if mine.is_file() else None
+    except OSError as e:
+        return _refuse(f"{mine.name} was changed since stage wrote it and could not be kept aside in "
+                       f"{out_dir}: {e.strerror or e}; nothing was staged, and {mine.name} is untouched")
+    if moved is not None:
+        kept.append((mine, moved))
     try:
         written = target.write_job(job, out_dir)
-    except targets.TargetError as e:
-        for p, k in kept:                           # nothing was staged: the operator's copy goes back
-            k.rename(p)
-        return _refuse(e)
+    except BaseException as e:                      # any failure: the operator's copy goes back
+        for p, k in kept:
+            try:
+                if not p.exists():
+                    k.rename(p)
+            except OSError as back:
+                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name}",
+                      file=sys.stderr)
+        if isinstance(e, targets.TargetError):
+            return _refuse(e)
+        raise
     for p, k in kept:
         print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
               f"and the staged project is written fresh")
@@ -209,10 +223,6 @@ def _slice_and_read(target, written, out_dir, cfg):
 
     project = next((Path(p) for p in written if Path(p).suffix == ".3mf"), Path(written[0]))
     sidecar = next((Path(p) for p in written if str(p).endswith(".placement.json")), None)
-    from maceff_agentcad.targets import stamp
-    changed = stamp.changed_notice(project)
-    if changed:
-        print(f"  warning: {changed}")
     try:
         sliced = target.slice(project, out_dir)
     except targets.TargetError as e:

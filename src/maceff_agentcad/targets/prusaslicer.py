@@ -428,15 +428,22 @@ class PrusaSlicerTarget(OutputTarget):
         insts = generic.instances(job, meshes)
         check_bed(insts, meshes, bed_of(resolved.settings))
         out_dir = Path(out_dir)
+        written = out_dir / f"{job.name}.3mf"
         sidecar = out_dir / f"{job.name}.placement.json"
+        stamped = stamp.stamp_path(written)
+        tmps = [p.with_name(p.name + ".tmp") for p in (written, sidecar, stamped)]
         try:
-            written = project.write_project(out_dir / f"{job.name}.3mf", job, insts, meshes, resolved.settings,
-                                            resolved.objects)
-            sidecar.write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
+            project.write_project(tmps[0], job, insts, meshes, resolved.settings, resolved.objects)
+            tmps[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
             from maceff_agentcad import __version__
-            stamp.write_stamp(written, __version__, sidecar)
+            stamp.write_stamp(tmps[0], __version__, sidecar, dest=tmps[2], name=written.name)
+            stamp.install(list(zip(tmps, (written, sidecar, stamped))))      # the stamp last
         except OSError as e:
+            stamp.discard(tmps)
             raise TargetError(f"cannot write the project to {out_dir}: {e.strerror or e}") from None
+        except BaseException:
+            stamp.discard(tmps)
+            raise
         return Written([written, sidecar],
                        [f"base configuration: {base_path.name} ({len(base)} settings)",
                         f"stamped: {stamp.stamp_path(written).name} (writer, time and md5 of the project)"]
