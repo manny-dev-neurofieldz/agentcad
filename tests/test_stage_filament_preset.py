@@ -82,8 +82,9 @@ def test_a_key_the_preset_leaves_to_the_slicer_default_is_judged_against_that_de
                                             defaults=defaults) == ([], [])
 
 
-def test_without_the_slicer_defaults_a_default_key_is_left_unjudged():
-    assert stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle()) == ([], [])
+def test_without_the_slicer_defaults_a_default_key_is_left_unjudged_and_said():
+    warnings, notes = stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle())
+    assert warnings == [] and len(notes) == 1 and "1 filament key(s)" in notes[0] and "not judged" in notes[0]
 
 
 def test_keys_the_slicer_was_seeded_with_to_find_its_defaults_are_not_judged_against_them():
@@ -122,3 +123,47 @@ def test_no_bundle_and_no_slicer_is_quiet(tmp_path, monkeypatch, capsys, base):
     rc, out, err = stage(capsys, project, base, tmp_path / "s")
     assert rc == 0, err
     assert "--bundle" not in out + err and "filament settings" not in out + err
+
+
+def test_a_semicolon_list_of_the_same_filament_compares_each_value():
+    same = base_for(filament_settings_id='"Test PLA";"Test PLA"', filament_type="PLA;PLA")
+    assert stagecheck.filament_preset_drift(same, bundle()) == ([], [])
+
+
+def _staged(tmp_path, monkeypatch, capsys, base, extra):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.setenv(presets.PROFILES_ENV, str(DATA / "TestVendor.ini"))
+    Path(base).write_text(Path(base).read_text() + extra)
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    return stage(capsys, project, base, tmp_path / "s")
+
+
+def test_with_no_slicer_the_shipped_defaults_judge_what_the_preset_leaves_unset(tmp_path, monkeypatch, capsys, base):
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    shipped = presets.shipped_filament_defaults()
+    assert shipped["defaults"]["filament_vendor"] == "(Unknown)"
+    rc, out, err = _staged(tmp_path, monkeypatch, capsys, base,
+                           '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n')
+    assert rc == 0, err
+    assert "filament_vendor = Maker" in out and f"PrusaSlicer {shipped['version']} default shipped" in out, out
+
+
+def test_a_slicer_of_the_shipped_version_is_not_asked_and_another_version_is(tmp_path, monkeypatch, capsys, base):
+    shipped = presets.shipped_filament_defaults()
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: "/fake/prusa-slicer")
+    monkeypatch.setattr(presets, "slicer_version", lambda program: shipped["version"])
+
+    def no_slice(program):
+        raise AssertionError("the shipped defaults serve this version: no cube slice")
+    monkeypatch.setattr(presets, "slicer_defaults", no_slice)
+    rc, out, err = _staged(tmp_path, monkeypatch, capsys, base,
+                           '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n')
+    assert rc == 0, err
+    assert "shipped" in out
+
+    asked = []
+    monkeypatch.setattr(presets, "slicer_version", lambda program: "9.9.9")
+    monkeypatch.setattr(presets, "slicer_defaults", lambda program: asked.append(program) or {"filament_vendor": "Other"})
+    rc, out, err = _staged(tmp_path / "again", monkeypatch, capsys, base, "")
+    assert rc == 0, err
+    assert asked == ["/fake/prusa-slicer"] and "the PrusaSlicer 9.9.9 default" in out and "Other" in out
