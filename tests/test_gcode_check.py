@@ -153,9 +153,9 @@ def _sliced(tmp_path, text=SLICED):
 
 def test_print_intent_is_checked_as_the_target_maps_it_and_native_tables_are_settings(tmp_path):
     (tmp_path / "job.toml").write_text(JOB)
-    intent, notes, conflicts = check.intent_for(tmp_path / "job.toml")
+    intent, notes, conflicts, sources = check.intent_for(tmp_path / "job.toml")
     assert "prusaslicer" not in intent                       # a target's table is not a setting of that name
-    by = {f.key: f for f in check.check(_sliced(tmp_path), intent, "job.toml [slice]")}
+    by = {f.key: f for f in check.check(_sliced(tmp_path), intent, "job.toml", sources)}
     assert by["layer_height"].severity == "ok" and by["fill_density"].severity == "ok"
     assert by["support_material"].severity == "ok" and by["brim_width"].severity == "ok"
     walls = by["perimeters"]
@@ -167,7 +167,7 @@ def test_print_intent_is_checked_as_the_target_maps_it_and_native_tables_are_set
 
 def test_a_native_value_overrides_the_mapped_one_and_the_conflict_is_reported(tmp_path):
     (tmp_path / "job.toml").write_text(JOB.replace("brim_width =", "layer_height = 0.2\nbrim_width ="))
-    intent, _, conflicts = check.intent_for(tmp_path / "job.toml")
+    intent, _, conflicts, _ = check.intent_for(tmp_path / "job.toml")
     assert intent["layer_height"] == 0.2
     assert conflicts == ["layer_height: [print] maps to '0.15', the native table says 0.2 (native kept)"]
     by = {f.key: f for f in check.check(_sliced(tmp_path), intent, "job.toml [slice]")}
@@ -217,3 +217,76 @@ def test_cli_reports_conflicts_and_unmapped_keys_and_refuses_an_unusable_print_v
     r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(tmp_path / "none.toml")],
                        capture_output=True, text=True)
     assert r.returncode == 0 and "no print or slice intent declared" in r.stdout
+
+
+# --- provenance: every intended value names the table that supplied it ------------------------------------------
+
+def _check_json(tmp_path, intent_text, gcode=SLICED):
+    g = tmp_path / "part.gcode"
+    g.write_text(gcode)
+    (tmp_path / "job.toml").write_text(intent_text)
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
+    r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(tmp_path / "job.toml"), "--json"],
+                       capture_output=True, text=True)
+    return {f["key"]: f for f in json.loads(r.stdout)}
+
+
+def test_a_print_only_intent_names_the_print_key_not_slice(tmp_path):
+    by = _check_json(tmp_path, '[print]\nlayer_height = 0.15\nwalls = 3\n')
+    assert by["layer_height"]["source"] == "job.toml [print] layer_height"
+    assert by["layer_height"]["sentence"] == "layer_height = 0.15, as job.toml [print] layer_height asks."
+    assert by["perimeters"]["source"] == "job.toml [print] walls -> perimeters"
+    assert "job.toml [print] walls -> perimeters asks for 3" in by["perimeters"]["sentence"]
+    assert all("[slice]" not in f["source"] for f in by.values())
+
+
+def test_a_target_table_only_intent_names_the_target_table(tmp_path):
+    by = _check_json(tmp_path, '[slice.prusaslicer]\nbrim_width = 3\n')
+    assert by["brim_width"]["source"] == "job.toml [slice.prusaslicer]"
+    assert by["brim_width"]["sentence"] == "brim_width = 3, as job.toml [slice.prusaslicer] asks."
+
+
+def test_each_of_three_tables_wins_for_its_own_key_and_the_winner_is_named(tmp_path):
+    text = ('[print]\nlayer_height = 0.2\nwalls = 2\nsupports = true\n'
+            '[slice]\nlayer_height = 0.15\nbrim_width = 3\n'
+            '[slice.prusaslicer]\nbrim_width = 5\nfill_density = "15%"\n')
+    by = _check_json(tmp_path, text)
+    assert by["perimeters"]["source"] == "job.toml [print] walls -> perimeters"       # only [print] states it
+    assert by["support_material"]["source"] == "job.toml [print] supports -> support_material"
+    assert by["layer_height"]["source"] == "job.toml [slice]"                         # [slice] over [print]
+    assert by["brim_width"]["source"] == "job.toml [slice.prusaslicer]"               # target table over [slice]
+    assert by["fill_density"]["source"] == "job.toml [slice.prusaslicer]"
+    assert by["layer_height"]["overridden"] == ["[print] layer_height"]              # the --json says what lost
+    assert by["brim_width"]["overridden"] == ["[slice]"] and by["perimeters"]["overridden"] == []
+    intent, _, _, sources = check.intent_for(tmp_path / "job.toml")
+    assert sources["layer_height"]["overridden"] == ["[print] layer_height"]
+    assert sources["brim_width"]["overridden"] == ["[slice]"]
+    assert sources["perimeters"]["overridden"] == []
+
+
+def test_a_table_that_states_the_same_value_did_not_lose(tmp_path):
+    """`overridden` names only the earlier tables whose value LOST: an equal value in two tables is no override
+    (and, as before, no conflict line)."""
+    text = ('[print]\nlayer_height = 0.2\n'
+            '[slice]\nlayer_height = 0.2\nbrim_width = 3\n'
+            '[slice.prusaslicer]\nbrim_width = 3.0\n')
+    by = _check_json(tmp_path, text)
+    assert by["layer_height"]["source"] == "job.toml [slice]"
+    assert by["layer_height"]["overridden"] == []
+    assert by["brim_width"]["overridden"] == [], "3 and 3.0 are the same value"
+    _, _, conflicts, sources = check.intent_for(tmp_path / "job.toml")
+    assert sources["layer_height"]["overridden"] == [] and conflicts == []
+
+
+def test_the_peg_slice_names_the_print_key_its_intent_came_from(tmp_path):
+    import gzip
+    from pathlib import Path
+    pair = Path(__file__).resolve().parent / "data" / "golden_pair"
+    g = tmp_path / "peg.gcode"
+    g.write_bytes(gzip.decompress((pair / "peg.gcode.gz").read_bytes()))
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
+    r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(pair / "peg_intent.toml")],
+                       capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "layer_height is 0.2 in the file; peg_intent.toml [print] layer_height asks for 0.15." in r.stdout
+    assert "[slice]" not in r.stdout
