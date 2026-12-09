@@ -28,7 +28,7 @@ dev = ["pytest", "pytest-cov"]
 
 [project.scripts]
 maceff_agentcad = "maceff_agentcad.cli:main"
-# The old name, kept so scripts that call it keep working; it says the new one on stderr and runs.
+# The old name, deprecated: it says the new one on stderr and runs; it goes in the next release.
 agentcad = "maceff_agentcad.cli:old_name_main"
 
 [tool.setuptools.packages.find]
