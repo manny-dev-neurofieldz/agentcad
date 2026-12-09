@@ -36,7 +36,23 @@ def _support_need(stl, pose, part_qs, printer):
     return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
 
 
-def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer):
+def _filament_preset(base_config, target):
+    """Warnings and notes from comparing the base's filament section with the preset it names (prusaslicer only)."""
+    from maceff_agentcad import stagecheck
+    from maceff_agentcad.targets import TargetError
+    from maceff_agentcad.targets import prusaslicer_config as pconfig
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+    if not base_config or target.name != "prusaslicer":
+        return [], []
+    try:
+        bundle = presets.Bundle.load(presets.find_bundle(None))
+    except TargetError as e:
+        return [], [f"the base's filament settings were not compared with its named preset: {e}"]
+    percent = frozenset(presets.shipped_percent_keys()["keys"])
+    return stagecheck.filament_preset_drift(pconfig.load(base_config), bundle, percent)
+
+
+def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer, base_config=None):
     """The warning lines for the plate just written (stagecheck); notes are printed as they arise."""
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad import stagecheck
@@ -45,6 +61,10 @@ def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_print
     for n in read_back:
         print(f"  note: {n}", file=sys.stderr)
     warnings = stagecheck.override_warnings(overrides, target.name)
+    drift, drift_notes = _filament_preset(base_config, target)
+    for n in drift_notes:
+        print(f"  note: {n}")
+    warnings += drift
     exempt = {name for name, keys in overrides.items() if "support_material_threshold" in keys}
     if intent.get("supports") is False:
         return warnings                             # no supports asked for: QC's overhang check is the judge
@@ -203,7 +223,8 @@ def cmd_stage(args):
     for u in unmapped:
         print(f"  not mapped: {u}")
     try:
-        warnings = _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer)
+        warnings = _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer,
+                               base_config=args.base_config)
     except Exception as e:                          # advisory only: the files are written, the exit status is not its to change
         print(f"warning check failed: {e}", file=sys.stderr)
         warnings = []

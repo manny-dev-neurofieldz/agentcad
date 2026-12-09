@@ -135,3 +135,51 @@ def override_warnings(overrides: Dict[str, Dict[str, str]], target_name: str) ->
     return [f"per-object overrides ({named}): a setting stored on one object travels with the project file only, and a slicer or version that reads the object's settings differently drops it without saying so. "
             f"Move it into the plate configuration ([slice.{target_name}]) if every part can take it, or split "
             f"the parts that need different values onto separate plates"]
+
+
+#: How many drifted keys a filament warning names before it says how many more there are.
+DRIFT_SHOWN = 3
+
+
+def filament_preset_drift(base: Dict[str, str], bundle, percent=frozenset()) -> Tuple[List[str], List[str]]:
+    """(warnings, notes) comparing a base configuration's filament section with the filament preset it names in
+    ``filament_settings_id``. Only keys the preset's own inherits chain sets are judged (a key it leaves to the
+    slicer's default is not, and neither is a key the base lacks); values compare as the slicer writes them. A base
+    that names no filament, names one the bundle does not have, or names one per extruder, gets a note and no
+    verdict."""
+    from maceff_agentcad.gcode.compare import is_private
+    from maceff_agentcad.targets import TargetError
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+
+    raw = base.get(presets.ID_KEYS["filament"], "").strip()
+    names = [n.strip().strip('"').strip() for n in raw.split(";")] if raw else []
+    names = [n for n in names if n]
+    where = f"{bundle.path.name} {bundle.version}".strip()
+    if not names:
+        return [], ["the base configuration names no filament preset (filament_settings_id); its filament "
+                    "settings were not compared with one"]
+    if len(set(names)) > 1:
+        return [], [f"the base configuration names more than one filament ({', '.join(repr(n) for n in names)}); "
+                    f"its filament settings were not compared with a preset"]
+    name = names[0]
+    try:
+        values, ancestor, _ = bundle.resolve("filament", name)
+    except TargetError:
+        return [], [f"the base configuration names the filament {name!r}, which {where} does not define (a user "
+                    f"preset, or another bundle version); its filament settings were not compared"]
+    skip = set(presets.ID_KEYS.values()) | presets.DERIVED_KEYS | presets.STRUCTURAL_KEYS
+    drift = []
+    for key in sorted(values):
+        if key in skip or is_private(key) or key not in base:
+            continue
+        pct = key in percent
+        if presets.canonical(base[key], pct) != presets.canonical(values[key], pct):
+            drift.append((key, base[key], values[key], ancestor[key]))
+    if not drift:
+        return [], []
+    shown = "; ".join(f"{k} = {found} (the preset: {want}, from {src})" for k, found, want, src in drift[:DRIFT_SHOWN])
+    more = f"; and {len(drift) - DRIFT_SHOWN} more" if len(drift) > DRIFT_SHOWN else ""
+    return [f"the base configuration's filament settings differ from the preset it names, {name!r} ({where}), in "
+            f"{len(drift)} key(s): {shown}{more}. The base may have been edited after it was built, or built from "
+            f"another bundle version. Fix: rebuild it with `maceff_agentcad base-config`, or check these keys "
+            f"against the filament on the spool"], []
