@@ -422,7 +422,7 @@ class DesignSession:
         self.exports_rewritten = 0
         self.exports_made_again = 0       # iterations whose export existed and was made again (export_all)
         self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
-        self.exports_unwritten = 0        # ... and that could not be made again, so the old file stays unjudged
+        self.exports_unwritten = 0        # exports that could not be written (the old file, if any, stays)
         if not self.iterations:
             raise RuntimeError("No iterations to finalize")
 
@@ -493,7 +493,7 @@ class DesignSession:
                 )
                 self._attach_part_meshes(variant, it)
             else:
-                self.exports_unwritten += rewrite
+                self.exports_unwritten += 1
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",
                           file=sys.stderr)
