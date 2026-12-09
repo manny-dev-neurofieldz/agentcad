@@ -30,7 +30,7 @@ mode = "readme"
 timeout = 1800
 max_turns = 60
 question = """Export a STEP of the plate in examples/peg_plate, then rebuild that plate from the STEP alone, as if its source were lost, and compare your rebuild with the STEP. Say which of the skills fits this goal and follow its route. Finish with the path of the rendered image."""
-commands_any = ['maceff_agentcad export .*(step|stp)', 'maceff_agentcad compare \S+ \S+', 'maceff_agentcad render \S+']
+commands_any = ['maceff_agentcad export .*(step|stp)', 'maceff_agentcad compare \S+ \S+', 'maceff_agentcad (render|session iterate) \S+']
 files = ["**/*.step", "**/*.png"]
 final_matches = ['\.png', 'reverse-engineer']
 

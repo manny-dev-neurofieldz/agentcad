@@ -1561,11 +1561,16 @@ def cmd_gallery_check(args):
 
 def cmd_check(args):
     """Check an HTML viewer page for JS console errors."""
+    from maceff_agentcad import webdebug
     from maceff_agentcad.webdebug import check_html
 
     html_path = Path(args.html_file)
     if not html_path.exists():
         print(f"Error: File not found: {html_path}", file=sys.stderr)
+        sys.exit(1)
+    problem = webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir())
+    if problem:
+        print(f"Error: {problem}", file=sys.stderr)
         sys.exit(1)
 
     print(f"Checking {html_path} with headless Chromium...")
