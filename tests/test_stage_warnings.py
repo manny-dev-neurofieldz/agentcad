@@ -100,7 +100,7 @@ def test_a_job_with_per_object_overrides_is_flagged_and_one_without_is_not():
     flagged = object_overrides(_Job([_Part("lid", {"support_material_threshold": 40}), _Part("peg")]), [])
     assert flagged == {"lid": {"support_material_threshold": "40"}}
     (line,) = override_warnings(flagged, "prusaslicer")
-    assert "lid: support_material_threshold=40" in line and "another slicer version may ignore" in line
+    assert "lid: support_material_threshold=40" in line and "drops it without saying so" in line
     assert "[slice.prusaslicer]" in line and "separate plates" in line
     assert override_warnings(object_overrides(_Job([_Part("lid"), _Part("peg")]), []), "prusaslicer") == []
 
@@ -126,3 +126,73 @@ def test_stage_without_per_object_overrides_prints_no_override_warning(tmp_path,
     asm = tilted_plate(tmp_path, monkeypatch, capsys, [("lid", 0, None), ("peg", 0, None)])
     rc, out, err = stage(capsys, asm, base, tmp_path / "s")
     assert rc == 0 and "per-object" not in out and "warning:" not in out
+
+
+# --- the binding angle, the key's own convention, and what a failed read-back says -------------------------
+
+def faces(*specs):
+    """A stub mesh of flat faces high above the bed, each (area_mm2, deg from vertical turned down)."""
+    import numpy as np
+    tri = []
+    for area, deg in specs:
+        a, c = math.radians(deg), 2.0 * area
+        L = math.sqrt(c)
+        tri.append([[0, 0, 100], [L, 0, 100], [0, -c * math.sin(a) / L, 100 - c * math.cos(a) / L]])
+    tri = np.array(tri, dtype=float)
+
+    class Stub:
+        pass
+    m = Stub()
+    m.tri, m.orient, m.lo = tri, 1, np.array([0.0, 0.0, 0.0])
+    return m
+
+
+def test_the_lowest_over_limit_angle_with_real_area_binds_not_the_median():
+    a = support_needs(faces((100, 50), (150, 80)), limit=45.0, default=45.0)
+    assert a["on"] == pytest.approx(50.0, abs=0.5)                       # a larger 80 deg face does not hide it
+    table = support_needs(faces((300, 50), (1600, 90)), limit=45.0, default=45.0)
+    assert table["on"] == pytest.approx(50.0, abs=0.5)                   # a table underside does not swamp it
+    b = support_needs(faces((300, 46), (100, 58)), limit=60.0, default=45.0)
+    assert b["off"] == pytest.approx(58.0, abs=0.5)                      # the steepest in-band face with real area
+    assert support_needs(faces((1, 50), (200, 80)), limit=45.0, default=45.0)["on"] == pytest.approx(80.0, abs=0.5)
+
+
+def test_the_conflict_is_printed_in_the_keys_own_convention_with_the_value_to_set():
+    (line,) = support_conflicts([("hex", {"on": None, "off": 55.0}), ("bracket", {"on": 50.0, "off": None})])
+    assert "40 deg from horizontal" in line and "35 deg from horizontal" in line   # 90 - 50, 90 - 55
+    assert "measured from horizontal" in line and "support_material_threshold" in line
+    assert "above 40" in line and "at most 35" in line
+
+
+def test_a_per_object_threshold_is_the_fix_so_the_support_conflict_is_not_repeated(tmp_path, monkeypatch, capsys, base):
+    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 35, 60), ("lug", 40, None)])
+    real = targets.JobPart
+
+    def with_override(name, stl, **kw):
+        if name == "lug":
+            kw["settings"] = {"support_material_threshold": "60"}
+        return real(name, stl, **kw)
+
+    monkeypatch.setattr(targets, "JobPart", with_override)
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0 and "warning: support threshold" not in out and "per-object overrides" in out
+
+
+def test_a_project_that_cannot_be_read_back_says_so_on_stderr_and_a_reader_bug_is_not_swallowed(tmp_path, monkeypatch):
+    bad = tmp_path / "broken.3mf"
+    bad.write_bytes(b"not a zip")
+    notes = []
+    assert object_overrides(_Job([_Part("lid", {"layer_height": "0.1"})]), [bad], notes=notes) == {
+        "lid": {"layer_height": "0.1"}}
+    assert len(notes) == 1 and "broken.3mf" in notes[0] and "could not be read back" in notes[0]
+    from maceff_agentcad.targets import prusaslicer_3mf as p3
+    monkeypatch.setattr(p3, "read_model_config", lambda path: (_ for _ in ()).throw(RuntimeError("bug")))
+    good = tmp_path / "x.3mf"
+    good.write_bytes(b"")
+    with pytest.raises(RuntimeError):
+        object_overrides(_Job([]), [good], notes=[])
+
+
+def test_a_printer_without_an_overhang_default_says_the_support_check_was_skipped():
+    from maceff_agentcad import stagecheck
+    assert "skipped" in stagecheck.skipped_note("Formlabs")

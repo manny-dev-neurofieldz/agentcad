@@ -29,7 +29,9 @@ def _support_need(stl, pose, part_qs, printer):
     default = qcmod.limits(printer, qcmod.QCSettings()).get("max_overhang_deg")
     limit = qcmod.limits(printer, part_qs).get("max_overhang_deg")
     mesh = qcmod.load_mesh(stl)
-    if default is None or limit is None or mesh is None:
+    if part_qs.severity.get("max_overhang") == "off" or mesh is None:
+        return None
+    if default is None or limit is None:
         return None
     return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
 
@@ -153,8 +155,20 @@ def cmd_stage(args):
     for u in unmapped:
         print(f"  not mapped: {u}")
     from maceff_agentcad import stagecheck
-    for w in (stagecheck.override_warnings(stagecheck.object_overrides(job, written), target.name)
-              + stagecheck.support_conflicts(needs)):
+    read_back = []
+    overrides = stagecheck.object_overrides(job, written, notes=read_back)
+    for n in read_back:
+        print(f"  note: {n}", file=sys.stderr)
+    warnings = stagecheck.override_warnings(overrides, target.name)
+    if any("support_material_threshold" in keys for keys in overrides.values()):
+        pass                                        # a per-object threshold is the fix: no conflict to report
+    elif intent.get("supports") is False:
+        pass                                        # no supports asked for: QC's overhang check is the judge
+    else:
+        if len(parts) > 1 and qcmod.limits(qc_printer, qcmod.QCSettings()).get("max_overhang_deg") is None:
+            print(f"  note: {stagecheck.skipped_note(qc_printer.label)}")
+        warnings += stagecheck.support_conflicts(needs)
+    for w in warnings:
         print(f"  warning: {w}")
     if args.slice:
         return _slice_and_read(target, written, out_dir, cfg)
