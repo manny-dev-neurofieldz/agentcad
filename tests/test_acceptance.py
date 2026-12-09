@@ -1174,9 +1174,29 @@ def test_a_lookup_whose_output_is_run_and_variables_that_name_a_command_are_call
     assert _shipped_old_name(cmd, tmp_path), cmd
 
 
-def test_the_check_is_linear_in_the_length_of_the_command():
-    start = time.time()
-    for shape, n in (("$(which ", 8000), ("x $(which maceff_agentcad) ", 16000), ("| sh ", 64000)):
-        acceptance.calls_old_name((shape * (n // len(shape) + 1))[:n])
-    acceptance.calls_old_name("a" * 16000 + " $(which maceff_agentcad)")
-    assert time.time() - start < 0.5, "the lookup rules must not backtrack"
+def _best_of_three(command):
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        acceptance.calls_old_name(command)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda n: ("$(which " * (n // 8 + 1))[:n],
+        lambda n: ("x $(which maceff_agentcad) " * (n // 27 + 1))[:n],
+        lambda n: ("| sh " * (n // 5 + 1))[:n],
+        lambda n: "a" * n + " $(which maceff_agentcad)",
+    ],
+    ids=["repeated-lookup", "lookup-after-word", "pipes-into-sh", "long-word-then-lookup"],
+)
+def test_the_check_is_linear_in_the_length_of_the_command(make):
+    # A ratio, not a wall-clock budget: CI runners differ in speed, a ratio does not.
+    # Four times the length costs about four times the time when the scan is linear
+    # and sixteen times when it is quadratic; 6 leaves room for noise.
+    short = _best_of_three(make(8000))
+    long = _best_of_three(make(32000))
+    assert long / short < 6, f"the lookup rules must not backtrack: x4 length took x{long / short:.1f} time"
