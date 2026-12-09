@@ -1697,6 +1697,12 @@ def _register_probe(sub, groups):
     pd.set_defaults(func=cmd_probe_draft)
 
 
+def _band_mm_arg(raw):
+    """--band-mm of gcode summary: a finite height above 0 mm (a usage error otherwise)."""
+    from maceff_agentcad.gcode import layertime
+    return layertime.band_mm_arg(raw)
+
+
 def _register_gcode(sub, groups):
     p_gcode = sub.add_parser("gcode", help="READ what the slicer produced: decode .bgcode, block table, metadata, thumbnails")
     sub_gcode = p_gcode.add_subparsers(dest="gcode_cmd", required=True)
@@ -1716,7 +1722,7 @@ def _register_gcode(sub, groups):
     pg.add_argument("--time-source", choices=("auto", "m73", "estimate"), default="auto",
                     help="Where layer times come from: the slicer's M73 lines, an estimate from the moves, "
                          "or auto (M73 on a long enough print, else the estimate; default)")
-    pg.add_argument("--band-mm", type=float, default=None,
+    pg.add_argument("--band-mm", type=_band_mm_arg, default=None,
                     help="Height of a layer-time band in mm (default: the height over 10, rounded up to 0.1)")
     pg.set_defaults(func=cmd_gcode_summary)
     pg = sub_gcode.add_parser("check", help="Compare a sliced file's settings with the [slice] intent; exit 1 on an error")

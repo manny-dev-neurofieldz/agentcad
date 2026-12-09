@@ -49,7 +49,6 @@ class Layer:
     index: int
     z: float
     height: Optional[float]
-    remaining_start: Optional[float] = None   # seconds the first M73 R in the layer said were left
     time_est: float = 0.0                     # seconds the layer's moves take from their feedrates (no acceleration)
 
 
@@ -62,7 +61,7 @@ class GCodeModel:
     final_retraction: float                   # a retraction at the end never primed again (<= 0)
     features_known: bool
     unknown_features: Dict[str, int] = field(default_factory=dict)
-    final_remaining: Optional[float] = None   # the last M73 R value, in seconds (None: the file has no M73 R)
+    m73_marks: List[Tuple[int, float]] = field(default_factory=list)   # (layer index at the line, M73 R in seconds); -1 before the first layer
 
     @property
     def filament_used(self) -> float:
@@ -133,17 +132,13 @@ def parse(text: str) -> GCodeModel:
     retract_len = 0.0                          # firmware retraction length when declared by the file (G10/G11)
     unknown: Dict[str, int] = {}
     feed = 0.0                                 # modal feedrate, mm/min
-    remaining: Optional[float] = None          # seconds left per the last M73 R
-    awaiting_rem = False                       # a layer begun and no M73 R seen yet: its start value is the first
+    m73_marks: List[Tuple[int, float]] = []
     has_layer_comments = ";LAYER_CHANGE" in text   # then extrusion before the first one is priming, layer -1
 
     def start_layer(zv: Optional[float], h: Optional[float]) -> None:
-        nonlocal layer_idx, current, awaiting_rem
-        if layers and awaiting_rem:                 # the last layer saw no M73 R: it carries the value before it
-            layers[-1].remaining_start = remaining
+        nonlocal layer_idx, current
         layer_idx += 1
         layers.append(Layer(layer_idx, zv if zv is not None else z, h))
-        awaiting_rem = True
         current = None
 
     for raw in text.split("\n"):
@@ -194,11 +189,8 @@ def parse(text: str) -> GCodeModel:
                     current = None
         elif head == "M73":
             words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
-            if "R" in words and "Q" not in words:           # normal mode (P R); silent mode is Q S
-                remaining = words["R"] * 60.0
-                if layers and awaiting_rem:
-                    layers[-1].remaining_start = remaining
-                    awaiting_rem = False
+            if "R" in words:                                # normal mode (P R); a line may carry Q S too
+                m73_marks.append((layer_idx, words["R"] * 60.0))
         elif head == "G4":
             words = dict((k, float(v)) for k, v in _WORD.findall(code[2:]))
             if layers:
@@ -260,9 +252,7 @@ def parse(text: str) -> GCodeModel:
             elif moved:
                 current = None
             x, y = nx, ny
-    if layers and awaiting_rem:
-        layers[-1].remaining_start = remaining
-    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, remaining)
+    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, m73_marks)
 
 
 _KNOWN = {

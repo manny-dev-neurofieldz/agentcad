@@ -155,16 +155,16 @@ def layer_time(a: Sliced, b: Sliced, band_mm: Optional[float] = None, time_sourc
                factor: float = layertime.DEFAULT_FACTOR) -> Dict:
     """Layer time per height band of both files and B against A (``layertime.compare_bands``). Both files are read
     from one source: when auto would choose differently for them, both use the estimate, and the note says so."""
-    src_a, src_b = (layertime.layer_times(s.model, time_source)["source"] for s in (a, b))
+    src_a, src_b = (layertime.choose(s.model, time_source)["source"] for s in (a, b))
     note = None
     if time_source == "auto" and src_a != src_b:
         time_source, note = "estimate", "the files would use different time sources (A: %s, B: %s); both use the estimate" % (src_a, src_b)
-    top = max([s.model.layers[-1].z for s in (a, b) if s.model.layers] or [0.0])
+    top = max(layertime.top_z(s.model) for s in (a, b))
     width = band_mm if band_mm else layertime.default_band_mm(top)
     ta, tb = (layertime.table(s.model, time_source, width) for s in (a, b))
     out = layertime.compare_bands(ta, tb, factor)
     out.update({"source": ta["source"] if ta["source"] == tb["source"] else None, "source_a": ta["source"],
-                "source_b": tb["source"], "note": "; ".join(n for n in (note, ta["note"]) if n), "band_mm": round(width, 3)})
+                "source_b": tb["source"], "note": "; ".join(n for n in (note, ta["note"] if ta["note"] == tb["note"] else f"A: {ta['note']}; B: {tb['note']}") if n), "band_mm": round(width, 3)})
     return out
 
 
@@ -290,12 +290,16 @@ def _layer_time_lines(lt: Dict) -> List[str]:
     out = [head, f"note: {lt['note']}", "      z from    z to  A layers  A mean s  B layers  B mean s   B/A    A/B"]
     for r in lt["bands"]:
         a, b = r["a"], r["b"]
-        cells = (f"{a['layers']:8d}  {a['mean_s']:8.1f}" if a else f"{'-':>8}  {'-':>8}",
-                 f"{b['layers']:8d}  {b['mean_s']:8.1f}" if b else f"{'-':>8}  {'-':>8}")
+        def cell(x):
+            if not x:
+                return f"{'-':>8}  {'-':>8}"
+            return f"{x['layers']:8d}  " + (f"{x['mean_s']:8.1f}" if x["mean_s"] is not None else f"{'n/r':>8}")
+        cells = (cell(a), cell(b))
         ratios = (f"{r['b_over_a']:6.2f} {r['a_over_b']:6.2f}" if r["b_over_a"] is not None else f"{'-':>6} {'-':>6}")
         out.append(f"      {r['z_from']:6.2f}  {r['z_to']:6.2f}  {cells[0]}  {cells[1]}  {ratios}"
-                   + ("  SHORTER in B" if r["flagged"] else ""))
-    out.append(f"{lt['flagged']} of {len(lt['bands'])} band(s) flagged")
+                   + ("  SHORTER in B" if r["flagged"] else "  not resolved" if r["unresolved"] else ""))
+    out.append(f"{lt['flagged']} of {len(lt['bands'])} band(s) flagged"
+               + (f"; {lt['unresolved']} not resolved (too few M73 minute steps to time them)" if lt["unresolved"] else ""))
     return out
 
 

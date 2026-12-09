@@ -736,7 +736,7 @@ COMMANDS = (
         Cell("--band-mm", ("--band-mm", "0.4"), CHANGES),
         Cell("--time-source", ("--time-source", "m73"), CHANGES),       # the fixtures carry no M73: "unavailable"
         Cell("--time-source", ("--time-source", "estimate"), Same("the fixtures carry no M73 lines, so auto already reads the estimate")),
-        Cell("--layer-time-factor", ("--layer-time-factor", "0.1"), CHANGES),
+        Cell("--layer-time-factor", ("--layer-time-factor", "1.2"), CHANGES),
     )),
     Command(("qc",), {"build123d": ("{D}/qc/tube",), "openscad": ("{D}/qc/plate",), "voxelcad": ("{D}/qc/lattice",)},
             engine_kinds=True, cells=(

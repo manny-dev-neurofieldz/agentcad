@@ -24,9 +24,6 @@ def cmd_gcode_compare(args):
     for label, s in zip("AB", loaded):
         if not s.model.paths:
             print(f"Warning: {label} ({s.path}) has no extrusion in it; is it a sliced file?", file=sys.stderr)
-    if args.band_mm is not None and args.band_mm <= 0 or args.layer_time_factor <= 0:
-        print("Error: --band-mm and --layer-time-factor must be positive", file=sys.stderr)
-        return 2
     rec = compare.compare(loaded[0], loaded[1], min_area=args.min_area, band_mm=args.band_mm,
                           time_source=args.time_source, factor=args.layer_time_factor)
     if args.json:
@@ -53,9 +50,9 @@ def register(subparsers, groups):
     pg.add_argument("--time-source", choices=("auto", "m73", "estimate"), default="auto",
                     help="Where layer times come from (as gcode summary); two files that would use different "
                          "sources are both read from the estimate")
-    pg.add_argument("--band-mm", type=float, default=None,
+    pg.add_argument("--band-mm", type=layertime.band_mm_arg, default=None,
                     help="Height of a layer-time band in mm (default: the taller file's height over 10, rounded up to 0.1)")
-    pg.add_argument("--layer-time-factor", type=float, default=layertime.DEFAULT_FACTOR,
+    pg.add_argument("--layer-time-factor", type=layertime.factor_arg, default=layertime.DEFAULT_FACTOR,
                     help="Flag a band whose mean layer time in B is shorter than in A by more than this factor "
                          f"(default {layertime.DEFAULT_FACTOR})")
     pg.set_defaults(func=cmd_gcode_compare)

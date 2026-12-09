@@ -40,12 +40,13 @@ M73_TEXT = _text([_layer(0.2, _moves(1), 60), _layer(0.4, _moves(1), 55), _layer
                   _layer(0.8, _moves(1), 30)]) + "M73 P100 R0\n"
 
 
-def test_m73_remaining_minutes_become_layer_times():
+def test_m73_remaining_minutes_give_a_band_its_time_from_the_marks_at_its_edges():
     m = model.parse(M73_TEXT)
-    lt = layertime.layer_times(m)
-    assert lt["source"] == "m73" and lt["seconds"] == [300, 600, 900, 1800]
-    b = layertime.bands(m, lt["seconds"], 0.4)
-    assert [(x["layers"], x["mean_s"], x["min_s"]) for x in b] == [(2, 450.0, 300.0), (2, 1350.0, 900.0)]
+    t = layertime.table(m, "auto", 0.4)
+    assert t["source"] == "m73" and t["total_s"] == 3600
+    # layers of 5, 10, 15 and 30 minutes: two bands of two layers, 15 and 45 minutes
+    assert [(x["layers"], x["mean_s"], x["min_s"], x["resolved"]) for x in t["bands"]] == [
+        (2, 450.0, None, True), (2, 1350.0, None, True)]
 
 
 def test_the_moves_give_layer_times_in_seconds():
@@ -59,11 +60,11 @@ def test_the_moves_give_layer_times_in_seconds():
 
 def test_a_short_print_with_m73_uses_the_estimate_and_says_why():
     short = _text([_layer(0.2, _moves(1), 3), _layer(0.4, _moves(1), 2)]) + "M73 P100 R0\n"
-    lt = layertime.layer_times(model.parse(short))
-    assert lt["source"] == "estimate" and "too short" in lt["note"]
-    forced = layertime.layer_times(model.parse(short), "m73")
-    assert forced["source"] == "m73" and forced["seconds"] == [60, 120]
-    assert layertime.layer_times(model.parse(_text([_layer(0.2, _moves(1))])), "m73")["source"] is None
+    t = layertime.table(model.parse(short))
+    assert t["source"] == "estimate" and "too short" in t["note"]
+    forced = layertime.table(model.parse(short), "m73")
+    assert forced["source"] == "m73" and all(b["mean_s"] is None for b in forced["bands"])   # 1 minute: not resolved
+    assert layertime.table(model.parse(_text([_layer(0.2, _moves(1))])), "m73")["source"] is None
 
 
 def test_summary_json_and_text_name_the_source(tmp_path, capsys):
@@ -159,3 +160,109 @@ def test_the_golden_peg_reads_the_same_in_both_formats():
     plain = layertime.table(model.parse(text))
     binary = layertime.table(sliced.load(DATA / "peg.bgcode").model)
     assert plain == binary and plain["source"] == "estimate" and sum(b["layers"] for b in plain["bands"]) == 70
+
+
+# --- review round: M73 as marks at the edges of a band, what the notes say, the flags' limits, unrounded flags --------
+
+def _m73_print(n_layers, seconds, first_mark_layer=0, final=True, mark="M73 P{p} R{r}", header=None, rise_at=None):
+    """A print of ``n_layers`` layers of ``seconds`` each (0.2 mm), with an M73 line whenever the whole minutes left
+    change, from layer ``first_mark_layer`` on; ``final`` ends with R0; ``rise_at`` adds 5 minutes at that layer."""
+    total = n_layers * seconds
+    out = ["M83\nG1 X0 Y0 F6000\n"] + ([header + "\n"] if header else [])
+    last = None
+    for i in range(n_layers):
+        left = total - i * seconds + (300 if rise_at is not None and i >= rise_at else 0)
+        r = int(-(-left // 60))
+        body = ""
+        if i >= first_mark_layer and r != last:
+            body, last = mark.format(p=int(100 * i / n_layers), r=r) + "\n", r
+        out.append(_layer(round(0.2 * (i + 1), 1), body + _moves(1)))
+    if final:
+        out.append("M73 P100 R0\n")
+    return "".join(out)
+
+
+def _cli_json(capsys, *argv):
+    rc, out, err = run_cli(capsys, *argv)
+    return rc, (json.loads(out) if out.strip().startswith("{") else out), err
+
+
+def test_under_m73_a_band_takes_its_time_from_the_marks_at_its_edges_and_has_no_min(tmp_path, capsys):
+    f = _file(tmp_path, "m.gcode", _m73_print(300, 12))        # 60 minutes of 12 s layers
+    rc, rec, _ = _cli_json(capsys, "gcode", "summary", f, "--json")
+    lt = rec["layer_time"]
+    assert rc == 0 and lt["source"] == "m73" and len(lt["bands"]) == 10
+    for b in lt["bands"]:
+        assert 10.0 <= b["mean_s"] <= 14.0 and b["min_s"] is None and b["resolved"] is True   # one 60 s step over 30 layers: +-2 s
+
+
+def test_a_band_under_a_few_minute_steps_is_not_resolved_not_zero(tmp_path, capsys):
+    f = _file(tmp_path, "m.gcode", _m73_print(300, 12))
+    rc, rec, _ = _cli_json(capsys, "gcode", "summary", f, "--json", "--band-mm", "0.4")   # 2 layers: 24 s per band
+    assert all(b["mean_s"] is None and b["resolved"] is False for b in rec["layer_time"]["bands"])
+    rc, text, _ = run_cli(capsys, "gcode", "summary", f, "--band-mm", "0.4")
+    assert "not resolved" in text
+
+
+def test_a_band_that_cannot_be_timed_is_never_flagged_as_fine_and_a_resolved_one_flags(tmp_path, capsys):
+    a = _file(tmp_path, "a.gcode", _m73_print(300, 12))
+    b = _file(tmp_path, "b.gcode", _m73_print(300, 5))          # 25 minutes
+    # 12 mm bands: 60 layers, 12 minutes in A and 5 in B, each +-1 minute step: A over B is about 2.4 (at least 2)
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", a, b, "--json", "--time-source", "m73", "--band-mm", "12")
+    lt = rec["layer_time"]
+    assert lt["source"] == "m73" and lt["flagged"] == 5 and all(r["a_over_b"] > 1.5 for r in lt["bands"])
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", a, b, "--json", "--time-source", "m73", "--band-mm", "0.4")
+    lt = rec["layer_time"]
+    assert lt["flagged"] == 0 and lt["unresolved"] == len(lt["bands"]) and all(r["b_over_a"] is None for r in lt["bands"])
+    rc, text, _ = run_cli(capsys, "gcode", "compare", a, b, "--time-source", "m73", "--band-mm", "0.4")
+    assert "not resolved" in text
+
+
+def test_the_notes_say_what_m73_the_file_has(tmp_path):
+    def note(text, source="auto"):
+        return layertime.table(model.parse(text), source)
+
+    late = note(_m73_print(300, 12, first_mark_layer=4))
+    assert late["source"] == "m73" and "no M73" not in late["note"] and "first at layer 4" in late["note"]
+    assert any(b["resolved"] for b in late["bands"][1:]) and late["bands"][0]["resolved"] is False  # layers 0-3 have no mark
+    one_line = note(_m73_print(300, 12, mark="M73 P{p} R{r} Q{p} S{r}"))
+    assert one_line["source"] == "m73"
+    header_only = note("M73 P0 R3\n" + _text([_layer(0.2, _moves(1)), _layer(0.4, _moves(1))]))
+    assert header_only["source"] == "estimate" and "before the first layer" in header_only["note"]
+    forced = note("M73 P0 R3\n" + _text([_layer(0.2, _moves(1))]), "m73")
+    assert forced["source"] is None and forced["bands"] == [] and "before the first layer" in forced["note"]
+    no_final = note(_m73_print(300, 12, final=False))
+    assert "no final" in no_final["note"] and "R0" in no_final["note"]
+    rose = note(_m73_print(300, 12, rise_at=150))
+    assert "rose" in rose["note"]
+    none = note(_text([_layer(0.2, _moves(1))]))
+    assert "no M73" in none["note"]
+
+
+@pytest.mark.parametrize("flag,value", [("--band-mm", "nan"), ("--band-mm", "-1"), ("--band-mm", "inf"), ("--band-mm", "0")])
+def test_a_band_height_that_is_not_a_positive_number_is_refused_in_both_commands(tmp_path, capsys, flag, value):
+    a, b = _pair(tmp_path, 1, 1)
+    for words in (("gcode", "summary", a), ("gcode", "compare", a, b)):
+        rc, out, err = run_cli(capsys, *words, f"{flag}={value}")
+        assert rc == 2 and "--band-mm" in err and "Traceback" not in err and not out
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "0.5", "0", "-2"])
+def test_a_factor_that_is_not_finite_or_is_below_one_is_refused(tmp_path, capsys, value):
+    a, b = _pair(tmp_path, 1, 1)
+    rc, out, err = run_cli(capsys, "gcode", "compare", a, b, f"--layer-time-factor={value}")
+    assert rc == 2 and "--layer-time-factor" in err and not out
+    rc, _, _ = run_cli(capsys, "gcode", "compare", a, b, "--layer-time-factor=1")
+    assert rc == 0
+
+
+def test_the_flag_is_decided_on_the_unrounded_times(tmp_path, capsys):
+    def one_layer(distance):
+        return _text([_layer(0.2, f"G1 X{distance} Y0 E1 F6000\n")])     # 100 mm/s: 3.04 s for 304 mm
+    a, b = _file(tmp_path, "a.gcode", one_layer(304)), _file(tmp_path, "b.gcode", one_layer(200))
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", a, b, "--json")
+    row = rec["layer_time"]["bands"][0]
+    assert row["a_over_b"] == pytest.approx(1.52, abs=0.001) and row["flagged"] is True        # 3.0 / 2.0 would not flag
+    small_a, small_b = _file(tmp_path, "sa.gcode", one_layer(34)), _file(tmp_path, "sb.gcode", one_layer(20))
+    rc, rec, _ = _cli_json(capsys, "gcode", "compare", small_a, small_b, "--json")
+    assert rec["layer_time"]["bands"][0]["flagged"] is True                                    # 0.34 s vs 0.2 s: 1.7
