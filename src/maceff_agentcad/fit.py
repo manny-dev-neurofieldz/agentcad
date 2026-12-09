@@ -423,6 +423,15 @@ def _lattice(shape, tol: float, step: Optional[float] = None):
     return _tri_lattice(V, T, step)
 
 
+class _Spacing(float):
+    """The lattice spacing (the largest cell side), as a float, carrying each triangle's own in ``per_triangle``."""
+
+    def __new__(cls, value, per_triangle):
+        self = super().__new__(cls, value)
+        self.per_triangle = per_triangle
+        return self
+
+
 def _tri_lattice(V, T, step: float):
     """A lattice over every triangle, seen from the vertex opposite its longest edge: ``n1`` steps along one
     adjacent edge and ``n2`` along the other (each at most ``step`` long, at most 256 of them), the points
@@ -465,7 +474,7 @@ def _tri_lattice(V, T, step: float):
         f = (np.arange(count + 1) / count)[None, :, None]
         points.append((P[sel][:, None, :] + f * (Q[sel] - P[sel])[:, None, :]).reshape(-1, 3))
         owners.append(np.repeat(sel, count + 1))
-    return np.concatenate(points), np.concatenate(owners), V, T, float(cell.max())
+    return np.concatenate(points), np.concatenate(owners), V, T, _Spacing(cell.max(), cell)
 
 
 def _points(shape, tol: float, step: Optional[float] = None):
@@ -504,28 +513,81 @@ def _closest_on_triangles(P, A, B, C):
     return Q
 
 
+_DIST_CHUNK = 20000      # points per batch (at most): bounds the candidate pairs held at once
+_DIST_PAIRS = 2_000_000  # candidate pairs per batch (at most); a batch that gathers more is split
+
+
+def _lattice_classes(lattice):
+    """The lattice points grouped by the size of the triangle they lie on: (KD-tree, owner triangle per
+    point, spacing bound) per octave of that bound. A lattice cell is part of its triangle, so its sides are
+    no longer than the triangle's longest edge, nor than the lattice's global spacing (nor, when the lattice
+    reports it, the cell of that triangle): the bound of a triangle is the smallest of them. A query then needs a ball of the class's own bound, not of the
+    largest cell on the part (that ball gathers thousands of tiny triangles around every point)."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    pts, owners, V, T, spacing = lattice
+    A, B, C = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    longest = np.maximum.reduce([np.linalg.norm(B - A, axis=1), np.linalg.norm(C - B, axis=1), np.linalg.norm(A - C, axis=1)])
+    bound = np.minimum(longest, spacing)
+    own = getattr(spacing, "per_triangle", None)
+    if own is not None:                                  # the lattice knows each triangle's own cell
+        bound = np.minimum(bound, own)
+    top = max(float(bound.max()), 1e-300)
+    cls = np.floor(np.log2(np.maximum(bound, top * 2.0 ** -40) / top) + 1e-12).astype(int)[owners]     # 0 for the largest
+    out = []
+    for c in np.unique(cls):
+        sel = np.nonzero(cls == c)[0]
+        out.append((cKDTree(pts[sel]), owners[sel], float(bound[owners[sel]].max())))
+    return out
+
+
 def _surface_distances(P, lattice, tree=None):
     """Distance from each point to the tessellated surface of ``lattice`` (exact to the tessellation,
-    not to the lattice's sample points). The nearest lattice point bounds each distance from above;
-    every triangle with a lattice point within that bound plus the lattice spacing is tested, which
-    includes the triangle holding the closest point."""
+    not to the lattice's sample points). The nearest lattice point bounds each distance from above; every
+    triangle with a lattice point within that bound plus its own lattice spacing is tested, which includes
+    the triangle holding the closest point. Triangles are searched by size class (see
+    :func:`_lattice_classes`) and points go in batches, so the candidate pairs stay few."""
     import numpy as np
     from scipy.spatial import cKDTree
     pts, owners, V, T, spacing = lattice
     if len(P) == 0 or len(T) == 0:
         return np.full(len(P), np.inf)
     tree = tree if tree is not None else cKDTree(pts)
-    upper = tree.query(P)[0]
-    near = tree.query_ball_point(P, upper + spacing + 1e-9)
-    counts = np.fromiter((len(n) for n in near), dtype=np.int64, count=len(near))
-    pair_point = np.repeat(np.arange(len(P), dtype=np.int64), counts)
-    pair_tri = owners[np.concatenate([np.asarray(n, dtype=np.int64) for n in near])]
-    key = np.unique(pair_point * len(T) + pair_tri)
-    pair_point, pair_tri = key // len(T), key % len(T)
-    tri = T[pair_tri]
-    Q = _closest_on_triangles(P[pair_point], V[tri[:, 0]], V[tri[:, 1]], V[tri[:, 2]])
-    out = upper.copy()
-    np.minimum.at(out, pair_point, np.linalg.norm(Q - P[pair_point], axis=1))
+    classes = _lattice_classes(lattice)
+    out = np.empty(len(P))
+
+    def refine(Pc, upper):
+        """The distance of each point, given an exact upper bound ``upper`` on it."""
+        radii = [upper + bound + 1e-9 for _, _, bound in classes]
+        gathered = sum(int(ct.query_ball_point(Pc, r, return_length=True).sum()) for (ct, _, _), r in zip(classes, radii))
+        if gathered > _DIST_PAIRS and len(Pc) > 1:             # too many neighbours at once: split the batch
+            mid = len(Pc) // 2
+            return np.concatenate([refine(Pc[:mid], upper[:mid]), refine(Pc[mid:], upper[mid:])])
+        best, seen = upper.copy(), []
+        for (ctree, cown, _), r in zip(classes, radii):
+            near = ctree.query_ball_point(Pc, r)
+            counts = np.fromiter((len(n) for n in near), dtype=np.int64, count=len(near))
+            if counts.any():
+                seen.append((np.repeat(np.arange(len(Pc), dtype=np.int64), counts),
+                             cown[np.concatenate([np.asarray(n, dtype=np.int64) for n in near if len(n)])]))
+        if seen:
+            key = np.unique(np.concatenate([pp * len(T) + pt for pp, pt in seen]))
+            pair_point, pair_tri = key // len(T), key % len(T)
+            tri = T[pair_tri]
+            Q = _closest_on_triangles(Pc[pair_point], V[tri[:, 0]], V[tri[:, 1]], V[tri[:, 2]])
+            np.minimum.at(best, pair_point, np.linalg.norm(Q - Pc[pair_point], axis=1))
+        return best
+
+    for s in range(0, len(P), _DIST_CHUNK):
+        Pc = P[s:s + _DIST_CHUNK]
+        lattice_gap, nearest = tree.query(Pc)
+        tri0 = T[owners[nearest]]            # the triangle of the nearest lattice point: an exact upper bound
+        upper = np.minimum(lattice_gap, np.linalg.norm(
+            _closest_on_triangles(Pc, V[tri0[:, 0]], V[tri0[:, 1]], V[tri0[:, 2]]) - Pc, axis=1))
+        active = np.nonzero(upper > 1e-12)[0]          # a point on a triangle has distance zero: nothing is nearer
+        if len(active):
+            upper[active] = refine(Pc[active], upper[active])
+        out[s:s + len(Pc)] = upper
     return out
 
 
