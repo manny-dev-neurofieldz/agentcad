@@ -17,12 +17,18 @@ the threshold, that is for a face turned down by more than 90 minus the threshol
 * Two parts conflict when one needs support at an angle below the angle another needs left unsupported:
   supporting the first part's faces supports every face further from vertical too, the second part's among
   them.
+* A part from a grid engine (``GRID_ENGINES``) is not read at all: ``grid_note`` says so.
 * Faces on the bed, and a part with less than ``MIN_AREA_MM2`` of such faces, are ignored; so are a
   printer with no overhang limit (said once) and a part whose ``max_overhang`` severity is ``off``.
 """
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+#: Engines whose mesh is a marching-cubes surface of a grid. Their faces scatter widely about the true
+#: angle (a 50 deg cone at grid 128 spans 15 to 62), so the lowest over-limit angle with real area is the limit
+#: itself and says nothing about the part. Their parts are left out of the support check, with a note.
+GRID_ENGINES = frozenset({"voxelcad"})
 
 MIN_AREA_MM2 = 4.0       # downward faces smaller than this in total are not a need
 
@@ -66,12 +72,19 @@ def skipped_note(printer_label: str) -> str:
             f"support can be judged")
 
 
-def support_conflicts(needs: List[Tuple[str, Dict[str, Optional[float]]]]) -> List[str]:
-    """One warning line per pair of parts one threshold cannot serve (see the module's rule)."""
+def grid_note(names: List[str], engine: str) -> str:
+    """Said once when parts of a grid engine were left out of the support check."""
+    return (f"support threshold check skipped for {', '.join(names)} ({engine}): a marching-cubes mesh scatters its "
+            f"face angles, so no angle can be read off it; check supports there with maceff_agentcad gcode supports")
+
+
+def support_conflicts(needs: List[Tuple[str, Dict[str, Optional[float]]]], exempt=()) -> List[str]:
+    """One warning line per pair of parts one threshold cannot serve (see the module's rule). A pair with a
+    part in ``exempt`` (it carries its own per-object threshold, the fix) is not reported."""
     out = []
     for p, a in needs:
         for q, b in needs:
-            if p == q or a["off"] is None or b["on"] is None or not b["on"] < a["off"]:
+            if p in exempt or q in exempt or p == q or a["off"] is None or b["on"] is None or not b["on"] < a["off"]:
                 continue
             lo, hi = 90.0 - a["off"], 90.0 - b["on"]        # the threshold must be above hi and at most lo
             out.append(

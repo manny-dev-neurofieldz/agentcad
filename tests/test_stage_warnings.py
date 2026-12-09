@@ -196,3 +196,82 @@ def test_a_project_that_cannot_be_read_back_says_so_on_stderr_and_a_reader_bug_i
 def test_a_printer_without_an_overhang_default_says_the_support_check_was_skipped():
     from maceff_agentcad import stagecheck
     assert "skipped" in stagecheck.skipped_note("Formlabs")
+
+
+# --- a grid engine's mesh, a per-object threshold that concerns one pair, an advisory that fails -----------------
+
+CONE = ('from voxelcad import Cylinder\n\n\ndef build():\n'
+        '    return Cylinder(h=8.4, r1=0.5, r2=10.0)        # a cone on its tip: its flank looks down 50 deg\n')
+
+
+def mixed_plate(tmp_path, monkeypatch, capsys, cone_limit=None):
+    """An assembly of a fake box arm (35 deg tilt, [qc.limits] max_overhang_deg 60) and a voxelcad cone."""
+    real = cli._engine_for
+    monkeypatch.setattr(cli, "_engine_for",
+                        lambda name, cfg: FakeBoxEngine() if cfg.engine == "fake" else real(name, cfg))
+    parent = tmp_path / "designs" / "asm"
+    parent.mkdir(parents=True)
+    (parent / "maceff-agentcad.toml").write_text(
+        f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n[output]\nbase_dir = "{tmp_path}"\n'
+        'sub_dir = "designs"\n' + SMALL_PRINTER + '[qc]\nprinter = "synth"\n')
+    arm = parent / "parts" / "arm"
+    cone = parent / "parts" / "cone"
+    up = f"[{math.sin(math.radians(35)):.6f}, 0, {math.cos(math.radians(35)):.6f}]"
+    for folder, engine, extra in ((arm, "fake", f"[qc]\npose = {{ up = {up} }}\n[qc.limits]\nmax_overhang_deg = 60\n"),
+                                  (cone, "voxelcad", "[engine.voxelcad]\nvoxel_size = 0.15\nmc_stride = 1\n")):
+        folder.mkdir(parents=True)
+        (folder / "maceff-agentcad.toml").write_text(
+            f'[project]\nname = "{folder.name}"\nengine = "{engine}"\n[output]\nbase_dir = "{parent}"\n'
+            f'sub_dir = "parts"\ndefault_views = ["iso"]\n{extra}')
+    (arm / "arm.fake").write_text("volume = 10\nsize = 20, 10, 40\n")
+    (cone / "cone.py").write_text(CONE)
+    for folder, src in ((arm, "arm.fake"), (cone, "cone.py")):
+        for argv in (["session", "start", str(folder)], ["session", "iterate", str(folder), str(folder / src)],
+                     ["session", "finalize", str(folder)]):
+            cli.main(argv)
+    capsys.readouterr()
+    return parent
+
+
+@pytest.mark.skipif("voxelcad" not in __import__("maceff_agentcad.engines", fromlist=["x"]).list_engines()
+                    or not __import__("maceff_agentcad.engines", fromlist=["x"]).get_engine("voxelcad").available(),
+                    reason="voxelcad backend not available")
+def test_a_grid_engines_mesh_is_not_read_for_support_and_the_note_says_why(tmp_path, monkeypatch, capsys, base):
+    asm = mixed_plate(tmp_path, monkeypatch, capsys)
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "warning: support threshold" not in out         # the marching-cubes scatter would put the cone at the limit
+    (note,) = [ln for ln in out.splitlines() if "support threshold check skipped for cone" in ln]
+    assert "voxelcad" in note and "scatter" in note
+
+
+def three_part_plate(tmp_path, monkeypatch, capsys):
+    return tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 35, 60), ("lug", 40, None), ("cube", 0, None)])
+
+
+def test_a_per_object_threshold_silences_only_the_pair_it_concerns(tmp_path, monkeypatch, capsys, base):
+    asm = three_part_plate(tmp_path, monkeypatch, capsys)
+    real = targets.JobPart
+
+    def with_override(name, stl, **kw):
+        if name == "cube":
+            kw["settings"] = {"support_material_threshold": "60"}
+        return real(name, stl, **kw)
+
+    monkeypatch.setattr(targets, "JobPart", with_override)
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "warning: support threshold: lug needs support" in out      # the cube's override is not the lug's fix
+
+
+def test_an_advisory_that_fails_is_said_on_stderr_and_keeps_the_files_and_the_exit_status(tmp_path, monkeypatch, capsys, base):
+    from maceff_agentcad import stagecheck
+    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 35, 60), ("lug", 40, None)])
+
+    def boom(*a, **k):
+        raise ValueError("bad instances_count")
+
+    monkeypatch.setattr(stagecheck, "object_overrides", boom)
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0 and (tmp_path / "s" / "asm.3mf").is_file()
+    assert "staged asm" in out and "warning check failed: bad instances_count" in err
