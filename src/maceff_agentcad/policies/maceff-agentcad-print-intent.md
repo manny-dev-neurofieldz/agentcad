@@ -117,6 +117,20 @@ warning: support threshold: bracket needs support on overhangs from 48 deg from 
 
 Next: stage the two parts on separate plates (one `stage` per part project), or keep one plate and paint an enforcer or blocker on the object in the slicer, then slice and read the support map with `maceff_agentcad gcode supports`.
 
+A staged project is stamped. Beside the 3MF, the prusaslicer target writes `<name>.stamp.json` (the writer and version, the UTC time, the md5 of the project and the Application its model names). Nothing else changes in the files. Every later reader compares the project with that stamp: when the md5 differs, it says first which program last wrote the file and when, before analysing it. A PrusaSlicer re-save is the usual cause: it renames the model's Application to `PrusaSlicer-2.9.6` (checked with a headless `prusa-slicer --export-3mf`; the GUI keeps the settings in the project, the headless export without a loaded configuration drops them). A project with no stamp, an older one, is read without comment. Restaging into a folder whose project (the one this job writes, never a neighbour's) was changed after stage wrote it never overwrites the operator's copy: it is renamed to `<name>.edited-<time of the edit>.3mf`, the staged project is written fresh, and stage says so.
+
+```console
+# illustration only (the 3MF was saved in the PrusaSlicer GUI after staging)
+$ maceff_agentcad gcode check staged/plate.3mf
+  warning: plate.3mf was written by PrusaSlicer-2.9.6 at 2026-12-08T21:47:18Z, not by maceff-agentcad 0.1.0's stage at 2026-12-08T21:41:02Z; its settings and placement may no longer be what stage wrote
+$ maceff_agentcad stage hex_tray --target prusaslicer -o staged
+  note: plate.3mf had been changed since stage wrote it (see its stamp); kept as plate.edited-20261208T214118Z.3mf, and the staged project is written fresh
+```
+
+The project, its placement file and its stamp are written under temporary names and renamed into place together, the stamp last; when any step fails, what was there before stays whole and the moved-aside copy is put back, and a folder that cannot take the rename, or a directory standing at one of the three names, is refused by name before anything is written. An earlier copy that cannot be put back, or cannot be removed once the new files are in place, is named on stderr with where it sits (tests/test_stage_stamp.py). Texts read from a project (the Application) are echoed on one line, printable and shortened.
+
+Next: diff the kept copy's settings against the intent with `maceff_agentcad gcode check` before deciding which of the two to slice.
+
 ## 5 Constraints to Probe
 
 - Only a finalized part is staged: `maceff_agentcad stage PROJECT` refuses a part without an export of its latest iteration and says to finalize it.
@@ -124,6 +138,7 @@ Next: stage the two parts on separate plates (one `stage` per part project), or 
 - An assembly's row must fit the bed it is placed on: `maceff_agentcad stage` refuses a row deeper than the bed with both depths, before anything is written.
 - A per-object override is flagged: `maceff_agentcad stage` prints `warning: per-object overrides` naming each object and key (tests/test_stage_warnings.py), and none for a project without them.
 - Support thresholds are warned about only when both parts say what they need: a part with no stated `[qc.limits] max_overhang_deg` never needs support left out, faces on the bed and under 4 mm2 in all are ignored, and each need is the lowest (or, left out, the highest) angle at which the faces reach that area, so a lone sliver does not warn. Unsure is no warning (tests/test_stage_warnings.py: a compatible pair, a pair with no stated limits, a voxelcad part on a mixed plate, and a pair covered by a per-object threshold stay silent). The rule does not read per-feature overhang limits from a program's annotations, bridge ceilings, or the layer height of the bed band.
+- A project another program saved is reported, and a restage keeps it: `maceff_agentcad gcode check PROJECT.3mf` prints `warning: ... was written by <application> at <time>, not by maceff-agentcad` when the md5 differs from `<name>.stamp.json`, and nothing for an untouched or unstamped project; `maceff_agentcad stage` renames a changed project to `<name>.edited-<time>.3mf` instead of overwriting it (tests/test_stage_stamp.py: a neighbour's project in the same folder is left alone, a failed write leaves the old project, placement and stamp whole, a read-only folder is refused in a sentence, an Application with a newline stays one line).
 - A count of copies is at least 1: `maceff_agentcad stage --copies N` refuses below that by name.
 
 ## 6 Integration with Other Policies

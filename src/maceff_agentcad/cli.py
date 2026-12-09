@@ -1040,7 +1040,19 @@ def cmd_gcode_check(args):
     from maceff_agentcad.gcode import check
     from maceff_agentcad.targets import TargetError
 
-    cfg = check.embedded_config(Path(args.file))
+    if Path(args.file).is_file() and check.is_3mf(args.file):
+        from maceff_agentcad.targets import stamp
+        changed = stamp.changed_notice(args.file)
+        if changed:
+            print(f"  warning: {changed}", file=sys.stderr if args.json else sys.stdout)
+    from maceff_agentcad.gcode.bgcode import BGCodeError
+    try:
+        cfg = check.embedded_config(Path(args.file))
+    except BGCodeError:
+        raise                                   # main's handler names the file and the --no-verify hint
+    except ValueError as e:                     # a 3MF without its settings, a file with none: a sentence, not a traceback
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
     source_path = None
     if args.project:
         source_path = Path(args.project)

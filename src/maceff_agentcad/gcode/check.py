@@ -58,8 +58,8 @@ def config_from_3mf(path: Union[str, Path]) -> Dict[str, str]:
         raise ValueError(f"{path.name} is not a readable 3MF: {e}") from None
     except KeyError:
         raise ValueError(f"{path.name} is a 3MF without {THREEMF_CONFIG}: it carries no PrusaSlicer "
-                         f"configuration (save the project from PrusaSlicer, or stage it with the prusaslicer "
-                         f"target)") from None
+                         f"configuration (re-stage it with the prusaslicer target, or save the project from PrusaSlicer "
+                         f"with its settings; a headless --export-3mf without a loaded configuration drops them)") from None
     return config_from_text(data.decode("utf-8", errors="replace"))
 
 

@@ -163,10 +163,32 @@ def cmd_stage(args):
     _, conflicts = targets.layer_native(mapped, native)
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
+    from maceff_agentcad.targets import stamp
+    kept = []                                       # only this job's own project is ever moved aside
+    mine = out_dir / f"{job.name}.3mf"
+    try:
+        moved = stamp.keep_edited(mine) if mine.is_file() else None
+    except OSError as e:
+        return _refuse(f"{mine.name} was changed since stage wrote it and could not be kept aside in "
+                       f"{out_dir}: {e.strerror or e}; nothing was staged, and {mine.name} is untouched")
+    if moved is not None:
+        kept.append((mine, moved))
     try:
         written = target.write_job(job, out_dir)
-    except targets.TargetError as e:
-        return _refuse(e)
+    except BaseException as e:                      # any failure: the operator's copy goes back
+        for p, k in kept:
+            try:
+                if not p.exists():
+                    k.rename(p)
+            except OSError as back:
+                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name}",
+                      file=sys.stderr)
+        if isinstance(e, targets.TargetError):
+            return _refuse(e)
+        raise
+    for p, k in kept:
+        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
+              f"and the staged project is written fresh")
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
