@@ -421,6 +421,10 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 **7.2 Settings That Are Never Compared**
 - Which settings does the comparison leave out, and why?
 
+**7.3 Layer Time by Height Band**
+- Where does a layer's time come from, and which source is used when?
+- Which direction of difference does the comparison flag, and with what factor?
+
 **8 Recipes**
 - How is a sliced file read and checked against the intent it was meant to print with?
 - How are two slices compared?

@@ -3,8 +3,8 @@
 ``gcode summary`` and ``gcode compare`` both start here, so the two commands report the same numbers for the
 same file. A .bgcode is decoded a single time (the pure-Python decoder is the slow part of reading one) and
 gives its statistics from the print and printer metadata blocks. A plain file gives them from the comments a
-slicer writes after the G-code (``; estimated printing time (normal mode) = 1h 2m 3s``). Nothing here
-computes a time: a duration is read from the file or it is unknown.
+slicer writes after the G-code (``; estimated printing time (normal mode) = 1h 2m 3s``). The file's stated time is read, never computed; layer times
+(``layertime``) come from its M73 lines or are estimated from its moves, and the record names which.
 """
 
 import re
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Union
 
-from maceff_agentcad.gcode import bgcode, check
+from maceff_agentcad.gcode import bgcode, check, layertime
 from maceff_agentcad.gcode import model as gm
 from maceff_agentcad.gcode.model import DEFAULT_FILAMENT_DIAMETER
 
@@ -115,13 +115,14 @@ def _first_number(value: str, default: float) -> float:
         return default
 
 
-def summary_record(s: Sliced) -> Dict:
+def summary_record(s: Sliced, time_source: str = "auto", band_mm: Optional[float] = None) -> Dict:
     """The record ``gcode summary --json`` prints (schema maceff_agentcad.gcode.summary/1).
 
     The slicer's density and diameter come from the file's configuration and the stated filament total from
     its statistics, read the same way from a .bgcode (its slicer and print metadata) and from a plain file (its
     configuration block and the statistics written before it), so one slice summarizes the same in either
-    format. ``estimated_time``: the time the file states, or null."""
+    format. ``estimated_time``: the time the file states, or null. ``layer_time``: layer time by height band
+    (``maceff_agentcad.gcode.layertime``), its source named."""
     density = _first_number(s.config.get("filament_density", ""), 0.0) or None
     diameter = _first_number(s.config.get("filament_diameter", ""), DEFAULT_FILAMENT_DIAMETER)
     rec = gm.summary(s.model, diameter, density)
@@ -129,4 +130,5 @@ def summary_record(s: Sliced) -> Dict:
     if stated is not None:
         rec["filament_used_stated_mm"] = stated
     rec["estimated_time"] = stated_time(s.stated)
+    rec["layer_time"] = layertime.table(s.model, time_source, band_mm)
     return rec

@@ -37,7 +37,7 @@ def record(a, b, **kw):
 def test_a_fixture_pair_matches_the_hand_computed_deltas(files):
     r = record(files["a"], files["b"])
     a, b, d = r["a"], r["b"], r["delta"]
-    assert r["schema"] == "maceff_agentcad.gcode.compare/1" and list(r) == ["schema", "a", "b", "delta", "settings"]
+    assert r["schema"] == "maceff_agentcad.gcode.compare/1" and list(r) == ["schema", "a", "b", "delta", "settings", "layer_time"]
     # the printing time each file states: 1h 2m 3s = 3723 s, 56m 22s = 3382 s; B minus A = -341 s
     assert a["estimated_time"] == {"seconds": 3723, "text": "1h 2m 3s"}
     assert b["estimated_time"] == {"seconds": 3382, "text": "56m 22s"}
