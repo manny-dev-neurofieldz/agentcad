@@ -23,6 +23,8 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 
 ## Commands
 
+- `maceff_agentcad base-audit`: List keys of a base configuration that the named presets do not give
+- `maceff_agentcad base-config`: Build a slicer base configuration from named presets, with provenance
 - `maceff_agentcad check`: Check HTML viewer for JS errors
 - `maceff_agentcad compare`: COMPARE: loop counts per plane (a gate), sampled deviation, overlays
 - `maceff_agentcad config-init`: Create maceff-agentcad.toml in current dir
@@ -961,7 +963,7 @@ Commands: `maceff_agentcad new-project`, `maceff_agentcad projects`, `maceff_age
 
 ### maceff-agentcad-prusaslicer: PrusaSlicer Target: A Project File from a Complete Configuration
 
-Commands: `none`
+Commands: `maceff_agentcad base-config`, `maceff_agentcad base-audit`
 
 **1 The Base Configuration**
 - What is the base configuration, and why does maceff-agentcad not ship one?
@@ -970,6 +972,11 @@ Commands: `none`
 
 **1.1 The Default**
 - How is a default base configuration set, and where must it not be kept?
+
+**1.2 A Base from Named Presets**
+- How is a base configuration derived from a printer, a print and a filament preset, and where does the slicer's default come in?
+- What does the provenance file say, and what does the audit call a leak?
+- Where does the command look for the vendor bundle, and what does it not evaluate?
 
 **2 The Settings a Project Carries**
 - In what order are the settings layered?
