@@ -341,3 +341,29 @@ def test_a_leftover_of_an_interrupted_stage_is_named_on_the_next_run_and_left_al
     assert rc == 0, err
     assert f"note: leftover from an interrupted stage: {left.name}" in text and "earlier copy of asm.3mf" in text, text
     assert mine.name not in text and left.read_text() == "earlier copy" and mine.exists()
+
+
+@pytest.mark.parametrize("exc", [OSError(28, "No space left on device"), KeyboardInterrupt()])
+def test_a_failure_after_a_linked_target_was_overwritten_keeps_the_edited_copy(tmp_path, monkeypatch, capsys, base,
+                                                                                exc):
+    # The in-place path copies the new 3MF over the link's target before the placement and stamp; a failure after
+    # that leaves the link resolving but its target no longer holds the edited bytes: the kept copy must stay.
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
+    (out / "asm.3mf").symlink_to(real / "asm.3mf")
+    resave_as_prusaslicer(real / "asm.3mf")
+    edited = (real / "asm.3mf").read_bytes()
+    from maceff_agentcad.targets import prusaslicer as ps
+
+    def overwrite_then_fail(self, job, out_dir):
+        (real / "asm.3mf").write_bytes(b"a new project, part of a rewrite that then failed")
+        raise exc
+    monkeypatch.setattr(ps.PrusaSlicerTarget, "write_job", overwrite_then_fail)
+    try:
+        restage_with_two_copies(capsys, asm, base, out)
+    except (OSError, KeyboardInterrupt):
+        pass
+    kept = list(out.glob("asm.edited-*.3mf"))
+    assert len(kept) == 1 and kept[0].read_bytes() == edited, "the edited bytes survive somewhere"

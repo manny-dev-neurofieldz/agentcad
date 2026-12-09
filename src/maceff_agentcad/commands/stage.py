@@ -179,7 +179,13 @@ def cmd_stage(args):
         for p, k in kept:
             try:
                 if p.is_symlink() and p.exists():
-                    k.unlink()                      # a link was never moved: the copy of its edited bytes goes
+                    # a link was never moved: its copy goes only if the target still holds the bytes it was copied
+                    # from; an in-place rewrite may already have written the new project over the target
+                    if stamp.md5_of(p) == stamp.md5_of(k):
+                        k.unlink()
+                    else:
+                        print(f"  note: {p.name} links to a file this stage had begun to rewrite; the edited "
+                              f"project is kept as {k.name}", file=sys.stderr)
                 elif not p.exists():
                     k.rename(p)
             except OSError as back:
