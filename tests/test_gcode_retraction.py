@@ -123,7 +123,7 @@ def test_a_retract_speed_above_the_machine_limit_is_said():
     text = _text("peg.gcode.gz").replace("G1 E-.7 F2100", "G1 E-.7 F9000").replace("; retract_speed = 35", "; retract_speed = 150")
     found = _by(retraction.check(retraction.read(text), _config(text)).findings)
     assert found["retract speed"].severity == "warning"
-    assert "machine_max_feedrate_e = 100" in found["retract speed"].sentence()
+    assert "M203" in found["retract speed"].sentence()        # the file's own limit line (review round 1)
 
 
 def test_retractions_where_the_configuration_says_none_warn():
@@ -185,3 +185,91 @@ def test_the_command_prints_the_readback_and_json_carries_it(tmp_path, name):
     assert {f["key"] for f in got} >= {"retraction length", "retract speed", "deretract speed"}
     assert all(f["severity"] == "ok" for f in got)
     assert "retraction: read from the moves:" in err
+
+
+# --- review round 1: what the reader cannot tell is not checked; causes are possibilities --------------------------
+# Real-file variants below are edited copies of the real slices, made in the test by string replacement.
+
+def _check_text(text):
+    return retraction.check(retraction.read(text), _config(text))
+
+
+def test_a_warning_states_its_cause_as_a_possibility_not_a_fact():
+    text = _text("peg.gcode.gz")
+    first = text.index("G1 E-.7 F2100")
+    edited = text[:first] + text[first:].replace("G1 E-.7 F2100", "G1 E-.9 F2100", 5)
+    sentence = _by(_check_text(edited).findings)["retraction length"].sentence()
+    assert "may have been edited or post-processed" in sentence and "the file was edited" not in sentence
+
+
+def test_a_peg_without_layer_comments_is_not_compared():
+    # the peg with every ;LAYER_CHANGE line removed: its start G-code's E-2 can no longer be told apart
+    text = "\n".join(l for l in _text("peg.gcode.gz").split("\n") if not l.startswith(";LAYER_CHANGE"))
+    res = _check_text(text)
+    assert res.findings == []
+    assert any("not checked" in n and ";LAYER_CHANGE" in n for n in res.notes)
+    assert any(n.startswith("retraction: read from the moves:") for n in res.notes)
+
+
+def test_a_peg_with_a_tool_change_is_not_compared():
+    # the peg with a T1 line after its first layer change, and retract_length given per extruder
+    text = _text("peg.gcode.gz").replace(";LAYER_CHANGE\n", ";LAYER_CHANGE\nT1\n", 1)
+    text = text.replace("; retract_length = 0.7\n", "; retract_length = 0.7,1.2\n")
+    res = _check_text(text)
+    assert res.findings == []
+    assert any("not checked" in n and "T1" in n for n in res.notes)
+
+
+def test_a_list_key_with_values_per_extruder_is_not_compared():
+    text = _text("peg.gcode.gz").replace("; retract_length = 0.7\n", "; retract_length = 0.7,1.2\n")
+    res = _check_text(text)
+    found = _by(res.findings)
+    assert "retraction length" not in found and found["retract speed"].severity == "ok"
+    assert any("not checked" in n and "retract_length = 0.7,1.2" in n for n in res.notes)
+    same = _text("peg.gcode.gz").replace("; retract_length = 0.7\n", "; retract_length = 0.7,0.7\n")
+    assert _by(_check_text(same).findings)["retraction length"].severity == "ok"
+
+
+def test_a_relative_z_hop_leaves_the_lift_unchecked():
+    # the z-hop slice with its first hop rewritten as a relative move
+    text = _text("retract_zhop.gcode.gz")
+    at = text.index("G1 E-.5 F2700\nG1 Z.8 F720\n")
+    text = text[:at] + text[at:].replace("G1 Z.8 F720\n", "G91\nG1 Z.4 F720\nG90\n", 1)
+    res = _check_text(text)
+    found = _by(res.findings)
+    assert "retraction lift" not in found and found["retraction length"].severity == "ok"
+    assert any("not checked" in n and "G91" in n for n in res.notes)
+
+
+# --- review round 1: the machine limit is the file's own M203 line --------------------------------------------------
+
+def _fast_peg():
+    return _text("peg.gcode.gz").replace("G1 E-.7 F2100", "G1 E-.7 F9000").replace("; retract_speed = 35", "; retract_speed = 150")
+
+
+def test_the_limit_warning_names_the_files_m203_line():
+    f = _by(_check_text(_fast_peg()).findings)["retract speed"]
+    assert f.severity == "warning" and "M203 X300 Y300 Z40 E100" in f.sentence() and "line 16" in f.sentence()
+
+
+def test_a_higher_m203_limit_is_no_warning():
+    text = _fast_peg().replace("M203 X300 Y300 Z40 E100", "M203 X300 Y300 Z40 E200")
+    assert _by(_check_text(text).findings)["retract speed"].severity == "ok"
+
+
+def test_without_an_m203_line_the_limit_is_not_asserted():
+    text = "\n".join(l for l in _fast_peg().split("\n") if not l.startswith("M203"))
+    res = _check_text(text)
+    assert _by(res.findings)["retract speed"].severity == "ok"
+    assert any("not checked" in n and "M203" in n and "machine_max_feedrate_e = 100" in n for n in res.notes)
+
+
+# --- review round 1: two wipe layouts, as measured -------------------------------------------------------------------
+
+def test_the_wipe_slice_has_two_layouts_and_the_finding_says_both():
+    text = _text("retract_wipe.gcode.gz")
+    rb = retraction.read(text)
+    after = rb.record()["after_wipe"]
+    assert after["0"] == 33 and sum(c for v, c in after.items() if v != "0") == 28
+    sentence = _by(retraction.check(rb, _config(text)).findings)["wipe"].sentence()
+    assert "33 finish along the wipe" in sentence and "28 finish standing still after it" in sentence
