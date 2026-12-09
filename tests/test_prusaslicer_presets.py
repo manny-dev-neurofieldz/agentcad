@@ -418,3 +418,55 @@ def test_the_golden_pair_slice_agrees_with_the_printer_layer(tmp_path):
     assert counts["checked"] > 250
     assert [x.key for x in leaks if x.kind == "printer"] == ["binary_gcode"]
     assert {"filament_abrasive", "temperature"} <= {x.key for x in leaks}      # the donor was ASA: the audit sees it
+
+
+# --- the result does not depend on the slicer being installed ---------------------------------------------------
+
+def test_the_audit_gives_the_same_two_leaks_with_no_slicer_on_the_path(files, tmp_path, capsys, monkeypatch):
+    """CI has no PrusaSlicer: the percentage-only settings come from the list shipped with the package, so a
+    format-only difference (70% against 70) is not a leak there either."""
+    bundle_path, defaults = files
+    monkeypatch.setattr(ps, "slicer_program", lambda: None)
+    monkeypatch.delenv(ps.SLICER_ENV, raising=False)
+    out = tmp_path / "base.ini"
+    run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
+    donor = tmp_path / "donor.ini"
+    donor.write_text(out.read_text().replace("filament_abrasive = 0", "filament_abrasive = 1")
+                     .replace("retract_before_wipe = 70%", "retract_before_wipe = 70"))
+    rc, stdout, _ = run_cli(capsys, "base-audit", donor, *FLAGS, "--bundle", bundle_path, "--defaults", defaults)
+    assert rc == 1 and "1 leak(s)" in stdout and "retract_before_wipe" not in stdout
+    rc, stdout, _ = run_cli(capsys, "base-audit", "tests/data/base_config/donor.ini", *FLAGS, "--bundle", bundle_path,
+                            "--defaults", defaults)
+    assert rc == 1 and "2 leak(s)" in stdout
+
+
+def test_the_shipped_percentage_list_names_its_slicer_and_the_provenance_says_which_list_was_used(files, tmp_path,
+                                                                                               capsys, monkeypatch):
+    shipped = presets.shipped_percent_keys()
+    assert shipped["version"].startswith("2.") and "retract_before_wipe" in shipped["keys"]
+    bundle_path, defaults = files
+    monkeypatch.setattr(ps, "slicer_program", lambda: None)
+    out = tmp_path / "base.ini"
+    run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
+    prov = json.loads((tmp_path / "base.provenance.json").read_text())
+    assert prov["percent_keys"] == {"source": "shipped", "slicer_version": shipped["version"], "count": len(shipped["keys"])}
+    assert pconfig.parse_ini(out.read_text())["retract_before_wipe"] == "70%"
+
+
+def test_a_live_slicers_list_is_used_and_named_when_there_is_one(files, tmp_path, capsys, monkeypatch):
+    bundle_path, defaults = files
+    monkeypatch.setattr(ps, "slicer_program", lambda: "/nonexistent/prusa-slicer")
+    monkeypatch.setattr(presets, "slicer_version", lambda program: "9.9.9")
+    monkeypatch.setattr(presets, "percent_keys", lambda program: frozenset({"retract_before_wipe", "layer_height"}))
+    out = tmp_path / "base.ini"
+    run_cli(capsys, "base-config", *FLAGS, "--bundle", bundle_path, "--defaults", defaults, "-o", out)
+    prov = json.loads((tmp_path / "base.provenance.json").read_text())
+    assert prov["percent_keys"] == {"source": "slicer", "slicer_version": "9.9.9", "count": 2}
+
+
+def test_the_shipped_list_equals_the_installed_slicers_when_the_versions_match():
+    program, _ = _real()
+    shipped = presets.shipped_percent_keys()
+    if not presets.slicer_version(program).startswith(shipped["version"].split("+")[0]):
+        pytest.skip("another PrusaSlicer version than the one the list was captured from")
+    assert presets.percent_keys(program) == frozenset(shipped["keys"])

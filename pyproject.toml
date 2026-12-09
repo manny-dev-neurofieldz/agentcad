@@ -44,6 +44,7 @@ maceff_agentcad = [
     "skills/*/*.md",
     "agents/*.md",
     "assets/icon.png",
+    "targets/data/*.json",
 ]
 
 [tool.pytest.ini_options]

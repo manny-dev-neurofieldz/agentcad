@@ -274,6 +274,26 @@ def percent_keys(program: str) -> frozenset:
     return frozenset(out)
 
 
+def shipped_percent_keys() -> dict:
+    """The percentage-only settings captured from a PrusaSlicer's ``--help-fff`` and shipped with the package
+    (``data/prusaslicer_percent_keys.json``: ``version`` of that slicer and the ``keys``)."""
+    from importlib import resources
+    return json.loads(resources.files("maceff_agentcad.targets").joinpath("data", "prusaslicer_percent_keys.json")
+                      .read_text(encoding="utf-8"))
+
+
+def percent_keys_for(program: Optional[str]) -> Tuple[frozenset, dict]:
+    """The percentage-only settings and a record of where the list came from: the installed slicer's own help when
+    there is one that answers, else the list shipped with the package, so the result does not depend on the slicer
+    being installed."""
+    live = percent_keys(program) if program else frozenset()
+    if live:
+        return live, {"source": "slicer", "slicer_version": slicer_version(program), "count": len(live)}
+    shipped = shipped_percent_keys()
+    return frozenset(shipped["keys"]), {"source": "shipped", "slicer_version": shipped["version"],
+                                        "count": len(shipped["keys"])}
+
+
 def canonical(value: str, percent: bool = False) -> str:
     """A value as the slicer writes it back: ``0.30`` is ``0.3``, ``2.0`` is ``2``, and a bare number in a setting
     that is a percentage (``percent``) is that percentage (a bundle may write ``80`` for ``80%``). A list of numbers
@@ -326,13 +346,13 @@ def build(bundle: Bundle, defaults: Dict[str, str], names: Dict[str, str], perce
     return Base(settings, source, presets, sorted(set(dropped)))
 
 
-def provenance(base: Base, bundle: Bundle, slicer: str) -> dict:
+def provenance(base: Base, bundle: Bundle, slicer: str, percent: Optional[dict] = None) -> dict:
     """The sidecar of a built base: the slicer and bundle it came from, the presets and their chains, and per
     key where its value came from."""
     digest = hashlib.sha256(bundle.path.read_bytes()).hexdigest()
     return {"schema": SCHEMA, "slicer": slicer,
             "bundle": {"file": bundle.path.name, "config_version": bundle.version, "sha256": digest},
-            "presets": base.presets, "keys": base.source, "not_settings": base.dropped}
+            "percent_keys": percent or {}, "presets": base.presets, "keys": base.source, "not_settings": base.dropped}
 
 
 def format_ini(base: Base, header: str) -> str:

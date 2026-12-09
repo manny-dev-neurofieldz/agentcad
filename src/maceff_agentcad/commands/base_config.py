@@ -32,8 +32,8 @@ def _context(args):
                           "MACEFF_AGENTCAD_PRUSASLICER), or pass --defaults FILE, a configuration it exported")
     names = {"printer": args.printer, "print": args.print, "filament": args.filament}
     version = presets.slicer_version(program) if program else ""
-    percent = presets.percent_keys(program) if program else frozenset()
-    return bundle, defaults, names, version, percent
+    percent, percent_from = presets.percent_keys_for(program)
+    return bundle, defaults, names, version, (percent, percent_from)
 
 
 def cmd_base_config(args):
@@ -41,13 +41,13 @@ def cmd_base_config(args):
     from maceff_agentcad.targets import prusaslicer_presets as presets
 
     try:
-        bundle, defaults, names, version, percent = _context(args)
+        bundle, defaults, names, version, (percent, percent_from) = _context(args)
         base = presets.build(bundle, defaults, names, percent)
         out = Path(args.output)
         sidecar = out.with_name(out.name[:-4] if out.suffix == ".ini" else out.name).with_suffix(".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
         out.write_text(presets.format_ini(base, header), encoding="utf-8")
-        sidecar.write_text(json.dumps(presets.provenance(base, bundle, version), indent=2, sort_keys=True) + "\n",
+        sidecar.write_text(json.dumps(presets.provenance(base, bundle, version, percent_from), indent=2, sort_keys=True) + "\n",
                            encoding="utf-8")
     except TargetError as e:
         return _refuse(e)
@@ -69,7 +69,7 @@ def cmd_base_audit(args):
     from maceff_agentcad.targets import prusaslicer_presets as presets
 
     try:
-        bundle, defaults, names, _, percent = _context(args)
+        bundle, defaults, names, _, (percent, _from) = _context(args)
         settings = pconfig.load(args.file)
         leaks, counts = presets.audit(settings, bundle, defaults, names, percent)
     except TargetError as e:
