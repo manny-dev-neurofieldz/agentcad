@@ -195,3 +195,56 @@ def test_a_damaged_bgcode_keeps_main_s_message_with_the_path_and_the_no_verify_h
     bad.write_bytes(bytes(raw))
     rc, out, err = run_cli(capsys, "gcode", "check", bad)
     assert rc == 1 and str(bad) in err and "--no-verify" in err and "Traceback" not in err, err
+
+
+def listing(out):
+    return {p.name: (p.read_bytes() if p.is_file() else "dir") for p in sorted(out.iterdir())}
+
+
+def test_a_directory_at_a_final_name_refuses_before_anything_moves(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    resave_as_prusaslicer(out / "asm.3mf")
+    (out / "asm.placement.json").unlink()
+    (out / "asm.placement.json").mkdir()
+    before = listing(out)
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 2 and "Traceback" not in err, (rc, err)
+    assert "asm.placement.json" in err and "directory" in err, err
+    assert listing(out) == before, "nothing moved: the edited project is where it was, no .prev or .tmp left"
+
+
+def test_a_held_file_that_cannot_be_put_back_is_named_with_where_it_sits(tmp_path, monkeypatch, capsys):
+    (tmp_path / "p.3mf").write_text("old project")
+    (tmp_path / "p.stamp.json").write_text("old stamp")
+    (tmp_path / "p.3mf.tmp").write_text("new project")
+    (tmp_path / "p.stamp.json.tmp").write_text("new stamp")
+    real = os.replace
+
+    def replace(src, dst):
+        src, dst = Path(src), Path(dst)
+        if src.name == "p.stamp.json.tmp" or src.name == "p.3mf.prev":
+            raise OSError(5, "Input/output error")      # the stamp cannot go in, and the held project cannot go back
+        return real(src, dst)
+    monkeypatch.setattr(stampmod.os, "replace", replace)
+    with pytest.raises(OSError):
+        stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
+                          (tmp_path / "p.stamp.json.tmp", tmp_path / "p.stamp.json")])
+    err = capsys.readouterr().err
+    assert "p.3mf" in err and str(tmp_path / "p.3mf.prev") in err, err
+    assert (tmp_path / "p.3mf.prev").read_text() == "old project"
+
+
+def test_a_hold_that_cannot_be_removed_after_a_complete_install_is_a_note(tmp_path, monkeypatch, capsys):
+    (tmp_path / "p.3mf").write_text("old project")
+    (tmp_path / "p.3mf.tmp").write_text("new project")
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name.endswith(".prev"):
+            raise OSError(13, "Permission denied")
+        return real(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
+    assert (tmp_path / "p.3mf").read_text() == "new project"
+    err = capsys.readouterr().err
+    assert "note:" in err and "p.3mf.prev" in err, err

@@ -127,7 +127,7 @@ $ maceff_agentcad stage hex_tray --target prusaslicer -o staged
   note: plate.3mf had been changed since stage wrote it (see its stamp); kept as plate.edited-20261208T214118Z.3mf, and the staged project is written fresh
 ```
 
-The project, its placement file and its stamp are written under temporary names and renamed into place together, the stamp last; when any step fails, what was there before stays whole and the moved-aside copy is put back, and a folder that cannot take the rename is refused by name before anything is written. Texts read from a project (the Application) are echoed on one line, printable and shortened.
+The project, its placement file and its stamp are written under temporary names and renamed into place together, the stamp last; when any step fails, what was there before stays whole and the moved-aside copy is put back, and a folder that cannot take the rename, or a directory standing at one of the three names, is refused by name before anything is written. An earlier copy that cannot be put back, or cannot be removed once the new files are in place, is named on stderr with where it sits (tests/test_stage_stamp.py). Texts read from a project (the Application) are echoed on one line, printable and shortened.
 
 Next: diff the kept copy's settings against the intent with `maceff_agentcad gcode check` before deciding which of the two to slice.
 

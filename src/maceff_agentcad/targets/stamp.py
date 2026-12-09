@@ -3,9 +3,11 @@ beside it. A later reader compares the file with the stamp, so a project another
 reported before it is analysed as this tool's own output. A project with no stamp (an older one, or one
 from elsewhere) is never reported on."""
 
+import errno
 import hashlib
 import json
 import os
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,7 +81,12 @@ def discard(paths) -> None:
 
 def install(pairs) -> None:
     """Rename each (temporary, final) pair into place, in order, as one step: what was there before is held
-    aside and put back if any rename fails, and the temporary files of a failed run are removed."""
+    aside and put back if any rename fails, and the temporary files of a failed run are removed. A final name
+    that is a directory refuses before anything moves. A held file that cannot be put back, or cannot be removed
+    after a complete install, is named on stderr with where it sits."""
+    for _, final in pairs:
+        if Path(final).is_dir():
+            raise OSError(errno.EISDIR, f"{Path(final).name} is a directory in {Path(final).parent}")
     held = []                                       # (final, hold) for files that were there
     placed = []
     try:
@@ -97,12 +104,17 @@ def install(pairs) -> None:
         for final, hold in held:
             try:
                 os.replace(hold, final)
-            except OSError:
-                pass
+            except OSError as e:
+                print(f"note: {final.name} could not be put back ({e.strerror or e}); the earlier copy is "
+                      f"held as {hold}", file=sys.stderr)
         discard([tmp for tmp, _ in pairs])
         raise
     for _, hold in held:
-        hold.unlink(missing_ok=True)
+        try:
+            hold.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"note: the earlier copy {hold} could not be removed ({e.strerror or e}); the new file is "
+                  f"in place", file=sys.stderr)
 
 
 def load(project: Union[str, Path]) -> Optional[dict]:
