@@ -621,7 +621,12 @@ def cmd_session_finalize(args):
             print(f"  --export-all: {session.exports_made_again} existing export(s) made again")
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
+    if session.exports_unwritten:
+        print(f"  {session.exports_unwritten} export(s) could not be written again; the old file stays and is not judged",
+              file=sys.stderr)
     if session.qc_report is not None:
+        if session.qc_report.get("not_judged"):
+            print(f"  QC {session.qc_report['not_judged']}", file=sys.stderr)
         for f in session.qc_report["findings"]:
             print(f"  QC {f['severity']}: {f['sentence']}")
     if session.qc_failed:

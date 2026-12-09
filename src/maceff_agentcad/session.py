@@ -418,8 +418,11 @@ class DesignSession:
         that have no export yet unless ``export_all``. Returns the path to
         the generated index.html.
         """
+        self.exports_unwritten = 0
+        self.exports_rewritten = 0
         self.exports_made_again = 0       # iterations whose export existed and was made again (export_all)
         self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
+        self.exports_unwritten = 0        # ... and that could not be made again, so the old file stays unjudged
         if not self.iterations:
             raise RuntimeError("No iterations to finalize")
 
@@ -463,12 +466,13 @@ class DesignSession:
             src_mtime = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
             if existing.exists() and export_all:
                 self.exports_made_again += 1
+            rewrite = False
             fresh = existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime
             from maceff_agentcad import qc as qcmod
-            if fresh and qcmod.judged_facts(it.metadata) is None:
+            if fresh and qcmod.judged_facts(it.metadata, self.engine.MESH_FRAME) is None:
                 # a grid engine's export no record ties to the facts it was written with (where its mesh
                 # sits, how fine it is) is written again: QC must not judge it by the iteration's facts
-                self.exports_rewritten += 1
+                rewrite = True
                 fresh = False
             if fresh:
                 # an export at least as new as its source is the same geometry
@@ -481,6 +485,7 @@ class DesignSession:
             for warning in stl_result.warnings:
                 print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
             if stl_result.success:
+                self.exports_rewritten += rewrite
                 it.metadata["export_facts"] = qcmod.export_facts(stl_result.metadata)
                 self.project.register_stl(
                     variant, stl_result.output_path,
@@ -488,6 +493,7 @@ class DesignSession:
                 )
                 self._attach_part_meshes(variant, it)
             else:
+                self.exports_unwritten += rewrite
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",
                           file=sys.stderr)
@@ -504,7 +510,7 @@ class DesignSession:
             latest = self.iterations[-1]
             stl = self.project.exports_dir / f"{self.name}_v{latest.number}.stl"
             # the mesh QC reads is the finalize export's: its offset and resolution, not the iteration's
-            mesh_md = qcmod.judged_facts(latest.metadata)
+            mesh_md = qcmod.judged_facts(latest.metadata, self.engine.MESH_FRAME)
             self.qc_report = qcmod.run(self.config, stl if mesh_md is not None else None, qs,
                                        annotations=latest.metadata.get("qc_annotations"),
                                        origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
@@ -519,6 +525,10 @@ class DesignSession:
                 self.qc_failed = True
                 self.project.banner = (f"QC gate failed: {len(held)} error(s) on v{latest.number}, so no print "
                                        f"manifest was written. " + held[0]["sentence"])
+            elif qs.gate and mesh_md is None:
+                self.qc_failed = True
+                self.project.banner = (f"QC gate failed: v{latest.number} was {NOT_JUDGED}; no print manifest "
+                                       "was written")
         if self.qc_failed:
             # held, not finalized: the viewer shows why; iterate on without reopening
             self._finalized = False

@@ -194,7 +194,25 @@ def test_a_session_from_before_the_record_has_its_voxel_exports_written_again_an
 
 
 def test_an_engine_with_no_frame_keeps_its_existing_export(tmp_path):
-    """An export of an engine whose mesh is exact (no offset, no resolution) is not written again for want of a record."""
+    """OpenSCAD writes its mesh where the program built it: a session from before the record keeps its export."""
+    from maceff_agentcad.engines import get_engine as get
+    scad = get("openscad")
+    if not scad.available():
+        pytest.skip("OpenSCAD backend not available")
+    cfg = ProjectConfig(output=OutputConfig(base_dir=tmp_path, sub_dir="designs", default_views=["iso"], image_size=64))
+    cfg.qc = {}
+    session = DesignSession("block", scad, config=cfg)
+    session.iterate("cube([5, 5, 5]);\n")
+    session.finalize()
+    session.iterations[-1].metadata.pop("export_facts", None)
+    stl = session.project.exports_dir / "block_v1.stl"
+    before = stl.stat().st_mtime_ns
+    session.finalize()
+    assert stl.stat().st_mtime_ns == before and session.exports_rewritten == 0
+
+
+def test_a_grid_engine_iteration_without_the_frame_keys_is_still_a_grid_engines(tmp_path):
+    """The engine decides whether a mesh has a frame, not which keys its iteration happens to carry."""
     session, source = _session(tmp_path)
     session.iterate(source.read_text(), origin=source)
     session.finalize()
@@ -204,7 +222,8 @@ def test_an_engine_with_no_frame_keeps_its_existing_export(tmp_path):
     stl = session.project.exports_dir / "plate_v1.stl"
     before = stl.stat().st_mtime_ns
     session.finalize()
-    assert stl.stat().st_mtime_ns == before and session.exports_rewritten == 0
+    assert stl.stat().st_mtime_ns > before and session.exports_rewritten == 1
+    assert _plate_errors(session)                                 # judged by the new export's offset, not as exact
 
 
 def test_when_the_export_cannot_be_made_again_the_mesh_is_not_judged_by_the_iteration(tmp_path):
@@ -225,12 +244,77 @@ def test_when_the_export_cannot_be_made_again_the_mesh_is_not_judged_by_the_iter
     assert not _plate_errors(session)
 
 
-def test_finalize_and_qc_read_an_empty_record_the_same_way(tmp_path, capsys):
+def test_finalize_and_qc_read_an_empty_record_the_same_way():
     """An empty record is an exact mesh with no offset, for both; a record that is not a mapping is no record."""
     from maceff_agentcad import qc
-    assert qc.judged_facts({"export_facts": {}}) == {}
-    assert qc.judged_facts({"export_facts": "x", "mesh_offset": [1, 2, 3]}) is None
-    assert qc.judged_facts({"export_facts": {"resolution_mm_error": "boom"}}) is None
-    assert qc.judged_facts({"mesh_offset": [1, 2, 3]}) is None             # the iteration said a frame, no record: unknown
-    assert qc.judged_facts({}) == {}                                       # an exact-mesh engine, no record: nothing to know
-    assert qc.judged_facts({"export_facts": {"mesh_offset": [1, 2, 3]}}) == {"mesh_offset": [1, 2, 3]}
+    assert qc.judged_facts({"export_facts": {}}, True) == {}
+    assert qc.judged_facts({"export_facts": "x"}, True) is None
+    assert qc.judged_facts({"export_facts": {"resolution_mm_error": "boom"}}, False) is None
+    assert qc.judged_facts({}, True) is None                              # a grid engine, no record: unknown
+    assert qc.judged_facts({"mesh_offset": [1, 2, 3]}, True) is None
+    assert qc.judged_facts({}, False) == {}                               # an engine with no frame: nothing to know
+    assert qc.judged_facts({"export_facts": {"mesh_offset": [1, 2, 3]}}, True) == {"mesh_offset": [1, 2, 3]}
+
+
+def _break_export(session):
+    export = session.engine.export
+
+    def failing(*args, **kwargs):
+        result = export(*args, **kwargs)
+        result.success, result.errors = False, ["worker gone"]
+        return result
+    session.engine.export = failing
+
+
+def _gated(tmp_path, gate):
+    session, source = _session(tmp_path)
+    session.config.qc = {"gate": gate, "printer": "mk4"}
+    session.iterate(source.read_text(), origin=source)
+    session.finalize()
+    del session.iterations[-1].metadata["export_facts"]
+    _break_export(session)
+    return session
+
+
+def test_a_mesh_that_cannot_be_judged_holds_the_gate_like_an_error(tmp_path):
+    session = _gated(tmp_path, True)
+    session.finalize()
+    assert session.qc_failed and "not judged" in session.project.banner
+    assert not (session.project.exports_dir / "plate.print.json").exists()
+    assert "not judged" in session.qc_report["not_judged"]
+
+
+def test_with_the_gate_off_a_mesh_that_cannot_be_judged_is_said_not_held(tmp_path):
+    session = _gated(tmp_path, False)
+    session.finalize()
+    assert not session.qc_failed and "not judged" in session.qc_report["not_judged"]
+
+
+def test_finalize_and_qc_print_why_the_mesh_was_not_judged_and_qc_fails_on_the_gate(tmp_path, capsys):
+    from maceff_agentcad import cli
+    proj = _cli_project(tmp_path / "p")
+    (proj / "maceff-agentcad.toml").write_text((proj / "maceff-agentcad.toml").read_text().replace(
+        'printer = "mk4"', 'printer = "mk4"\ngate = true'))
+    try:
+        cli.main(["session", "finalize", str(proj)])
+    except SystemExit:
+        pass
+    _forget_records(proj)
+    import json
+    data = json.loads((proj / "_work" / "session.json").read_text())
+    Path(data["iterations"][-1]["source_path"]).write_text("this is not python (\n")
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as held:
+        cli.main(["session", "finalize", str(proj)])
+    cap = capsys.readouterr()
+    assert held.value.code == 1 and "not judged" in cap.out + cap.err and "Session finalized." not in cap.out
+    with pytest.raises(SystemExit) as failed:
+        cli.main(["qc", str(proj)])
+    cap = capsys.readouterr()
+    assert failed.value.code == 1 and "not judged" in cap.out + cap.err
+
+
+def test_exports_are_counted_as_written_again_only_when_they_were(tmp_path):
+    session = _gated(tmp_path, False)
+    session.finalize()
+    assert session.exports_rewritten == 0 and session.exports_unwritten == 1

@@ -130,6 +130,10 @@ class CADEngine(ABC):
     FILE_EXTENSION: str = ""
     #: Lower-case export formats this engine can produce.
     EXPORT_FORMATS: Tuple[str, ...] = ("stl",)
+    #: True for an engine whose mesh may sit in a frame other than the program's (a grid engine: it
+    #: reports ``mesh_offset`` and ``resolution_mm`` per export); QC then reads its mesh only through
+    #: the facts of the export that wrote it. False when the mesh is exact and where the program built it.
+    MESH_FRAME: bool = False
 
     def __init__(self, settings: Optional[Any] = None, **overrides):
         if not self.FILE_EXTENSION:

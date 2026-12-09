@@ -84,6 +84,7 @@ class VoxelCADEngine(CADEngine):
     known_settings = tuple(_DEFAULTS)
     FILE_EXTENSION = ".py"
     EXPORT_FORMATS = ("stl",)
+    MESH_FRAME = True
 
     def __init__(self, settings=None, **overrides):
         super().__init__(settings, **overrides)

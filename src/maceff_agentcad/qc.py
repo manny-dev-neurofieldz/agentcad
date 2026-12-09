@@ -635,10 +635,6 @@ def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     return {k: md[k] for k in EXPORT_FACT_KEYS if k in md}
 
 
-#: what an iteration's render says only an engine with a grid says: it has a frame to be told
-FRAME_KEYS = ("mesh_offset", "resolution_mm", "voxel_size")
-
-
 def recorded_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """The record of what the export that wrote the mesh said, or None when there is none a reader
     can use: absent, not a mapping (a hand-edited file), or made while the worker could not measure the
@@ -649,21 +645,16 @@ def recorded_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
     return rec
 
 
-def needs_record(metadata: Optional[Mapping[str, Any]]) -> bool:
-    """True when the iteration's render says the engine has a frame or a resolution: its mesh can then
-    be read only through the facts of the export that wrote it."""
-    return any(k in (metadata or {}) for k in FRAME_KEYS)
-
-
-def judged_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+def judged_facts(metadata: Optional[Mapping[str, Any]], mesh_frame: bool) -> Optional[Dict[str, Any]]:
     """The facts to judge an iteration's saved export by, the one rule for finalize and qc: the export's
-    own record; an empty record when the engine has no frame to tell (its mesh is exact, where the program
-    built it); None when the facts are unknown (no usable record, though the engine has a frame), and
-    then the mesh must be exported again or left unjudged, never read by the iteration's own facts."""
+    own record; an empty record for an engine whose mesh has no frame (``mesh_frame`` False: its mesh is
+    exact, where the program built it); None when the facts are unknown (a grid engine with no usable
+    record), and then the mesh must be exported again or left unjudged, never read by the iteration's
+    own facts."""
     rec = recorded_facts(metadata)
     if rec is not None:
         return rec
-    return None if (needs_record(metadata) or "export_facts" in (metadata or {})) else {}
+    return None if (mesh_frame or "export_facts" in (metadata or {})) else {}
 
 
 def limits_in_force(lim: Dict[str, Tuple[float, str]], ann: "Annotated") -> Dict[str, List[float]]:
@@ -977,6 +968,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
               "suppressed": suppressed, "loosened": loosened, "claimed": claimed, "not_measured": not_measured}
     if res is not None:
         report["resolution"] = {"mm": res, **(dict(grid) if grid else {})}
+    if no_mesh_reason:
+        report["not_judged"] = no_mesh_reason        # the gate holds a part it could not judge as it does an error
     return report
 
 
