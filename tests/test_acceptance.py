@@ -1166,7 +1166,10 @@ def test_a_lookup_used_as_a_path_and_ordinary_variables_are_no_call(cmd, tmp_pat
                                  "git -c core.hooksPath=/tmp/maceff_agentcad commit",
                                  "git -c 'remote.o.uploadpack=maceff_agentcad info' fetch",
                                  "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!maceff_agentcad info' git x",
-                                 "GIT_PROXY_COMMAND=maceff_agentcad git fetch"])
+                                 "GIT_PROXY_COMMAND=maceff_agentcad git fetch",
+                                 'P=$(which maceff_agentcad); "${P}" info', "P=$(which maceff_agentcad); ${P} info",
+                                 'ls "$(which x; maceff_agentcad session start p)"',
+                                 'cat "$(which x && maceff_agentcad info)"', 'ls "$(which ls)$(maceff_agentcad info)"'])
 def test_a_lookup_whose_output_is_run_and_variables_that_name_a_command_are_calls(cmd, tmp_path):
     assert _shipped_old_name(cmd, tmp_path), cmd
 

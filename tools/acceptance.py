@@ -760,6 +760,12 @@ def _segments(command):
             groups.append(command[inner_start:end])
             i = end + 1
             continue
+        if c == "$" and command.startswith("${", i):     # ${NAME} is a parameter, not a { } group
+            close = command.find("}", i + 2)
+            if close > 0:
+                cur.append(command[i:close + 1])
+                i = close + 1
+                continue
         if c in ";&|\n(){":
             piped = c == "|" and not command.startswith("||", i) and (i == 0 or command[i - 1] != "|")
             segs.append(("".join(cur), groups, piped))
@@ -877,6 +883,14 @@ def _git_runs_token(rest):
     return False
 
 
+def _only_pure_lookups(word):
+    """True when every $( ) or backtick group of the word that holds the token is one simple lookup and nothing
+    else (no ;, &, |, newline or nested group inside it)."""
+    groups = [g for (_, gs, _) in _segments(word) for g in gs]
+    held = [g for g in groups if _OLD_TOKEN.search(g)]
+    return bool(held) and all(_is_lookup_text(g) and not re.search(r"[;&|\n`]|\$\(", g) for g in held)
+
+
 def _reader_runs_token(base, rest):
     """True when a reader's arguments carry a call: a live (not single-quoted) $( ) or backtick group holding the
     token; a pager's |LINE or !LINE; for rg --pre=CMD; for git a shell line (see _git_runs_token). A token that is a
@@ -885,10 +899,8 @@ def _reader_runs_token(base, rest):
         if not _OLD_TOKEN.search(w):
             continue
         live = getattr(w, "live", None) or w
-        if _RAW_TOKEN_GROUP.search(live):
-            inner = re.split(r"\$\(|`", live, maxsplit=1)[-1].rstrip(')`"')
-            if not _is_lookup_text(inner):                # a lookup's output is decided by _lookup_output_runs
-                return True
+        if _RAW_TOKEN_GROUP.search(live) and not _only_pure_lookups(live):
+            return True                                   # a pure lookup's output is decided by _lookup_output_runs
         if base in _PAGERS and re.match(r"\+?\s*[|!]", w):
             return True
         if base == "rg" and (w.startswith("--pre=") or (k and rest[k - 1] == "--pre")):
