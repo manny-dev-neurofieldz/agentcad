@@ -12,7 +12,7 @@ every printer says where it was defined. A slicer's printer configuration (``bed
 Each table holds ``label``, ``process``, ``build_volume = [x, y, z]`` and, for FDM, ``nozzle_mm``. Three optional
 keys say what the printer's firmware will be told about: ``nozzle_hardened`` and ``nozzle_high_flow`` (true or
 false; left out means unknown, and a check that needs them says "not checked") and ``model`` (the model name
-the slicer writes into its ``M862.3`` line, such as ``MK4``; a file's model matches it by prefix, so ``MK4IS``
+the slicer writes into its ``M862.3`` line, such as ``MK4``; a file's model may add letters, so ``MK4IS``
 matches ``MK4``).
 """
 
@@ -43,12 +43,13 @@ class Printer:
 
     def matches_model(self, code: str) -> bool:
         """Whether a model code a file carries (``M862.3``, or the slicer's ``printer_model``) is this printer's:
-        the registry's ``model`` or, without one, the printer's name, compared without case, spaces or hyphens,
-        the file's code allowed to carry a suffix (``MK4IS`` for ``MK4``)."""
+        the registry's ``model`` or, without one, the printer's name (for choosing a printer only; a verdict needs
+        ``model``), compared without case, spaces or hyphens. The file's code may add letters (``MK4IS`` and
+        ``MK4S`` for ``MK4``) but not digits or dots (not ``MK40``, and ``MK3`` is not ``MK3.5``)."""
         import re
         norm = lambda t: re.sub(r"[\s\-_]+", "", t or "").upper()
         mine, theirs = norm(self.model or self.name), norm(code)
-        return bool(mine) and bool(theirs) and theirs.startswith(mine)
+        return bool(mine) and bool(theirs) and re.fullmatch(re.escape(mine) + "[A-Z]*", theirs) is not None
 
     def bed_centre(self) -> Tuple[float, float]:
         """The middle of the bed, in the frame parts are placed in."""

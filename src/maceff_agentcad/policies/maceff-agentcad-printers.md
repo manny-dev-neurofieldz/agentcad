@@ -88,10 +88,10 @@ build_volume = [250, 210, 220]
 nozzle_mm = 0.4
 nozzle_hardened = true       # a hardened nozzle is fitted: abrasive filament (A1) is fine
 nozzle_high_flow = false     # a standard nozzle: a file written for a high-flow one (F1) is an error
-model = "MK4"                # the name the slicer writes in M862.3; a file's MK4IS matches by prefix
+model = "MK4"                # the name the slicer writes in M862.3; a file's MK4IS and MK4S match, MK40 does not
 ```
 
-Left out, `nozzle_hardened` and `nozzle_high_flow` are unknown, and `gcode check` says `not checked` for them instead of guessing; `model` defaults to the printer's name. A value that is not `true` or `false` is reported like any malformed table key. The built-in MK4 does not claim a hardened or high-flow nozzle either way: people swap them.
+Left out, `nozzle_hardened` and `nozzle_high_flow` are unknown, and `gcode check` says `not checked` for them instead of guessing; `model` left out means unknown too: a file's model is then not compared (`not checked: model`), though the printer's name still serves to choose it. A value that is not `true` or `false` is reported like any malformed table key. The built-in MK4 does not claim a hardened or high-flow nozzle either way: people swap them.
 
 A table with an unknown process or a malformed build volume is reported on stderr, naming the table and the key, and skipped; the rest of the registry still loads.
 

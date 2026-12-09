@@ -205,3 +205,102 @@ def test_a_real_slice_for_a_0_6_nozzle_is_flagged_against_the_mk4_registry_entry
     rc, out, _ = _run("gcode", "check", str(g))
     assert rc == 1
     assert "ERROR: nozzle: the G-code's M862.1 line says 0.6 mm; as the printer registry (mk4, built in) says, the nozzle is 0.4 mm" in out
+
+
+# --- review round: names, lists, unset fields, lines that do not read, a broken printers file -----------------------
+
+@pytest.mark.parametrize("name", ["PETG-CF15", "PET-CF15", "PA12-CF15", "PA6-GF30", "PA-GF30", "PPS-CF10", "PA11CF", "pa_cf",
+                                  "Carbon fibre PETG", "glass fiber nylon", "Glass-filled PA", "ASA-CF", "bronze PLA",
+                                  "Steel-filled PLA", "marble PLA", "glow in the dark PLA"])
+def test_filled_filaments_read_as_abrasive(name):
+    assert printer_check.abrasive_material(name), name
+
+
+@pytest.mark.parametrize("name", ["ASA", "TPU", "PLA", "PETG", "Polycarbonate", "polycarbonate blend", "PC", "non-abrasive PLA",
+                                  "Glass clear PETG", "carbon-free PLA", "not abrasive PETG", "PA12", "Prusament PLA Galaxy Black"])
+def test_plain_filaments_do_not_read_as_abrasive(name):
+    assert not printer_check.abrasive_material(name), name
+
+
+def test_a0_with_a_filled_material_is_a_warning_end_to_end():
+    for mat in ("PA6-GF30", "PETG-CF15"):
+        f = _by(_check("M862.1 P0.4 A0 F0\n", {}, mat))["abrasive vs material"]
+        assert f.severity == "warning" and "will not warn" in f.sentence()
+    assert _by(_check("M862.1 P0.4 A1 F0\n", {}, "PA6-GF30"))["abrasive vs material"].severity == "ok"
+    assert _by(_check("M862.1 P0.4 A0 F0\n", {}, "Polycarbonate"))["abrasive vs material"].severity == "ok"
+
+
+def test_a_multi_extruder_filament_abrasive_list_is_read_item_by_item():
+    for value, expect in (("0,0,0,0,0", False), ("0,1", True), ("0;0", False), ("1", True), ("0", False)):
+        res = _check("M862.1 P0.4\n", {"filament_abrasive": value}, "PLA")
+        assert ("abrasive vs material" in _by(res) and _by(res)["abrasive vs material"].severity == "warning") == expect, value
+    assert "extruder 2" in _by(_check("M862.1 P0.4\n", {"filament_abrasive": "0,1"}, "PLA"))["abrasive vs material"].sentence()
+    assert m862.parse("M862.1 P0.4 A0.0 F0\n").abrasive is False and m862.parse("M862.1 P0.4 A1.0\n").abrasive is True
+
+
+def test_a_printer_without_a_model_gets_a_note_not_a_model_verdict():
+    bench = printers.from_table("bench", {"process": "fdm", "build_volume": [1, 2, 3], "nozzle_mm": 0.4}, "t")
+    res = _check('M862.1 P0.4 A0 F0\nM862.3 P "MK4"\n', printer=bench)
+    assert "M862.3 model" not in _by(res) and any("not checked: model" in n for n in res.notes)
+    assert not [f for f in res.findings if f.severity == "error"]
+    assert bench.matches_model("bench") and not bench.matches_model("MK4")          # the name still serves for choosing
+
+
+def test_the_model_prefix_allows_letter_suffixes_only():
+    assert MK4.matches_model("MK4S") and MK4.matches_model("MK4IS") and MK4.matches_model("MK4")
+    assert not MK4.matches_model("MK40") and not MK4.matches_model("MK4.5")
+    mk3 = printers.from_table("mk3", {"process": "fdm", "build_volume": [1, 2, 3], "model": "MK3"}, "t")
+    assert mk3.matches_model("MK3S") and not mk3.matches_model("MK3.5") and not mk3.matches_model("MK3.9")
+
+
+@pytest.mark.parametrize("line,nozzle,abr", [("M862.1P0.4A1", 0.4, True), ("m862.1 p0.4 a1 f0", 0.4, True),
+                                             ("N12 M862.1 P0.4 A1*57", 0.4, True), ("   M862.1 P0.4*57", 0.4, None),
+                                             ("M862.1 P0.6 A0 F1 ; nozzle", 0.6, False)])
+def test_the_forms_of_an_m862_line_are_read(line, nozzle, abr):
+    m = m862.parse(f"G28\n{line}\nG1 X1\n")
+    assert (m.nozzle_mm, m.abrasive) == (nozzle, abr) and m.found and not m.unread
+
+
+def test_a_line_that_does_not_read_is_reported():
+    m = m862.parse("M862.1 Pabc A1\nM862.3\nM862.1 P0.4 A1 junk!\nM862.5 P2\n")
+    assert len(m.unread) == 3
+    res = printer_check.check(MK4, m, {}, None, "t")
+    assert sum("not read" in n for n in res.notes) == 3 and any("M862.3" in n for n in res.notes)
+
+
+def test_two_nozzle_lines_that_disagree_are_told():
+    m = m862.parse("M862.1 P0.4 A0\nM862.1 P0.6 A0\n")
+    assert m.nozzle_mm == 0.6 and any("disagree" in n for n in m.conflicts)
+    assert any("disagree" in n for n in printer_check.check(MK4, m, {}, None, "t").notes)
+
+
+def test_a_broken_printers_file_is_named_not_blamed_on_the_gcode(tmp_path, monkeypatch):
+    cfgdir = tmp_path / "xdg" / "maceff-agentcad"
+    cfgdir.mkdir(parents=True)
+    (cfgdir / "printers.toml").write_text("[printers.bad\nprocess = 1\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    g = _gcode(tmp_path, ["M862.1 P0.4 A0 F0"], "; prusaslicer_config = begin\n; printer_model = MK4IS\n; prusaslicer_config = end\n")
+    rc, out, err = _run("gcode", "check", str(g))
+    assert "printers.toml" in out and "could not be read" in out and "the G-code could not be read" not in out
+
+
+def test_choosing_says_when_it_had_a_choice():
+    reg = printers.registry()
+    reg["mk4b"] = printers.from_table("mk4b", {"process": "fdm", "build_volume": [1, 2, 3], "nozzle_mm": 0.4, "model": "MK4"}, "t")
+    p, why = printer_check.choose("MK4IS", 0.4, None, None, reg)
+    assert p.name == "mk4" and "mk4b" in why and "--printer" in why
+    p, why = printer_check.choose("MK4IS", 0.9, None, None, reg)
+    assert "nozzle" in why
+    p, why = printer_check.choose("MK4IS", 0.4, None, "Original Prusa MK4 Input Shaper 0.4 nozzle", reg)
+    assert p is not None and "printer_profile" in why and "names no printer" in why        # falls back to the file's model
+    p, why = printer_check.choose("MK4IS", 0.4, "form3", "Original Prusa MK4", reg)
+    assert p.name == "form3" and "printer_profile" in why
+
+
+def test_the_flags_disagreeing_with_the_slicers_key_and_the_missing_flag_are_told():
+    f = _by(_check("M862.1 P0.4 A0\n", {"filament_abrasive": "1"}, "PLA"))
+    assert f["abrasive flags"].severity == "warning" and "A0" in f["abrasive flags"].sentence()
+    res = _check("M862.1 P0.4\n", {}, "PLA-CF")
+    assert any("not checked" in n and "PLA-CF" in n for n in res.notes)
+    res = _check("M862.1 P0.4\n", {"nozzle_high_flow": "1"}, None, printer=printers.Printer("x", "X", "fdm", (1, 1, 1), 0.4, model="MK4", nozzle_high_flow=False))
+    assert _by(res)["M862.1 high flow"].severity == "error"

@@ -20,15 +20,30 @@ from maceff_agentcad.gcode.m862 import M862
 
 RULE = "printer_check"
 
-#: Words in a material that make it abrasive (carbon, glass and mineral fills, glow-in-the-dark pigment).
-ABRASIVE_TOKENS = {"cf", "gf", "gcf", "cfk", "gfk", "cfrp", "gfrp"}
-ABRASIVE_PARTS = ("carbon", "glass", "abrasive", "glow", "kevlar", "mineral")
+#: Words that make a material abrasive when they stand as a word of its name. ``cf`` and ``gf`` (and ``cfk``,
+#: ``gfrp`` ...) count joined to digits (``CF15``) and after a hyphen or underscore (``PETG-CF15``, ``PA11CF``);
+#: ``glass`` counts only with a fibre word (``glass fibre``, ``glass-filled``), since "glass clear" is a colour;
+#: ``polycarbonate`` is not a carbon fill because only whole words count.
+FILL_WORDS = {"cf", "gf", "gcf", "cfk", "gfk", "cfrp", "gfrp", "carbon", "abrasive", "kevlar", "aramid", "steel", "bronze",
+              "brass", "copper", "metal", "marble", "stone", "ceramic", "glow", "mineral"}
+GLASS_NEEDS = {"fiber", "fibre", "fibers", "fibres", "filled", "fill", "reinforced", "bead", "beads", "fibrous"}
+NEGATORS = {"non", "not", "no", "without", "anti", "low"}
 
 
 def abrasive_material(material: str) -> bool:
-    """Whether a material name says it is abrasive: ``ASA-CF`` or ``PETG carbon fibre`` yes, ``ASA`` or ``TPU`` no."""
-    low = (material or "").lower()
-    return bool(set(re.split(r"[^a-z0-9]+", low)) & ABRASIVE_TOKENS) or any(w in low for w in ABRASIVE_PARTS)
+    """Whether a material name says it is abrasive. The name is split into words and numbers (``PA6-GF30`` is
+    ``pa``, ``6``, ``gf``, ``30``); a word of ``FILL_WORDS`` counts, ``glass`` with a fibre word counts, and a
+    word after a negator (``non-abrasive``) or before ``free`` (``carbon-free``) does not. Fills the rule does
+    not know (wood, silk, other pigments) read as not abrasive."""
+    words = re.findall(r"[a-z]+|\d+", (material or "").lower())
+    for i, w in enumerate(words):
+        before = words[i - 1] if i else ""
+        after = words[i + 1] if i + 1 < len(words) else ""
+        if before in NEGATORS or after == "free":
+            continue
+        if w in FILL_WORDS or (w == "glass" and after in GLASS_NEEDS):
+            return True
+    return False
 
 
 @dataclass
@@ -37,10 +52,20 @@ class PrinterCheck:
     notes: List[str] = field(default_factory=list)       # one line each: the printer chosen, what was not checked
 
 
-def _flag(value: Optional[str]) -> Optional[bool]:
+def _flag(value: Optional[str]) -> Tuple[Optional[bool], str]:
+    """A setting read as a flag, and a phrase naming the extruder when the value is a list (``0,1``: any 1 is
+    true, and the phrase says ``extruder 2``). None for a missing or unreadable value."""
     if value is None:
-        return None
-    return str(value).strip().strip('"') not in ("0", "", "false", "False")
+        return None, ""
+    items = [i.strip().strip('"') for i in re.split(r"[,;]", str(value)) if i.strip()]
+    try:
+        nums = [float(i) != 0 for i in items]
+    except ValueError:
+        return None, ""
+    if not nums:
+        return None, ""
+    on = [n + 1 for n, v in enumerate(nums) if v]
+    return bool(on), (f" (extruder {', '.join(str(n) for n in on)})" if on and len(nums) > 1 else "")
 
 
 def choose(file_model: Optional[str], file_nozzle: Optional[float], name: Optional[str], profile: Optional[str],
@@ -48,23 +73,34 @@ def choose(file_model: Optional[str], file_nozzle: Optional[float], name: Option
     """The registry printer to compare against, and how it was chosen (a sentence fragment); None and the reason
     when nothing matches. ``name`` is ``--printer`` (KeyError when unknown), ``profile`` the intent's own
     ``[print] printer_profile``, ``file_model`` the file's model code."""
+    unused = ""
     if name:
         if name not in registry:
             raise KeyError(f"no printer named {name!r}; known: {', '.join(sorted(registry))}")
-        return registry[name], "named by --printer"
+        if profile:
+            unused = f"; the intent's [print] printer_profile {profile!r} was not used"
+        return registry[name], "named by --printer" + unused
+    note = ""
     if profile:
         wanted = profile.strip().lower()
         for p in registry.values():
             if p.name.lower() == wanted or p.label.lower() == wanted:
                 return p, f"the intent's [print] printer_profile {profile!r}"
-        return None, f"the intent's [print] printer_profile {profile!r} names no printer in the registry"
+        note = f"the intent's [print] printer_profile {profile!r} names no printer in the registry; "
     if file_model:
         hits = [p for p in registry.values() if p.matches_model(file_model)]
         if hits:
             exact = [p for p in hits if file_nozzle is not None and p.nozzle_mm == file_nozzle]
-            return (exact or hits)[0], f"the file's model {file_model}"
-        return None, f"no registry printer has the file's model {file_model}"
-    return None, "the file names no printer model"
+            picked = (exact or hits)[0]
+            why = f"{note}the file's model {file_model}"
+            if not exact and file_nozzle is not None and len(hits) > 1:
+                why += f" (none of {', '.join(h.name for h in hits)} has the file's {file_nozzle:g} mm nozzle; the first is used)"
+            others = [h.name for h in (exact or hits) if h is not picked]
+            if others:
+                why += f" (also matches {', '.join(others)}; name one with --printer)"
+            return picked, why
+        return None, f"{note}no registry printer has the file's model {file_model}"
+    return None, f"{note}the file names no printer model"
 
 
 def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], material: Optional[str],
@@ -79,6 +115,8 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
     if printer.process != "fdm":
         out.notes.append(f"printer checks: {printer.name} is a {printer.process} printer; the M862 lines are an FDM firmware's")
         return out
+    out.notes.extend(f"printer checks: not read: {u}" for u in m.unread)
+    out.notes.extend(f"printer checks: {c}" for c in m.conflicts)
     if not m.found:
         out.notes.append("printer checks: the file carries no M862 lines (a slicer or start G-code that writes none)")
     reg = f"the printer registry ({printer.name}, {printer.source})"
@@ -101,14 +139,18 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
                 f"nozzle: the G-code's M862.1 line says {m.nozzle_mm:g} mm, as {reg} says.")
     # model
     if m.model is not None:
-        if printer.matches_model(m.model):
-            add("M862.3 model", "ok", m.model, printer.model or printer.name,
+        if printer.model is None:
+            out.notes.append(f"printer checks: not checked: model (M862.3 says {m.model}; {printer.name} has no model in the registry)")
+        elif printer.matches_model(m.model):
+            add("M862.3 model", "ok", m.model, printer.model,
                 f"model: the G-code's M862.3 line says {m.model}, as {reg} says.")
         else:
-            add("M862.3 model", "error", m.model, printer.model or printer.name,
-                f"model: the G-code's M862.3 line says {m.model}; as {reg} says, the printer is {printer.model or printer.name}.",
+            add("M862.3 model", "error", m.model, printer.model,
+                f"model: the G-code's M862.3 line says {m.model}; as {reg} says, the printer is {printer.model}.",
                 "slice with the printer profile of the machine the file will run on.")
-    # high flow
+    # high flow: the M862.1 F word, else the slicer's own nozzle_high_flow
+    if m.high_flow is None:
+        m.high_flow = _flag(config.get("nozzle_high_flow"))[0]
     if m.high_flow is not None:
         if printer.nozzle_high_flow is None:
             out.notes.append(f"printer checks: not checked: high-flow nozzle (M862.1 F{int(m.high_flow)}; {printer.name} "
@@ -123,11 +165,16 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
             add("M862.1 high flow", "ok", f"F{int(m.high_flow)}", f"F{int(printer.nozzle_high_flow)}",
                 f"high flow: the G-code's M862.1 line says F{int(m.high_flow)}, as {reg} says.")
     # abrasive filament: the slicer's own key too
-    slicer_abr = _flag(config.get("filament_abrasive"))
+    slicer_abr, which = _flag(config.get("filament_abrasive"))
     file_abr = m.abrasive if m.abrasive is not None else slicer_abr
-    said = (f"M862.1 A{int(m.abrasive)}" if m.abrasive is not None else "the file's filament_abrasive")
+    said = (f"M862.1 A{int(m.abrasive)}" if m.abrasive is not None else f"the file's filament_abrasive{which}")
     if slicer_abr is not None and m.abrasive is not None:
-        said += f" (filament_abrasive = {int(slicer_abr)} in its configuration)"
+        said += f" (filament_abrasive = {int(slicer_abr)} in its configuration{which})"
+        if slicer_abr != m.abrasive:
+            add("abrasive flags", "warning", f"A{int(m.abrasive)}", f"filament_abrasive = {int(slicer_abr)}",
+                f"abrasive filament: the G-code's M862.1 line says A{int(m.abrasive)} but its configuration says filament_abrasive = "
+                f"{config.get('filament_abrasive')}{which}; the slicer wrote both, so the file was edited or sliced from another profile.",
+                "re-slice from the project.", source="the G-code's M862.1 line against its configuration")
     if file_abr:
         if printer.nozzle_hardened is None:
             out.notes.append(f"printer checks: not checked: hardened nozzle ({said} says the filament is abrasive; "
@@ -140,6 +187,9 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
             add("M862.1 abrasive", "ok", "A1", "hardened nozzle",
                 f"abrasive filament: {said} needs a hardened nozzle, as {reg} says it has.")
     # the reverse: the file's flag against the intended material
+    if file_abr is None and material not in (None, ""):
+        out.notes.append(f"printer checks: not checked: whether the filament is abrasive as {material_source} {material} says "
+                         "(the file has neither an M862.1 A word nor filament_abrasive)")
     if file_abr is not None:
         ms = "abrasive" if abrasive_material(str(material or "")) else "not abrasive"
         if material in (None, ""):
@@ -186,7 +236,11 @@ def run(file, config: Dict[str, str], intent_path, printer_name: Optional[str]) 
         return PrinterCheck()
     m = m862.parse(bgcode.gcode_text(file))
     profile, material, cfg = intent_facts(intent_path)
-    reg = printers.registry(cfg)
+    try:
+        reg = printers.registry(cfg)
+    except ValueError as e:                                   # a printers file that does not parse: name it
+        where = printers.user_config_dir() / "printers.toml"
+        return PrinterCheck(notes=[f"printer checks: not checked: the printers file {where} could not be read ({e})"])
     model = m.model or config.get("printer_model")
     chosen, why = choose(model, m.nozzle_mm, printer_name, profile, reg)
     return check(chosen, m, config, material, why)

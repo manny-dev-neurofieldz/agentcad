@@ -16,8 +16,13 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-_LINE = re.compile(r"^M862\.(\d)(?!\d)([^;\n]*)", re.MULTILINE)
-_WORD = re.compile(r"([A-Z])\s*(\"[^\"]*\"|[^\s\"]+)")
+#: A line may be indented, line-numbered (``N12``), lower case, and end in a checksum (``*57``).
+_LINE = re.compile(r"^[ \t]*(?:N\d+[ \t]*)?M862\.(\d)(?!\d)([^;\n]*)", re.MULTILINE | re.IGNORECASE)
+_CHECKSUM = re.compile(r"\*\d+\s*$")
+_WORD = re.compile(r"([A-Za-z])[ \t]*(\"[^\"]*\"|[-+]?(?:\d+\.?\d*|\.\d+))")
+_BARE_P = re.compile(r"\bP[ \t]*([^\s\"]+)", re.IGNORECASE)
+#: Kinds the firmware has that this module reads but does not compare (2: a model code, 4: a firmware version).
+_KNOWN_KINDS = {"1", "2", "3", "4", "5", "6"}
 
 
 @dataclass
@@ -29,40 +34,81 @@ class M862:
     gcode_level: Optional[str] = None         # M862.5 P
     features: List[str] = field(default_factory=list)   # M862.6 P, one per line
     lines: List[str] = field(default_factory=list)      # the lines as read
+    unread: List[str] = field(default_factory=list)     # lines (or parts) that did not read, as sentences
+    conflicts: List[str] = field(default_factory=list)  # M862.1 / M862.3 lines that disagree, as sentences
 
     @property
     def found(self) -> bool:
         return bool(self.lines)
 
 
-def _flag(text: str) -> bool:
-    return text.strip().strip('"') not in ("0", "")
+def _flag(text: str) -> Optional[bool]:
+    """A flag value: 0 or 1 (also ``0.0``); None when it is not a number."""
+    try:
+        return float(text.strip().strip('"')) != 0
+    except ValueError:
+        return None
 
 
 def parse(text: str) -> M862:
-    """The M862 lines of G-code text. A line that does not read (a nozzle that is not a number) is kept in
-    ``lines`` and sets nothing."""
+    """The M862 lines of G-code text. A line that does not read (a nozzle that is not a number, a word that is
+    not a letter and a value, a known kind without its P) is put in ``unread`` as a sentence, and what did read
+    on it still counts. Two lines of one kind that disagree are put in ``conflicts``; the last one wins."""
     out = M862()
     for m in _LINE.finditer(text):
-        kind, rest = m.group(1), m.group(2)
-        out.lines.append(f"M862.{kind}{rest}".rstrip())
-        words = {k: v for k, v in _WORD.findall(rest)}
+        kind = m.group(1)
+        rest = _CHECKSUM.sub("", m.group(2)).rstrip()
+        shown = f"M862.{kind}{rest}"
+        out.lines.append(shown)
+        words = {}
+        for k, v in _WORD.findall(rest):
+            words.setdefault(k.upper(), v)
+        if kind in ("3", "5", "6") and "P" not in words:        # an unquoted model or feature: P MK4
+            bare = _BARE_P.search(rest)
+            if bare:
+                words["P"] = bare.group(1)
+                rest_left = rest[:bare.start()] + rest[bare.end():]
+            else:
+                rest_left = rest
+        else:
+            rest_left = rest
+        left = _WORD.sub("", rest_left).strip()
+        if kind not in _KNOWN_KINDS:
+            continue
+        bad = []
+        if left:
+            bad.append(f"unread text {left!r}")
         p = words.get("P", "").strip('"')
         if kind == "1":
             try:
-                out.nozzle_mm = float(p)
+                nozzle = float(p)
+                if out.nozzle_mm is not None and abs(out.nozzle_mm - nozzle) > 1e-6:
+                    out.conflicts.append(f"two M862.1 lines disagree on the nozzle ({out.nozzle_mm:g} and {nozzle:g}); the last one is used")
+                out.nozzle_mm = nozzle
             except ValueError:
-                pass
-            if "A" in words:
-                out.abrasive = _flag(words["A"])
-            if "F" in words:
-                out.high_flow = _flag(words["F"])
-        elif kind == "3" and p:
-            out.model = p
-        elif kind == "5" and p:
-            out.gcode_level = p
-        elif kind == "6" and p:
-            out.features.append(p)
+                bad.append("no numeric nozzle P")
+            for key, attr in (("A", "abrasive"), ("F", "high_flow")):
+                if key in words:
+                    val = _flag(words[key])
+                    if val is None:
+                        bad.append(f"{key} is not 0 or 1")
+                    else:
+                        if getattr(out, attr) is not None and getattr(out, attr) != val:
+                            out.conflicts.append(f"two M862.1 lines disagree on {key} ; the last one is used")
+                        setattr(out, attr, val)
+        elif kind in ("3", "5", "6"):
+            if not p:
+                bad.append("no P value")
+            elif kind == "3":
+                if out.model is not None and out.model != p:
+                    out.conflicts.append(f"two M862.3 lines disagree on the model ({out.model} and {p}); the last one is used")
+                out.model = p
+            elif kind == "5":
+                out.gcode_level = p
+            else:
+                out.features.append(p)
+        if bad:
+            out.unread.append(f"{shown.strip()}: {'; '.join(bad)}")
     return out
 
 

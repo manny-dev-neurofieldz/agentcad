@@ -438,6 +438,7 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 **13 The Printer's Own Checks**
 - Which lines of a sliced file does the printer check, and what does each carry?
 - Which printer is the file compared with, and how is that chosen?
+- Which materials read as abrasive, and what is said of a line that does not read?
 - What is an error, what a warning, and what is "not checked"?
 - How is an abrasive-filament flag compared with the material?
 
