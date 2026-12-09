@@ -1,0 +1,25 @@
+{
+ "slicer": "PrusaSlicer",
+ "version": "2.9.6+UNKNOWN",
+ "source": "prusa-slicer --help-fff, options marked (%, default: ...)",
+ "keys": [
+  "bridge_fan_speed",
+  "filament_retract_before_wipe",
+  "filament_shrinkage_compensation_xy",
+  "filament_shrinkage_compensation_z",
+  "fill_density",
+  "ironing_flowrate",
+  "max_fan_speed",
+  "min_fan_speed",
+  "overhang_fan_speed_0",
+  "overhang_fan_speed_1",
+  "overhang_fan_speed_2",
+  "overhang_fan_speed_3",
+  "raft_first_layer_density",
+  "retract_before_wipe",
+  "scarf_seam_start_height",
+  "support_tree_top_rate",
+  "wipe_tower_extra_flow",
+  "wipe_tower_extra_spacing"
+ ]
+}
