@@ -1037,7 +1037,7 @@ def cmd_gcode_check(args):
         source_path = Path(args.intent)
     notes, conflicts = [], []
     try:
-        intent, notes, conflicts = check.intent_for(source_path) if source_path else ({}, [], [])
+        intent, notes, conflicts, sources = check.intent_for(source_path) if source_path else ({}, [], [], {})
     except TargetError as e:
         print(f"Error: {source_path}: {e}", file=sys.stderr)
         return 2
@@ -1046,7 +1046,7 @@ def cmd_gcode_check(args):
         print(f"Error: {flag} {source_path}: cannot read it as TOML ({e}); {flag} names a file with [print] or "
               f"[slice] tables", file=sys.stderr)
         return 2
-    label = f"{source_path.name} [slice]" if source_path else ""
+    label = source_path.name if source_path else ""
     said = sys.stderr if args.json else sys.stdout          # with --json, stdout carries only the findings
     for c in conflicts:
         print(f"  conflict: {c}", file=said)
@@ -1061,7 +1061,7 @@ def cmd_gcode_check(args):
             if k in cfg:
                 print(f"  {k} = {cfg[k]}", file=said)
         return 0
-    findings = check.check(cfg, intent, label)
+    findings = check.check(cfg, intent, label, sources)
     if args.json:
         print(json.dumps([f.to_dict() for f in findings], indent=2))
     else:
@@ -1967,7 +1967,9 @@ def main(argv=None):
 
 
 def old_name_main(argv=None):
-    """The `agentcad` command: the name this tool had before it became maceff-agentcad. It says the new name
-    once, on stderr so a caller reading stdout sees the same output, and runs the command as given."""
-    print("agentcad is now maceff_agentcad; this name still works for now.", file=sys.stderr)
+    """The `agentcad` command: the name this tool had before it became maceff-agentcad. It is deprecated and
+    goes in the next release. It says so once, on stderr so a caller reading stdout sees the same output, and
+    runs the command as given."""
+    print("agentcad is now maceff_agentcad; the old name is deprecated and will be removed in the next release.",
+          file=sys.stderr)
     main(argv)

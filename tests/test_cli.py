@@ -160,6 +160,7 @@ def test_the_old_name_says_the_new_one_on_stderr_and_runs(capsys):
     assert e.value.code == 0
     out, err = capsys.readouterr()
     assert "maceff_agentcad" in out and "agentcad is now maceff_agentcad" in err
+    assert "deprecated" in err and "removed in the next release" in err, "the notice says the name is going"
     assert "now maceff_agentcad" not in out, "a caller reading stdout sees the same output as the new name gives"
 
 
