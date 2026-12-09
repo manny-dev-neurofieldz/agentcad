@@ -697,6 +697,9 @@ def _lookup_at(ws):
             while k < len(ws) and ws[k].startswith("-"):
                 if _is_lookup_flag(ws[k]):
                     seen = True
+                elif ws[k] == "--":
+                    k += 1
+                    break
                 elif ws[k] != "-p":
                     return None
                 k += 1
@@ -723,39 +726,88 @@ def _is_lookup_text(segment):
     return _lookup_at(ws) is not None
 
 
-def _lookup_output_runs(command):
-    """True when the output of a lookup that names the module token is run: a $( ) or backtick group holding
-    only a lookup, standing where a command's name stands; or a lookup piped into a shell, which reads the
-    path as a command. As an argument (ls -l $(which X), which X | xargs ls -l) it is a path, no call. Linear
-    in the length of the text."""
-    n = len(command)
-    i = 0
+# commands that only read a path they are given: a lookup's output as their argument is a path, not a call
+_PATH_READERS = {"ls", "file", "realpath", "readlink", "head", "tail", "cat", "test", "[", "echo", "printf",
+                 "dirname", "basename", "stat", "wc", "du"}
+
+
+def _segments(command):
+    """The simple commands of a line, in one pass: each as (text with every $( ) or backtick group replaced by
+    a placeholder word part, the groups' inner texts, whether the next command reads this one through a pipe)."""
+    segs, cur, groups, i, n = [], [], [], 0, len(command)
     while i < n:
-        if command.startswith("$(", i) or command[i] == "`":
-            start = i + (2 if command[i] == "$" else 1)
-            end = command.find("`" if command[i] == "`" else ")", start)
+        c = command[i]
+        if command.startswith("$(", i) or c == "`":
+            if c == "`":
+                end = command.find("`", i + 1)
+                inner_start = i + 1
+            else:
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if command.startswith("$(", j):
+                        depth += 1
+                        j += 2
+                        continue
+                    if command[j] == ")":
+                        depth -= 1
+                    j += 1
+                end = j - 1 if depth == 0 else -1
+                inner_start = i + 2
             if end < 0:
+                cur.append(command[i:])
                 break
-            inner = command[start:end]
-            if _OLD_TOKEN.search(inner) and _is_lookup_text(inner):
-                before = command[:i].rstrip()
-                prev = before.split()[-1] if before.split() else ""
-                if not before or before[-1] in ";&|({!\n" or prev in _LEAD:
-                    return True
-                m = re.search(r"([A-Za-z_]\w*)=$", before)    # NAME=$(lookup): a call if $NAME is run later
-                if m and re.search(r"(?:^|[;&|(]|\b(?:then|do|else)\b)\s*\"?\$\{?" + m.group(1) + r"\b",
-                                   command[end + 1:]):
-                    return True
+            cur.append("\x00%d\x00" % len(groups))
+            groups.append(command[inner_start:end])
             i = end + 1
             continue
-        if command[i] == "|" and not command.startswith("||", i) and (i == 0 or command[i - 1] != "|"):
-            nxt = command[i + 1:].split()
-            if nxt and nxt[0].rsplit("/", 1)[-1] in _SHELL_READERS and not any(a == "-c" for a in nxt[1:3]):
-                seg_start = max(command.rfind(c, 0, i) for c in ";&|\n") + 1
-                seg = command[seg_start:i]
-                if _OLD_TOKEN.search(seg) and _is_lookup_text(seg):
-                    return True
+        if c in ";&|\n(){":
+            piped = c == "|" and not command.startswith("||", i) and (i == 0 or command[i - 1] != "|")
+            segs.append(("".join(cur), groups, piped))
+            cur, groups = [], []
+            i += 1
+            continue
+        cur.append(c)
         i += 1
+    segs.append(("".join(cur), groups, False))
+    return segs
+
+
+_PLACEHOLDER = re.compile("\x00(\\d+)\x00")
+
+
+def _lookup_output_runs(command):
+    """True when the output of a lookup that names the module token is run. Decided per simple command by its
+    command word (the wrapper walk the rest of the check uses): a lookup group, or a variable set from one, as
+    the command word is a call; as an argument of a known path reader (ls, file, realpath, test, [, echo ...)
+    it is a path; anywhere else it is a call. A lookup piped into a shell, into xargs with no reader after it,
+    or into any command but a reader is a call. One pass over the line."""
+    segs = _segments(command)
+    names = set()                                   # variables set from a lookup naming the token
+    for k, (text, groups, piped) in enumerate(segs):
+        ws = text.split()
+        hits = {int(m.group(1)) for m in _PLACEHOLDER.finditer(text)
+                if _OLD_TOKEN.search(groups[int(m.group(1))]) and _is_lookup_text(groups[int(m.group(1))])}
+        uses = [j for j, w in enumerate(ws) if any("$" + v in w or "${" + v + "}" in w for v in names)]
+        flagged = [j for j, w in enumerate(ws) if any(int(m.group(1)) in hits for m in _PLACEHOLDER.finditer(w))]
+        for j in list(flagged):                      # NAME=$(lookup) on its own sets a variable, no call yet
+            m = re.fullmatch("([A-Za-z_]\\w*)=\"?\x00\\d+\x00\"?", ws[j])
+            if m:
+                names.add(m.group(1))
+                flagged.remove(j)
+        if flagged or uses:
+            ci = _command_index(ws)
+            if ci is None:
+                return True
+            base = ws[ci].rsplit("/", 1)[-1].strip('"')
+            if ci in flagged or ci in uses or base not in _PATH_READERS:
+                return True
+        if piped and k + 1 < len(segs) and _OLD_TOKEN.search(text.replace("\x00", " ") + " ".join(groups)) \
+                and _is_lookup_text(text):
+            nxt = segs[k + 1][0].split()
+            ci = _command_index(nxt)
+            nb = nxt[ci].rsplit("/", 1)[-1] if ci is not None else ""
+            if nb not in _PATH_READERS and nb not in _READERS:
+                return True
     return False
 
 
@@ -772,7 +824,8 @@ _PAGERS = {"less", "more", "man", "most"}
 # environment variables whose value is a command a reader may run (a path in any other variable is no call)
 _COMMAND_VARS = {"PAGER", "GIT_PAGER", "MANPAGER", "EDITOR", "VISUAL", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
                  "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "SSH_ASKPASS", "LESSOPEN",
-                 "LESSCLOSE", "SHELL", "BROWSER", "BASH_ENV", "ENV", "PROMPT_COMMAND"}
+                 "LESSCLOSE", "SHELL", "BROWSER", "BASH_ENV", "ENV", "PROMPT_COMMAND", "GIT_PROXY_COMMAND",
+                 "GIT_EXEC_PATH", "PYTHONSTARTUP"}
 
 
 def _git_key_runs(key):
@@ -780,7 +833,9 @@ def _git_key_runs(key):
     key = key.lower()
     return (key.startswith(("alias.", "pager.")) or key in {
         "core.pager", "core.editor", "core.sshcommand", "core.askpass", "core.fsmonitor", "sequence.editor",
-        "diff.external", "credential.helper", "gpg.program", "gpg.ssh.program", "web.browser"}
+        "diff.external", "credential.helper", "gpg.program", "gpg.ssh.program", "web.browser", "core.hookspath",
+        "core.gitproxy", "sendemail.sendmailcmd", "include.path", "uploadpack.packobjectshook"}
+        or (key.startswith(("remote.", "includeif.")) and key.endswith((".uploadpack", ".receivepack", ".path")))
         or key.endswith((".textconv", ".command", ".driver", ".clean", ".smudge", ".process", ".cmd", ".helper")))
 _GIT_EXEC_SUBS = {"submodule": {"foreach"}, "rebase": {"-x", "--exec"}, "bisect": {"run"},
                   "filter-branch": {"--tree-filter", "--index-filter", "--msg-filter", "--env-filter",
@@ -829,8 +884,11 @@ def _reader_runs_token(base, rest):
     for k, w in enumerate(rest):
         if not _OLD_TOKEN.search(w):
             continue
-        if _RAW_TOKEN_GROUP.search(getattr(w, "live", None) or w):
-            return True
+        live = getattr(w, "live", None) or w
+        if _RAW_TOKEN_GROUP.search(live):
+            inner = re.split(r"\$\(|`", live, maxsplit=1)[-1].rstrip(')`"')
+            if not _is_lookup_text(inner):                # a lookup's output is decided by _lookup_output_runs
+                return True
         if base in _PAGERS and re.match(r"\+?\s*[|!]", w):
             return True
         if base == "rg" and (w.startswith("--pre=") or (k and rest[k - 1] == "--pre")):
@@ -844,8 +902,10 @@ def _words_name_new(ws):
     assignment or after any wrapper. The command's own word decides only for the readers (grep, ls, cat ...)."""
     ws = _without_lookup_names(ws)
     i = _command_index(ws)
-    if i is not None and ws[i].rsplit("/", 1)[-1] in _READERS:
-        if any(_OLD_TOKEN.search(w) and w.split("=", 1)[0] in _COMMAND_VARS for w in ws[:i]):
+    if i is not None and ws[i].rsplit("/", 1)[-1] in (_READERS | _PATH_READERS) - {"echo", "printf"}:
+        if any(_OLD_TOKEN.search(w) and (w.split("=", 1)[0] in _COMMAND_VARS
+                                         or re.fullmatch(r"GIT_CONFIG_VALUE_\d+", w.split("=", 1)[0]))
+               for w in ws[:i]):
             return True                                               # GIT_EDITOR=..., PAGER=... name a command
         return _reader_runs_token(ws[i].rsplit("/", 1)[-1], ws[i + 1:])
     for j, w in enumerate(ws):
