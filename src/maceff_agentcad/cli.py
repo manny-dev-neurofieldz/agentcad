@@ -1978,7 +1978,9 @@ def main(argv=None):
 
 
 def old_name_main(argv=None):
-    """The `agentcad` command: the name this tool had before it became maceff-agentcad. It says the new name
-    once, on stderr so a caller reading stdout sees the same output, and runs the command as given."""
-    print("agentcad is now maceff_agentcad; this name still works for now.", file=sys.stderr)
+    """The `agentcad` command: the name this tool had before it became maceff-agentcad. It is deprecated and
+    goes in the next release. It says so once, on stderr so a caller reading stdout sees the same output, and
+    runs the command as given."""
+    print("agentcad is now maceff_agentcad; the old name is deprecated and will be removed in the next release.",
+          file=sys.stderr)
     main(argv)
