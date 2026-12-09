@@ -1026,6 +1026,9 @@ def cmd_gcode_summary(args):
         print(f"  unclassified feature types: {s['unknown_features']}")
 
 
+_MARK = {"error": "ERROR", "warning": "warning", "ok": "ok"}
+
+
 def cmd_gcode_check(args):
     """Compare the settings a sliced file carries with the [print] and [slice] intent of a project, a job or a TOML
     file, as the slicer's target maps and layers them."""
@@ -1052,29 +1055,43 @@ def cmd_gcode_check(args):
         return 2
     label = source_path.name if source_path else ""
     said = sys.stderr if args.json else sys.stdout          # with --json, stdout carries only the findings
+    from maceff_agentcad.gcode import printer_check
+    try:
+        pc = printer_check.run(Path(args.file), cfg, source_path, getattr(args, "printer", None))
+    except KeyError as e:
+        print(f"Error: --printer: {e.args[0]}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as e:                      # G-code that cannot be read costs the printer checks only
+        pc = printer_check.PrinterCheck(notes=[f"printer checks: not checked: the G-code could not be read ({e})"])
+    for n in pc.notes:
+        print(f"  {n}", file=said)
     for c in conflicts:
         print(f"  conflict: {c}", file=said)
     for n in notes:
         print(f"  not checked: [print] {n}", file=said)
     if not intent:
         if args.json:
-            print("[]")
+            print(json.dumps([f.to_dict() for f in pc.findings], indent=2) if pc.findings else "[]")
+        else:
+            for f in pc.findings:
+                print(f"  {_MARK[f.severity]}: {f.sentence()}")
         print(f"{Path(args.file).name}: no print or slice intent declared" + (f" in {source_path}" if source_path else "")
               + "; the file's key settings, without a verdict:", file=said)
         for k in check.KEY_SETTINGS:
             if k in cfg:
                 print(f"  {k} = {cfg[k]}", file=said)
-        return 0
+        return 1 if any(f.severity == "error" for f in pc.findings) else 0
     findings = check.check(cfg, intent, label, sources)
+    n_set = len(findings)
+    findings = findings + pc.findings
     if args.json:
         print(json.dumps([f.to_dict() for f in findings], indent=2))
     else:
         for f in findings:
-            mark = {"error": "ERROR", "warning": "warning", "ok": "ok"}[f.severity]
-            print(f"  {mark}: {f.sentence()}")
+            print(f"  {_MARK[f.severity]}: {f.sentence()}")
         n_err = sum(f.severity == "error" for f in findings)
         n_warn = sum(f.severity == "warning" for f in findings)
-        print(f"{Path(args.file).name}: {len(findings)} intended settings, {n_err} error(s), {n_warn} warning(s)")
+        print(f"{Path(args.file).name}: {n_set} intended settings, {n_err} error(s), {n_warn} warning(s)")
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
@@ -1730,6 +1747,10 @@ def _register_gcode(sub, groups):
     source.add_argument("--intent", default=None,
                         help="Any TOML file with [print] or [slice] tables (a job.toml, for one), read as --project reads one "
                              "(one or the other)")
+    pg.add_argument("--printer", default=None,
+                    help="Registry printer (see `maceff_agentcad printers`) whose nozzle, model, hardened and high-flow "
+                         "fields the file's M862 lines are compared with; default: the intent's [print] printer_profile, "
+                         "else the printer whose model the file carries")
     pg.add_argument("--json", action="store_true", help="Findings as JSON, each with its sentence")
     pg.set_defaults(func=cmd_gcode_check)
     pg = sub_gcode.add_parser("supports", help="Where supports touch each object: contact bands (bed frame)")

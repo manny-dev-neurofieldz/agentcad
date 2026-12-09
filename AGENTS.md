@@ -435,6 +435,13 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 **12 Evolution and Feedback**
 - How does this policy change?
 
+**13 The Printer's Own Checks**
+- Which lines of a sliced file does the printer check, and what does each carry?
+- Which printer is the file compared with, and how is that chosen?
+- Which materials read as abrasive, and what is said of a line that does not read?
+- What is an error, what a warning, and what is "not checked"?
+- How is an abrasive-filament flag compared with the material?
+
 ### maceff-agentcad-plugin: Plugin Export: maceff-agentcad's Know-How Written Out for an Agent Harness
 
 Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`, `maceff_agentcad tool run`
@@ -644,6 +651,7 @@ Commands: `maceff_agentcad printers`
 
 **4 Printers from a Sliced File**
 - Which settings of a sliced file describe its printer?
+- Which registry fields does `gcode check` compare with the file's `M862` lines, and what does an unset one mean?
 
 **5 Recipes**
 - How are the known printers listed?
