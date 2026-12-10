@@ -1,0 +1,169 @@
+"""stage compares a base configuration's filament section with the filament preset it names
+(stagecheck.filament_preset_drift): advisory only, keys the preset's own inherits chain sets."""
+
+from pathlib import Path
+
+from maceff_agentcad import stagecheck
+from maceff_agentcad.targets import prusaslicer_presets as presets
+from tests.test_prusaslicer_target import base  # noqa: F401
+
+DATA = Path(__file__).parent / "data" / "base_config"
+
+
+def bundle():
+    return presets.Bundle.load(DATA / "TestVendor.ini")
+
+
+def base_for(name="Test PLA", **override):
+    """The filament part of a base built from ``name``: the chain's values as base-config writes them."""
+    values, _, _ = bundle().resolve("filament", name)
+    settings = dict(values)
+    settings["filament_settings_id"] = f'"{name}"'
+    settings["layer_height"] = "0.2"                     # a print key: never judged here
+    settings.update(override)
+    return settings
+
+
+def test_a_base_that_matches_its_named_filament_is_silent():
+    warnings, notes = stagecheck.filament_preset_drift(base_for(), bundle())
+    assert warnings == [] and notes == []
+
+
+def test_a_changed_filament_key_is_named_with_both_values_and_where_the_preset_got_it():
+    warnings, notes = stagecheck.filament_preset_drift(base_for(temperature="240", filament_abrasive="1"), bundle())
+    assert len(warnings) == 1, warnings
+    w = warnings[0]
+    assert "'Test PLA'" in w and "2 key(s)" in w
+    assert "temperature = 240" in w and "215" in w and "Test PLA" in w
+    assert "filament_abrasive = 1" in w and "*common*" in w
+    assert "may have been edited" in w and "Fix:" in w
+
+
+def test_values_compare_as_the_slicer_writes_them():
+    warnings, _ = stagecheck.filament_preset_drift(base_for(temperature="215.0"), bundle())
+    assert warnings == []
+
+
+def test_a_key_the_base_lacks_is_not_judged_here():
+    settings = base_for()
+    del settings["full_fan_speed_layer"]
+    assert stagecheck.filament_preset_drift(settings, bundle()) == ([], [])
+
+
+def test_no_named_filament_or_an_unknown_one_is_a_note_not_a_warning():
+    settings = base_for()
+    del settings["filament_settings_id"]
+    warnings, notes = stagecheck.filament_preset_drift(settings, bundle())
+    assert warnings == [] and len(notes) == 1 and "names no filament preset" in notes[0]
+    warnings, notes = stagecheck.filament_preset_drift(base_for(filament_settings_id='"Mystery PLA"'), bundle())
+    assert warnings == [] and len(notes) == 1 and "Mystery PLA" in notes[0] and "TestVendor.ini" in notes[0]
+
+
+def test_one_filament_per_extruder_is_a_note():
+    settings = base_for(filament_settings_id='"Test PLA";"Test CF"')
+    warnings, notes = stagecheck.filament_preset_drift(settings, bundle())
+    assert warnings == [] and len(notes) == 1 and "more than one filament" in notes[0]
+
+
+def test_a_long_list_of_changes_is_shortened():
+    many = {f"temperature": "1", "filament_type": "X", "filament_vendor": "Y", "filament_abrasive": "1",
+            "full_fan_speed_layer": "9"}
+    warnings, _ = stagecheck.filament_preset_drift(base_for(**many), bundle())
+    assert "5 key(s)" in warnings[0] and "and 2 more" in warnings[0]
+
+
+def test_a_key_the_preset_leaves_to_the_slicer_default_is_judged_against_that_default():
+    # Test CF's chain never sets filament_vendor (only Test PLA does): its value is the slicer's default.
+    defaults = {"filament_vendor": "(Unknown)"}
+    warnings, _ = stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle(),
+                                                   defaults=defaults)
+    assert len(warnings) == 1 and "filament_vendor = Maker" in warnings[0] and "the slicer default" in warnings[0]
+    assert stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="(Unknown)"), bundle(),
+                                            defaults=defaults) == ([], [])
+
+
+def test_without_the_slicer_defaults_a_default_key_is_left_unjudged_and_said():
+    warnings, notes = stagecheck.filament_preset_drift(base_for("Test CF", filament_vendor="Maker"), bundle())
+    assert warnings == [] and len(notes) == 1 and "1 filament key(s)" in notes[0] and "not judged" in notes[0]
+
+
+def test_keys_the_slicer_was_seeded_with_to_find_its_defaults_are_not_judged_against_them():
+    defaults = {"temperature": "200", "layer_height": "0.2"}
+    settings = base_for("Test CF")
+    settings["temperature"] = "250"
+    assert stagecheck.filament_preset_drift(settings, bundle(), defaults=defaults) == ([], [])
+
+
+def test_the_same_filament_on_every_extruder_compares_each_value():
+    same = base_for(filament_settings_id='"Test PLA";"Test PLA"', temperature="215,215")
+    assert stagecheck.filament_preset_drift(same, bundle()) == ([], [])
+    one_off = base_for(filament_settings_id='"Test PLA";"Test PLA"', temperature="215,240")
+    warnings, _ = stagecheck.filament_preset_drift(one_off, bundle())
+    assert len(warnings) == 1 and "temperature = 215,240" in warnings[0]
+
+
+def test_stage_names_a_drifted_filament_through_the_command(tmp_path, monkeypatch, capsys, base):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.setenv(presets.PROFILES_ENV, str(DATA / "TestVendor.ini"))
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    text = Path(base).read_text() + '\nfilament_settings_id = "Test PLA"\ntemperature = 240\n'
+    Path(base).write_text(text)
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = stage(capsys, project, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "filament settings differ" in out and "temperature = 240" in out and "Test PLA" in out
+
+
+def test_no_bundle_and_no_slicer_is_quiet(tmp_path, monkeypatch, capsys, base):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.delenv(presets.PROFILES_ENV, raising=False)
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    Path(base).write_text(Path(base).read_text() + '\nfilament_settings_id = "Test PLA"\n')
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = stage(capsys, project, base, tmp_path / "s")
+    assert rc == 0, err
+    assert "--bundle" not in out + err and "filament settings" not in out + err
+
+
+def test_a_semicolon_list_of_the_same_filament_compares_each_value():
+    same = base_for(filament_settings_id='"Test PLA";"Test PLA"', filament_type="PLA;PLA")
+    assert stagecheck.filament_preset_drift(same, bundle()) == ([], [])
+
+
+def _staged(tmp_path, monkeypatch, capsys, base, extra):
+    from tests.test_stage_warnings import stage, tilted_plate
+    monkeypatch.setenv(presets.PROFILES_ENV, str(DATA / "TestVendor.ini"))
+    Path(base).write_text(Path(base).read_text() + extra)
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    return stage(capsys, project, base, tmp_path / "s")
+
+
+def test_with_no_slicer_the_shipped_defaults_judge_what_the_preset_leaves_unset(tmp_path, monkeypatch, capsys, base):
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    shipped = presets.shipped_filament_defaults()
+    assert shipped["defaults"]["filament_vendor"] == "(Unknown)"
+    rc, out, err = _staged(tmp_path, monkeypatch, capsys, base,
+                           '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n')
+    assert rc == 0, err
+    assert "filament_vendor = Maker" in out and f"PrusaSlicer {shipped['version']} default shipped" in out, out
+
+
+def test_a_slicer_of_the_shipped_version_is_not_asked_and_another_version_is(tmp_path, monkeypatch, capsys, base):
+    shipped = presets.shipped_filament_defaults()
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: "/fake/prusa-slicer")
+    monkeypatch.setattr(presets, "slicer_version", lambda program: shipped["version"])
+
+    def no_slice(program):
+        raise AssertionError("the shipped defaults serve this version: no cube slice")
+    monkeypatch.setattr(presets, "slicer_defaults", no_slice)
+    rc, out, err = _staged(tmp_path, monkeypatch, capsys, base,
+                           '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n')
+    assert rc == 0, err
+    assert "shipped" in out
+
+    asked = []
+    monkeypatch.setattr(presets, "slicer_version", lambda program: "9.9.9")
+    monkeypatch.setattr(presets, "slicer_defaults", lambda program: asked.append(program) or {"filament_vendor": "Other"})
+    rc, out, err = _staged(tmp_path / "again", monkeypatch, capsys, base, "")
+    assert rc == 0, err
+    assert asked == ["/fake/prusa-slicer"] and "the PrusaSlicer 9.9.9 default" in out and "Other" in out

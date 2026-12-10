@@ -282,6 +282,15 @@ def shipped_percent_keys() -> dict:
                       .read_text(encoding="utf-8"))
 
 
+def shipped_filament_defaults() -> dict:
+    """The slicer defaults of the keys a filament preset can own, captured from a PrusaSlicer and shipped with the
+    package (``data/prusaslicer_filament_defaults.json``: ``version`` of that slicer, the ``bundle`` and the
+    ``defaults``), so the comparison of a base with its filament preset does not need a slicer."""
+    from importlib import resources
+    return json.loads(resources.files("maceff_agentcad.targets").joinpath("data", "prusaslicer_filament_defaults.json")
+                      .read_text(encoding="utf-8"))
+
+
 def percent_keys_for(program: Optional[str]) -> Tuple[frozenset, dict]:
     """The percentage-only settings and a record of where the list came from: the installed slicer's own help when
     there is one that answers, else the list shipped with the package, so the result does not depend on the slicer

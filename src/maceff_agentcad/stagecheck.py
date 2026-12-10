@@ -22,6 +22,7 @@ the threshold, that is for a face turned down by more than 90 minus the threshol
   printer with no overhang limit (said once) and a part whose ``max_overhang`` severity is ``off``.
 """
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -135,3 +136,80 @@ def override_warnings(overrides: Dict[str, Dict[str, str]], target_name: str) ->
     return [f"per-object overrides ({named}): a setting stored on one object travels with the project file only, and a slicer or version that reads the object's settings differently drops it without saying so. "
             f"Move it into the plate configuration ([slice.{target_name}]) if every part can take it, or split "
             f"the parts that need different values onto separate plates"]
+
+
+#: How many drifted keys a filament warning names before it says how many more there are.
+DRIFT_SHOWN = 3
+
+#: Keys ``prusaslicer_presets.slicer_defaults`` sets itself to make its cube slice run: their "default" is ours,
+#: not the slicer's, so a key the chain leaves unset is never judged against them.
+SEEDED_DEFAULT_KEYS = frozenset({"layer_height", "temperature", "printer_technology"})
+
+
+def _matches(found: str, want: str, pct: bool, copies: int) -> bool:
+    """Whether a base value equals the preset's, as the slicer writes values; with the same filament on
+    ``copies`` extruders, a list of that many values each equal to the preset's also matches."""
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+    if presets.canonical(found, pct) == presets.canonical(want, pct):
+        return True
+    parts = re.split(r"[,;]", found)
+    return copies > 1 and len(parts) == copies and all(
+        presets.canonical(x, pct) == presets.canonical(want, pct) for x in parts)
+
+
+def filament_preset_drift(base: Dict[str, str], bundle, percent=frozenset(),
+                          defaults: Optional[Dict[str, str]] = None,
+                          default_source: str = "the slicer default") -> Tuple[List[str], List[str]]:
+    """(warnings, notes) comparing a base configuration's filament section with the filament preset it names in
+    ``filament_settings_id``. Every key a filament preset can own is judged against the preset's inherits chain,
+    or, for a key the chain leaves unset, against the slicer's ``defaults`` (when given; never for the keys the
+    defaults were seeded with). A key the base lacks is not judged; values compare as the slicer writes them. The
+    same filament named for several extruders is compared value by value. A base that names no filament, one the
+    bundle does not define, or different filaments per extruder, gets a note and no verdict."""
+    from maceff_agentcad.gcode.compare import is_private
+    from maceff_agentcad.targets import TargetError
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+
+    raw = base.get(presets.ID_KEYS["filament"], "").strip()
+    names = [n.strip().strip('"').strip() for n in raw.split(";")] if raw else []
+    names = [n for n in names if n]
+    where = f"{bundle.path.name} {bundle.version}".strip()
+    if not names:
+        return [], ["the base configuration names no filament preset (filament_settings_id); its filament "
+                    "settings were not compared with one"]
+    if len(set(names)) > 1:
+        return [], [f"the base configuration names more than one filament ({', '.join(repr(n) for n in names)}); "
+                    f"its filament settings were not compared with a preset"]
+    name = names[0]
+    try:
+        values, ancestor, _ = bundle.resolve("filament", name)
+    except TargetError:
+        return [], [f"the base configuration names the filament {name!r}, which {where} does not define (a user "
+                    f"preset, or another bundle version); its filament settings were not compared"]
+    skip = set(presets.ID_KEYS.values()) | presets.DERIVED_KEYS | presets.STRUCTURAL_KEYS
+    drift = []
+    unjudged = 0
+    for key in sorted(set(values) | bundle.owned_keys("filament")):
+        if key in skip or is_private(key) or key not in base:
+            continue
+        if key in values:
+            want, src = values[key], ancestor[key]
+        elif defaults is not None and key in defaults and key not in SEEDED_DEFAULT_KEYS:
+            want, src = defaults[key], default_source
+        else:
+            unjudged += 1
+            continue
+        if not _matches(base[key], want, key in percent, len(names)):
+            drift.append((key, base[key], want, src))
+    notes = []
+    if unjudged:
+        notes.append(f"{unjudged} filament key(s) the preset {name!r} leaves to the slicer's default were not judged "
+                     f"(no slicer defaults to compare them with)")
+    if not drift:
+        return [], notes
+    shown = "; ".join(f"{k} = {found} (the preset: {want}, from {src})" for k, found, want, src in drift[:DRIFT_SHOWN])
+    more = f"; and {len(drift) - DRIFT_SHOWN} more" if len(drift) > DRIFT_SHOWN else ""
+    return [f"the base configuration's filament settings differ from the preset it names, {name!r} ({where}), in "
+            f"{len(drift)} key(s): {shown}{more}. The base may have been edited after it was built, or built from "
+            f"another bundle version. Fix: rebuild it with `maceff_agentcad base-config`, or check these keys "
+            f"against the filament on the spool"], notes
