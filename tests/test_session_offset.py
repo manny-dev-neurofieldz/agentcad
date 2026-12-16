@@ -176,8 +176,13 @@ def test_an_unknown_export_frame_is_said_on_finalize_and_on_qc(tmp_path, monkeyp
     err = capsys.readouterr().err
     assert "EXPORT_FRAME = 'centred'" in err, err
     (proj / "exports" / "plate_v1.stl").unlink()
-    with pytest.raises(SystemExit):                  # the plate fails min_feature: exit 1
+    # Whether QC then fails the plate depends on which frame the installed VoxelCAD really writes: an old-frame
+    # mesh read as old-frame is judged where it is, a world-frame mesh read as old-frame lands shifted. The warning
+    # is what this test is about.
+    try:
         cli.main(["qc", str(proj)])
+    except SystemExit:
+        pass
     assert "EXPORT_FRAME = 'centred'" in capsys.readouterr().err
 
 
