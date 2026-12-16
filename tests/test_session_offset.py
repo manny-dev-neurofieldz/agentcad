@@ -161,7 +161,12 @@ def _forget_records(proj):
 
 
 def test_an_unknown_export_frame_is_said_on_finalize_and_on_qc(tmp_path, monkeypatch, capsys):
-    """The warning is in the export's result; finalize and qc print it, not only iterate."""
+    """The warning is in the export's result; finalize and qc print it, not only iterate.
+
+    qc's exit status is not asserted on purpose: with EXPORT_FRAME faked as unknown, the mesh is read in the old
+    frame, so where it lands, and whether the thin plate fails QC, depends on the frame the installed VoxelCAD
+    really writes (an old-frame VoxelCAD: exit 1; a world-frame one, since cversek/voxelcad#11: shifted, a warning
+    only). The warning is the behaviour under test."""
     from maceff_agentcad import cli
     proj = _cli_project(tmp_path / "p")
     patch = tmp_path / "patch"
@@ -176,8 +181,13 @@ def test_an_unknown_export_frame_is_said_on_finalize_and_on_qc(tmp_path, monkeyp
     err = capsys.readouterr().err
     assert "EXPORT_FRAME = 'centred'" in err, err
     (proj / "exports" / "plate_v1.stl").unlink()
-    with pytest.raises(SystemExit):                  # the plate fails min_feature: exit 1
+    # Whether QC then fails the plate depends on which frame the installed VoxelCAD really writes: an old-frame
+    # mesh read as old-frame is judged where it is, a world-frame mesh read as old-frame lands shifted. The warning
+    # is what this test is about.
+    try:
         cli.main(["qc", str(proj)])
+    except SystemExit:
+        pass
     assert "EXPORT_FRAME = 'centred'" in capsys.readouterr().err
 
 
