@@ -40,7 +40,8 @@ def _filament_preset(base_config, target):
     """Warnings and notes from comparing the base's filament section with the preset it names (prusaslicer only).
     With no vendor bundle to read (no slicer installed and no profiles folder named), it stays quiet: staging never
     needed a slicer. Keys a preset leaves to the slicer's default are judged against the defaults shipped with the
-    package, or, when another slicer version is installed, against that slicer's own (one cube slice)."""
+    package, or, when another slicer version is installed, against that slicer's own (one cube slice per version,
+    cached)."""
     import os
     from maceff_agentcad import stagecheck
     from maceff_agentcad.targets import TargetError
@@ -61,9 +62,10 @@ def _filament_preset(base_config, target):
     shipped = presets.shipped_filament_defaults()
     defaults, source = shipped["defaults"], f"the PrusaSlicer {shipped['version']} default shipped with maceff-agentcad"
     installed = presets.slicer_version(program) if program else ""
-    if program and installed != shipped["version"]:           # another slicer version: ask it once
-        try:
-            defaults, source = presets.slicer_defaults(program), f"the PrusaSlicer {installed} default"
+    if program and presets.version_number(installed) != presets.version_number(shipped["version"]):
+        try:                                                    # another slicer version: sliced once, then cached
+            defaults = presets.cached_slicer_defaults(program, installed)
+            source = f"the PrusaSlicer {installed} default"
         except TargetError as e:
             notes.append(f"the installed slicer's defaults could not be read ({e}); filament keys a preset leaves to "
                          f"the default are judged against the PrusaSlicer {shipped['version']} defaults shipped "

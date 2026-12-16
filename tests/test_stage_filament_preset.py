@@ -7,7 +7,15 @@ from maceff_agentcad import stagecheck
 from maceff_agentcad.targets import prusaslicer_presets as presets
 from tests.test_prusaslicer_target import base  # noqa: F401
 
+import pytest
+
 DATA = Path(__file__).parent / "data" / "base_config"
+
+
+@pytest.fixture(autouse=True)
+def _own_cache(tmp_path, monkeypatch):
+    """The per-version defaults cache goes to a test folder, never the user's own."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
 
 
 def bundle():
@@ -167,3 +175,47 @@ def test_a_slicer_of_the_shipped_version_is_not_asked_and_another_version_is(tmp
     rc, out, err = _staged(tmp_path / "again", monkeypatch, capsys, base, "")
     assert rc == 0, err
     assert asked == ["/fake/prusa-slicer"] and "the PrusaSlicer 9.9.9 default" in out and "Other" in out
+
+
+def test_quoted_gcode_for_the_same_filament_on_every_extruder_is_compared_whole():
+    # PrusaSlicer writes a string setting per extruder as quoted strings joined by ;, and G-code comments start
+    # with ; themselves: splitting at every , or ; would compare fragments and warn.
+    want = '"; Filament gcode\\nM900 K0.05 ; LA, PLA\\n"'
+    b = bundle()
+    b.sections[("filament", "Test PLA")]["start_filament_gcode"] = want
+    same = base_for(filament_settings_id='"Test PLA";"Test PLA"', start_filament_gcode=f"{want};{want}")
+    assert stagecheck.filament_preset_drift(same, b) == ([], [])
+    other = base_for(filament_settings_id='"Test PLA";"Test PLA"',
+                     start_filament_gcode=f'{want};"; Filament gcode\\nM900 K0.08 ; LA, PLA\\n"')
+    warnings, _ = stagecheck.filament_preset_drift(other, b)
+    assert len(warnings) == 1 and "start_filament_gcode" in warnings[0]
+
+
+def test_a_slicer_whose_version_number_matches_the_snapshot_is_not_asked(tmp_path, monkeypatch, capsys, base):
+    shipped = presets.shipped_filament_defaults()
+    number = shipped["version"].split("+")[0]
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: "/fake/prusa-slicer")
+    monkeypatch.setattr(presets, "slicer_version", lambda program: number + "+linux-x64-GTK3")
+
+    def no_slice(program):
+        raise AssertionError("same version number: the shipped defaults serve it")
+    monkeypatch.setattr(presets, "slicer_defaults", no_slice)
+    rc, out, err = _staged(tmp_path, monkeypatch, capsys, base,
+                           '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n')
+    assert rc == 0, err
+    assert "warning check failed" not in err, err          # the advisory step swallows errors: look for it
+    assert "default shipped with maceff-agentcad" in out, out
+
+
+def test_another_version_is_sliced_once_and_its_defaults_are_cached(tmp_path, monkeypatch, capsys, base):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: "/fake/prusa-slicer")
+    monkeypatch.setattr(presets, "slicer_version", lambda program: "9.9.9")
+    asked = []
+    monkeypatch.setattr(presets, "slicer_defaults", lambda program: asked.append(1) or {"filament_vendor": "Other"})
+    for run in ("a", "b"):
+        rc, out, err = _staged(tmp_path / run, monkeypatch, capsys, base,
+                               '\nfilament_settings_id = "Test CF"\nfilament_vendor = Maker\n' if run == "a" else "")
+        assert rc == 0, err
+        assert "the PrusaSlicer 9.9.9 default" in out
+    assert asked == [1], "the second stage reads the cached defaults"
