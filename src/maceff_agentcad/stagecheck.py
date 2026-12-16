@@ -146,13 +146,27 @@ DRIFT_SHOWN = 3
 SEEDED_DEFAULT_KEYS = frozenset({"layer_height", "temperature", "printer_technology"})
 
 
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def _per_extruder(value: str) -> List[str]:
+    """A setting's per-extruder values as the slicer writes them: quoted strings joined by ``;`` are kept whole
+    (G-code inside them has its own ``;`` and ``,``); other values split at ``,`` or ``;``."""
+    if value.lstrip().startswith('"'):
+        quoted = _QUOTED.findall(value)
+        if quoted and not _QUOTED.sub("", value).strip(" ,;"):
+            return quoted
+        return [value]
+    return re.split(r"[,;]", value)
+
+
 def _matches(found: str, want: str, pct: bool, copies: int) -> bool:
     """Whether a base value equals the preset's, as the slicer writes values; with the same filament on
     ``copies`` extruders, a list of that many values each equal to the preset's also matches."""
     from maceff_agentcad.targets import prusaslicer_presets as presets
     if presets.canonical(found, pct) == presets.canonical(want, pct):
         return True
-    parts = re.split(r"[,;]", found)
+    parts = _per_extruder(found)
     return copies > 1 and len(parts) == copies and all(
         presets.canonical(x, pct) == presets.canonical(want, pct) for x in parts)
 

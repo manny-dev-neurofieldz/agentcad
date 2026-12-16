@@ -282,6 +282,30 @@ def shipped_percent_keys() -> dict:
                       .read_text(encoding="utf-8"))
 
 
+def version_number(version: str) -> str:
+    """The numeric part of a slicer version (``2.9.6`` of ``2.9.6+UNKNOWN`` or ``2.9.6+linux-x64-GTK3``)."""
+    m = re.match(r"\d+(?:\.\d+)*", version.strip())
+    return m.group(0) if m else version.strip()
+
+
+def cached_slicer_defaults(program: str, version: str) -> Dict[str, str]:
+    """``slicer_defaults`` for one slicer version, sliced once and kept under the user's cache folder
+    (``$XDG_CACHE_HOME`` or ``~/.cache``, ``maceff_agentcad/``); a cache that cannot be read or written is skipped."""
+    root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "maceff_agentcad"
+    path = root / f"prusaslicer_defaults_{re.sub(r'[^0-9A-Za-z._+-]', '_', version)}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    defaults = slicer_defaults(program)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(defaults, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return defaults
+
+
 def shipped_filament_defaults() -> dict:
     """The slicer defaults of the keys a filament preset can own, captured from a PrusaSlicer and shipped with the
     package (``data/prusaslicer_filament_defaults.json``: ``version`` of that slicer, the ``bundle`` and the
