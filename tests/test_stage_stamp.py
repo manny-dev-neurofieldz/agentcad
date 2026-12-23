@@ -2,6 +2,7 @@
 another program changed the project; a restage keeps that copy (maceff_agentcad.targets.stamp)."""
 
 import json
+import time
 import re
 import zipfile
 
@@ -367,3 +368,83 @@ def test_a_failure_after_a_linked_target_was_overwritten_keeps_the_edited_copy(t
         pass
     kept = list(out.glob("asm.edited-*.3mf"))
     assert len(kept) == 1 and kept[0].read_bytes() == edited, "the edited bytes survive somewhere"
+
+
+# --- follow-ups, round 2 ----------------------------------------------------------------------------------
+
+def test_two_installs_into_one_folder_do_not_interleave(tmp_path, monkeypatch):
+    """A lock per project folder (flock on the folder): the second install waits until the first has placed or
+    restored its files, so a restore cannot put an old file over the other run's new one."""
+    import threading
+    import time
+    (tmp_path / "p.3mf").write_text("old")
+    for n in "ab":
+        (tmp_path / f"{n}.tmp").write_text(f"new {n}")
+    events = []
+    real = os.replace
+
+    def replace(src, dst):
+        events.append(threading.current_thread().name)
+        time.sleep(0.15)
+        return real(src, dst)
+    monkeypatch.setattr(stampmod.os, "replace", replace)
+    threads = [threading.Thread(target=stampmod.install, args=([(tmp_path / f"{n}.tmp", tmp_path / "p.3mf")],),
+                                name=n) for n in "ab"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    import itertools
+    assert len([k for k, _ in itertools.groupby(events)]) == 2, events    # one run, then the other
+
+
+def test_the_lock_dies_with_its_holder(tmp_path):
+    """No lock file whose existence is the lock: a folder with nothing held can always be locked again."""
+    with stampmod.locked(tmp_path):
+        pass
+    with stampmod.locked(tmp_path):
+        pass
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_leftover_beside_a_links_target_is_named_too(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
+    (out / "asm.3mf").symlink_to(real / "asm.3mf")
+    left = real / ".asm.3mf.99999999.abcdef0123.prev"
+    left.write_text("the old project")
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert f"leftover from an interrupted stage: {left}" in text and "earlier copy of asm.3mf" in text, text
+    assert left.read_text() == "the old project", "named, never removed"
+
+
+def test_a_leftover_whose_pid_now_belongs_to_a_newer_process_is_named(tmp_path, monkeypatch):
+    left = tmp_path / f".p.3mf.{os.getpid()}.abcdef0123.tmp"
+    left.write_text("x")
+    assert stampmod.leftovers(tmp_path, ["p.3mf"]) == [], "a live pid with older start than the file: in use"
+    monkeypatch.setattr(stampmod, "process_start", lambda pid: time.time() + 3600)   # the pid was reused later
+    assert [p for p, *_ in stampmod.leftovers(tmp_path, ["p.3mf"])] == [left]
+    monkeypatch.setattr(stampmod, "process_start", lambda pid: None)                 # cannot be told: left alone
+    assert stampmod.leftovers(tmp_path, ["p.3mf"]) == []
+
+
+def test_the_start_of_a_live_process_is_before_now_and_a_dead_one_has_none():
+    assert stampmod.process_start(os.getpid()) is None or stampmod.process_start(os.getpid()) <= time.time()
+    assert stampmod.process_start(99999999) is None
+
+
+def test_gcode_check_of_a_project_a_kill_removed_is_one_error_line(tmp_path, capsys):
+    rc, out, err = run_cli(capsys, "gcode", "check", tmp_path / "plate.3mf")
+    assert rc not in (0, None) and "Traceback" not in err + out
+    assert err.startswith("Error:") and "plate.3mf" in err and len(err.strip().splitlines()) == 1, err
+
+
+def test_the_kept_copy_note_says_which_folder_the_copy_is_in(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    resave_as_prusaslicer(out / "asm.3mf")
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    kept = list(out.glob("asm.edited-*.3mf"))
+    assert rc == 0 and len(kept) == 1 and f"kept as {kept[0].name} in {out}" in text, text

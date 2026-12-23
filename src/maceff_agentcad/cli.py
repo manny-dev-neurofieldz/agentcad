@@ -1050,6 +1050,10 @@ def cmd_gcode_check(args):
         cfg = check.embedded_config(Path(args.file))
     except BGCodeError:
         raise                                   # main's handler names the file and the --no-verify hint
+    except FileNotFoundError:                   # e.g. a project a killed stage had moved aside: a line, not a traceback
+        print(f"Error: {args.file}: no such file; if an interrupted stage removed it, a hidden .<name>.<pid>."
+              f"<random>.prev file beside it holds the earlier copy (stage names it on its next run)", file=sys.stderr)
+        return 1
     except ValueError as e:                     # a 3MF without its settings, a file with none: a sentence, not a traceback
         print(f"Error: {e}", file=sys.stderr)
         return 1

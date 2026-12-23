@@ -229,23 +229,26 @@ def cmd_stage(args):
                         k.unlink()
                     else:
                         print(f"  note: {p.name} links to a file this stage had begun to rewrite; the edited "
-                              f"project is kept as {k.name}", file=sys.stderr)
+                              f"project is kept as {k.name} in {k.parent}", file=sys.stderr)
                 elif not p.exists():
                     k.rename(p)
             except OSError as back:
-                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name}",
+                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name} in {k.parent}",
                       file=sys.stderr)
         if isinstance(e, targets.TargetError):
             return _refuse(e)
         raise
     for p, k in kept:
-        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
+        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name} in {k.parent}, "
               f"and the staged project is written fresh")
-    for path, final, kind in stamp.leftovers(out_dir, [f"{job.name}.3mf", f"{job.name}.placement.json",
-                                                         f"{job.name}.stamp.json"]):
-        what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
-                else f"an unfinished new copy of {final}; safe to delete")
-        print(f"  note: leftover from an interrupted stage: {path.name} ({what})")
+    names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
+    folders = {out_dir: set(names)}                 # a link is written through: its target's folder is scanned too
+    for n in names:
+        real = stamp.real_target(out_dir / n)
+        folders.setdefault(real.parent, set()).add(real.name)
+    for folder, finals in folders.items():
+        for path, final, kind in stamp.leftovers(folder, sorted(finals)):
+            _leftover_note(path, final, kind, shown=path.name if folder == out_dir else str(path))
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
@@ -270,6 +273,12 @@ def cmd_stage(args):
     if args.slice:
         return _slice_and_read(target, written, out_dir, cfg)
     return 0
+
+
+def _leftover_note(path, final, kind, shown):
+    what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
+            else f"an unfinished new copy of {final}; safe to delete")
+    print(f"  note: leftover from an interrupted stage: {shown} ({what})")
 
 
 def _slice_and_read(target, written, out_dir, cfg):

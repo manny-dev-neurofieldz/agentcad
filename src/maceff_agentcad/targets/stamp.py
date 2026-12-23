@@ -3,6 +3,7 @@ beside it. A later reader compares the file with the stamp, so a project another
 reported before it is analysed as this tool's own output. A project with no stamp (an older one, or one
 from elsewhere) is never reported on."""
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -85,6 +86,28 @@ def real_target(path: Union[str, Path]) -> Path:
     return Path(os.path.realpath(path)) if path.is_symlink() else path
 
 
+@contextlib.contextmanager
+def locked(folder: Union[str, Path]):
+    """An exclusive ``flock`` on the folder itself, held for the ``with`` block: two stages writing one project take
+    turns, so one run's restore cannot put an old file over the other run's new one. The kernel drops the lock
+    when its holder dies, however it dies, and nothing is created in the folder (so a read-only folder works). Where
+    the folder cannot be opened or there is no ``flock``, the block runs unlocked."""
+    fd = None
+    try:
+        import fcntl
+        fd = os.open(folder, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        if fd is not None:
+            os.close(fd)
+            fd = None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)                            # closing releases the lock
+
+
 def discard(paths) -> None:
     """Remove temporary files, whatever state their folder is in."""
     for p in paths:
@@ -99,6 +122,11 @@ def install(pairs) -> None:
     aside and put back if any rename fails, and the temporary files of a failed run are removed. A final name
     that is a directory refuses before anything moves. A held file that cannot be put back, or cannot be removed
     after a complete install, is named on stderr with where it sits."""
+    with locked(Path(pairs[0][1]).parent):
+        _install(pairs)
+
+
+def _install(pairs) -> None:
     for _, final in pairs:
         if Path(final).is_dir():
             raise OSError(errno.EISDIR, f"{Path(final).name} is a directory in {Path(final).parent}")
@@ -135,6 +163,11 @@ def install(pairs) -> None:
 def install_in_place(pairs) -> None:
     """For a folder that cannot take new names: copy each (source, final) over the existing final file, in
     order (the stamp last), as stage always did. Not atomic: a failure part-way leaves the files written so far."""
+    with locked(Path(pairs[0][1]).parent):
+        _install_in_place(pairs)
+
+
+def _install_in_place(pairs) -> None:
     done = []
     for i, (src, final) in enumerate(pairs):
         try:
@@ -147,24 +180,47 @@ def install_in_place(pairs) -> None:
         done.append(Path(final).name)
 
 
+def process_start(pid: int) -> Optional[float]:
+    """When process ``pid`` started (epoch seconds), read from ``/proc``; None where that cannot be told."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        ticks = int(stat.rsplit(")", 1)[1].split()[19])          # field 22, after the command name
+        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
+                    if line.startswith("btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
 _LEFTOVER = re.compile(r"^\.(?P<final>.+)\.(?P<pid>\d+)\.[0-9a-f]{10}\.(?P<kind>tmp|prev)$")
 
 
 def leftovers(folder: Union[str, Path], finals) -> list:
     """Hidden files an earlier stage left in ``folder`` for these final names (it was killed between making
-    them and cleaning up), as (path, final name, kind); files of a run that is still alive are not listed."""
+    them and cleaning up), as (path, final name, kind); files of a run that is still alive are not listed. A pid
+    that now belongs to a process started after the file was last changed does not keep it unlisted."""
     found = []
     for p in sorted(Path(folder).glob(".*")):
         m = _LEFTOVER.match(p.name)
         if not m or m.group("final") not in finals:
             continue
+        pid = int(m.group("pid"))
         try:
-            os.kill(int(m.group("pid")), 0)
-            continue                                # that process is running: its files are in use
+            os.kill(pid, 0)
+            alive = True
         except ProcessLookupError:
-            pass
+            alive = False
         except OSError:
-            continue
+            alive = True                            # not ours to signal, so it exists
+        if alive:
+            # a live pid may be a newer process that took the number: the file was last changed (made, or renamed
+            # to .prev) before that process started, so it cannot be that process's own
+            started = process_start(pid)
+            try:
+                if started is None or p.lstat().st_ctime + 2 >= started:
+                    continue                        # in use, or not told: left alone
+            except OSError:
+                continue
         found.append((p, m.group("final"), m.group("kind")))
     return found
 
