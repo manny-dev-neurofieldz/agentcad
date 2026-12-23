@@ -283,8 +283,9 @@ def shipped_percent_keys() -> dict:
 
 
 def version_number(version: str) -> str:
-    """The numeric part of a slicer version (``2.9.6`` of ``2.9.6+UNKNOWN`` or ``2.9.6+linux-x64-GTK3``)."""
-    m = re.match(r"\d+(?:\.\d+)*", version.strip())
+    """A slicer version without its build (``2.9.6`` of ``2.9.6+UNKNOWN`` or ``2.9.6+linux-x64-GTK3``); a
+    prerelease suffix stays (``2.9.6-alpha1``), as its defaults may differ from the release's."""
+    m = re.match(r"\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?", version.strip())
     return m.group(0) if m else version.strip()
 
 
@@ -294,15 +295,23 @@ def cached_slicer_defaults(program: str, version: str) -> Dict[str, str]:
     root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "maceff_agentcad"
     path = root / f"prusaslicer_defaults_{re.sub(r'[^0-9A-Za-z._+-]', '_', version)}.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if (isinstance(cached, dict) and cached
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in cached.items())):
+            return cached                           # any other shape is no cache: it is sliced again and replaced
     except (OSError, ValueError):
         pass
     defaults = slicer_defaults(program)
+    tmp = None
     try:
         root.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(defaults, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        fd, tmp = tempfile.mkstemp(dir=root, prefix=f".{path.name}.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(defaults, indent=1, sort_keys=True) + "\n")
+        os.replace(tmp, path)                       # a reader sees the whole old file or the whole new one
     except OSError:
-        pass
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
     return defaults
 
 
