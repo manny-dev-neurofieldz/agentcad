@@ -1,6 +1,7 @@
 """``maceff_agentcad stage``: a finalized project's parts, posed and placed on the bed, written by an
 output target."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -208,47 +209,19 @@ def cmd_stage(args):
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
     from maceff_agentcad.targets import stamp
-    kept = []                                       # only this job's own project is ever moved aside
-    mine = out_dir / f"{job.name}.3mf"
-    try:
-        moved = stamp.keep_edited(mine) if mine.is_file() else None
-    except OSError as e:
-        return _refuse(f"{mine.name} was changed since stage wrote it and could not be kept aside in "
-                       f"{out_dir}: {e.strerror or e}; nothing was staged, and {mine.name} is untouched")
-    if moved is not None:
-        kept.append((mine, moved))
+    names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
     try:
         written = target.write_job(job, out_dir)
-    except BaseException as e:                      # any failure: the operator's copy goes back
-        for p, k in kept:
-            try:
-                if p.is_symlink() and p.exists():
-                    # a link was never moved: its copy goes only if the target still holds the bytes it was copied
-                    # from; an in-place rewrite may already have written the new project over the target
-                    if stamp.md5_of(p) == stamp.md5_of(k):
-                        k.unlink()
-                    else:
-                        print(f"  note: {p.name} links to a file this stage had begun to rewrite; the edited "
-                              f"project is kept as {k.name} in {k.parent}", file=sys.stderr)
-                elif not p.exists():
-                    k.rename(p)
-            except OSError as back:
-                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name} in {k.parent}",
-                      file=sys.stderr)
+    except BaseException as e:                      # everything was put back inside write_job
+        _report_leftovers(stamp, out_dir, names, sys.stderr)
         if isinstance(e, targets.TargetError):
             return _refuse(e)
         raise
-    for p, k in kept:
-        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name} in {k.parent}, "
-              f"and the staged project is written fresh")
-    names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
-    folders = {out_dir: set(names)}                 # a link is written through: its target's folder is scanned too
-    for n in names:
-        real = stamp.real_target(out_dir / n)
-        folders.setdefault(real.parent, set()).add(real.name)
-    for folder, finals in folders.items():
-        for path, final, kind in stamp.leftovers(folder, sorted(finals)):
-            _leftover_note(path, final, kind, shown=path.name if folder == out_dir else str(path))
+    if getattr(written, "kept", None):
+        k = written.kept
+        print(f"  note: {job.name}.3mf had been changed since stage wrote it (see its "
+              f"stamp); kept as {k.name} in {k.parent}, and the staged project is written fresh")
+    _report_leftovers(stamp, out_dir, names, sys.stdout)
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
@@ -275,10 +248,28 @@ def cmd_stage(args):
     return 0
 
 
-def _leftover_note(path, final, kind, shown):
-    what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
-            else f"an unfinished new copy of {final}; safe to delete")
-    print(f"  note: leftover from an interrupted stage: {shown} ({what})")
+def _report_leftovers(stamp, out_dir, names, file):
+    """Name, never remove, the hidden files an interrupted stage left for these names: in the output folder and
+    beside a link's target (a link is written through)."""
+    out_dir = Path(out_dir)
+    folders = {out_dir: set(names)}
+    for n in names:
+        real = stamp.real_target(out_dir / n)
+        folders.setdefault(real.parent, set()).add(real.name)
+    for folder, finals in folders.items():
+        if not folder.is_dir():
+            continue
+        if not os.access(folder, os.R_OK):
+            print(f"  note: {folder} cannot be listed here, so leftovers of an interrupted stage were not looked "
+                  f"for", file=file)
+            continue
+        for path, final, kind, uncertain in stamp.leftovers(folder, sorted(finals)):
+            what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
+                    else f"an unfinished new copy of {final}; safe to delete")
+            if uncertain:
+                what += "; the process that made it may still be in use"
+            shown = path.name if folder == out_dir else str(path)
+            print(f"  note: leftover from an interrupted stage: {shown} ({what})", file=file)
 
 
 def _slice_and_read(target, written, out_dir, cfg):
@@ -289,12 +280,29 @@ def _slice_and_read(target, written, out_dir, cfg):
     from maceff_agentcad.cli import _supports_read, _supports_report, cmd_gcode_check
 
     project = next((Path(p) for p in written if Path(p).suffix == ".3mf"), Path(written[0]))
+    wrote = getattr(written, "md5", None)
+
+    def replaced():
+        """Another stage put a different project there since this run wrote its own."""
+        try:
+            return wrote is not None and stamp_md5(project) != wrote
+        except OSError:
+            return True
+    from maceff_agentcad.targets.stamp import md5_of as stamp_md5
+    if replaced():
+        print(f"Error: {project.name} is no longer the project this run wrote (another stage replaced it); it was "
+              f"not sliced", file=sys.stderr)
+        return 1
     sidecar = next((Path(p) for p in written if str(p).endswith(".placement.json")), None)
     try:
         sliced = target.slice(project, out_dir)
     except targets.TargetError as e:
         return _refuse(e)
     print(f"sliced: {sliced}")
+    if replaced():
+        print(f"Error: {project.name} was replaced by another stage while it was sliced; {sliced.name} may not "
+              f"belong to the project this run wrote", file=sys.stderr)
+        return 1
     checked = cmd_gcode_check(Namespace(file=str(sliced), project=str(cfg.project_dir), intent=None, json=False))
     # Where supports touch is advisory: a contact in a cavity is printed, not counted. A support map that cannot
     # be read at all is counted, so exit 0 still means everything that was sliced was read. Only the reading is

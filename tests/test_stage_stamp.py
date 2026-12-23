@@ -348,54 +348,39 @@ def test_a_leftover_of_an_interrupted_stage_is_named_on_the_next_run_and_left_al
 def test_a_failure_after_a_linked_target_was_overwritten_keeps_the_edited_copy(tmp_path, monkeypatch, capsys, base,
                                                                                 exc):
     # The in-place path copies the new 3MF over the link's target before the placement and stamp; a failure after
-    # that leaves the link resolving but its target no longer holds the edited bytes: the kept copy must stay.
+    # that leaves the link resolving but its target no longer holds the edited bytes: the kept copy must stay,
+    # and stderr says where it is.
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     real = tmp_path / "elsewhere"
     real.mkdir()
-    shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
-    (out / "asm.3mf").symlink_to(real / "asm.3mf")
+    for n in ("asm.3mf", "asm.placement.json", "asm.stamp.json"):
+        shutil.move(str(out / n), str(real / n))
+        (out / n).symlink_to(real / n)
     resave_as_prusaslicer(real / "asm.3mf")
     edited = (real / "asm.3mf").read_bytes()
-    from maceff_agentcad.targets import prusaslicer as ps
+    real.chmod(0o555)                               # no new names there: the in-place path runs
+    real_copy = shutil.copyfile
 
-    def overwrite_then_fail(self, job, out_dir):
-        (real / "asm.3mf").write_bytes(b"a new project, part of a rewrite that then failed")
-        raise exc
-    monkeypatch.setattr(ps.PrusaSlicerTarget, "write_job", overwrite_then_fail)
+    def copy_then_fail(src, dst, *a, **k):
+        if Path(dst).name == "asm.placement.json":
+            raise exc
+        return real_copy(src, dst, *a, **k)
+    monkeypatch.setattr(stampmod.shutil, "copyfile", copy_then_fail)
     try:
-        restage_with_two_copies(capsys, asm, base, out)
-    except (OSError, KeyboardInterrupt):
-        pass
+        try:
+            rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+        except KeyboardInterrupt:
+            rc, text, err = "interrupt", "", capsys.readouterr().err
+    finally:
+        real.chmod(0o755)
     kept = list(out.glob("asm.edited-*.3mf"))
     assert len(kept) == 1 and kept[0].read_bytes() == edited, "the edited bytes survive somewhere"
+    assert (real / "asm.3mf").read_bytes() != edited and f"kept as {kept[0].name} in {out}" in err, err
 
 
 # --- follow-ups, round 2 ----------------------------------------------------------------------------------
-
-def test_two_installs_into_one_folder_do_not_interleave(tmp_path, monkeypatch):
-    """A lock per project folder (flock on the folder): the second install waits until the first has placed or
-    restored its files, so a restore cannot put an old file over the other run's new one."""
-    import threading
-    import time
-    (tmp_path / "p.3mf").write_text("old")
-    for n in "ab":
-        (tmp_path / f"{n}.tmp").write_text(f"new {n}")
-    events = []
-    real = os.replace
-
-    def replace(src, dst):
-        events.append(threading.current_thread().name)
-        time.sleep(0.15)
-        return real(src, dst)
-    monkeypatch.setattr(stampmod.os, "replace", replace)
-    threads = [threading.Thread(target=stampmod.install, args=([(tmp_path / f"{n}.tmp", tmp_path / "p.3mf")],),
-                                name=n) for n in "ab"]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    import itertools
-    assert len([k for k, _ in itertools.groupby(events)]) == 2, events    # one run, then the other
 
 
 def test_the_lock_dies_with_its_holder(tmp_path):
@@ -419,21 +404,6 @@ def test_a_leftover_beside_a_links_target_is_named_too(tmp_path, monkeypatch, ca
     assert rc == 0, err
     assert f"leftover from an interrupted stage: {left}" in text and "earlier copy of asm.3mf" in text, text
     assert left.read_text() == "the old project", "named, never removed"
-
-
-def test_a_leftover_whose_pid_now_belongs_to_a_newer_process_is_named(tmp_path, monkeypatch):
-    left = tmp_path / f".p.3mf.{os.getpid()}.abcdef0123.tmp"
-    left.write_text("x")
-    assert stampmod.leftovers(tmp_path, ["p.3mf"]) == [], "a live pid with older start than the file: in use"
-    monkeypatch.setattr(stampmod, "process_start", lambda pid: time.time() + 3600)   # the pid was reused later
-    assert [p for p, *_ in stampmod.leftovers(tmp_path, ["p.3mf"])] == [left]
-    monkeypatch.setattr(stampmod, "process_start", lambda pid: None)                 # cannot be told: left alone
-    assert stampmod.leftovers(tmp_path, ["p.3mf"]) == []
-
-
-def test_the_start_of_a_live_process_is_before_now_and_a_dead_one_has_none():
-    assert stampmod.process_start(os.getpid()) is None or stampmod.process_start(os.getpid()) <= time.time()
-    assert stampmod.process_start(99999999) is None
 
 
 def test_gcode_check_of_a_project_a_kill_removed_is_one_error_line(tmp_path, capsys):

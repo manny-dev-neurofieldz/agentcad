@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -86,23 +87,68 @@ def real_target(path: Union[str, Path]) -> Path:
     return Path(os.path.realpath(path)) if path.is_symlink() else path
 
 
+LOCK_WAIT = 30.0        # seconds a stage waits for the folder's lock before it refuses
+READ_WAIT = 2.0         # seconds a reader (a check of project against stamp) waits for a shared lock
+_POLL = 0.05
+
+
+class Busy(OSError):
+    """The folder's lock stayed taken for the whole wait."""
+
+
+class Lock:
+    """What :func:`locked` yields: ``held`` is False when the block runs without the lock, ``reason`` says why."""
+
+    def __init__(self):
+        self.held = False
+        self.reason = ""
+
+
 @contextlib.contextmanager
-def locked(folder: Union[str, Path]):
-    """An exclusive ``flock`` on the folder itself, held for the ``with`` block: two stages writing one project take
-    turns, so one run's restore cannot put an old file over the other run's new one. The kernel drops the lock
-    when its holder dies, however it dies, and nothing is created in the folder (so a read-only folder works). Where
-    the folder cannot be opened or there is no ``flock``, the block runs unlocked."""
+def locked(folder: Union[str, Path], shared: bool = False, wait: Optional[float] = None, say=None):
+    """A ``flock`` on the folder itself, held for the ``with`` block (exclusive, or ``shared`` for a reader). The
+    kernel drops it when its holder dies, however it dies, and nothing is created in the folder (so a read-only
+    folder works). It is tried without waiting; when it is taken, ``say(line)`` is called once and the wait goes on
+    for ``wait`` seconds (``LOCK_WAIT``, or ``READ_WAIT`` when shared), then an exclusive lock raises :class:`Busy`
+    and a shared one runs without it. A folder that cannot be opened, or no ``flock``, also runs without the
+    lock: ``Lock.held`` and ``Lock.reason`` say so."""
+    lk = Lock()
     fd = None
+    wait = (READ_WAIT if shared else LOCK_WAIT) if wait is None else wait
     try:
         import fcntl
         fd = os.open(folder, os.O_RDONLY)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-    except (ImportError, OSError):
-        if fd is not None:
-            os.close(fd)
-            fd = None
+        mode = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+        deadline = time.monotonic() + wait
+        told = False
+        while True:
+            try:
+                fcntl.flock(fd, mode)
+                lk.held = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    if shared:
+                        lk.reason = "it stayed taken"
+                        break
+                    os.close(fd)
+                    fd = None
+                    raise Busy(errno.EBUSY, f"{folder} is in use by another stage (waited {wait:g} s)")
+                if not told and say is not None and not shared:
+                    say(f"{folder} is in use by another stage; waiting for it (up to {wait:g} s)")
+                    told = True
+                time.sleep(_POLL)
+    except ImportError:
+        lk.reason = "this system has no flock"
+    except Busy:
+        raise
+    except OSError as e:
+        lk.reason = e.strerror or str(e)
+    if not lk.held and fd is not None:
+        os.close(fd)
+        fd = None
     try:
-        yield
+        yield lk
     finally:
         if fd is not None:
             os.close(fd)                            # closing releases the lock
@@ -180,48 +226,87 @@ def _install_in_place(pairs) -> None:
         done.append(Path(final).name)
 
 
+PROC = Path("/proc")
+
+
+def _proc_stat(pid: int):
+    """(state letter, start in clock ticks since boot) of a process from ``/proc``, or None."""
+    try:
+        fields = (PROC / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+        return fields[0], int(fields[19])           # fields 3 and 22 of proc(5)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def process_start(pid: int) -> Optional[float]:
     """When process ``pid`` started (epoch seconds), read from ``/proc``; None where that cannot be told."""
+    st = _proc_stat(pid)
+    if st is None:
+        return None
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-        ticks = int(stat.rsplit(")", 1)[1].split()[19])          # field 22, after the command name
-        boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
+        boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text().splitlines()
                     if line.startswith("btime "))
-        return boot + ticks / os.sysconf("SC_CLK_TCK")
+        return boot + st[1] / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, IndexError, StopIteration):
         return None
+
+
+def runs_stage(pid: int) -> Optional[bool]:
+    """Whether the command line of process ``pid`` runs ``stage`` (an argument that is exactly ``stage``); None when
+    it cannot be read."""
+    try:
+        args = (PROC / str(pid) / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    if not any(args):
+        return None                                 # a kernel thread, or hidden
+    return b"stage" in args
 
 
 _LEFTOVER = re.compile(r"^\.(?P<final>.+)\.(?P<pid>\d+)\.[0-9a-f]{10}\.(?P<kind>tmp|prev)$")
 
 
 def leftovers(folder: Union[str, Path], finals) -> list:
-    """Hidden files an earlier stage left in ``folder`` for these final names (it was killed between making
-    them and cleaning up), as (path, final name, kind); files of a run that is still alive are not listed. A pid
-    that now belongs to a process started after the file was last changed does not keep it unlisted."""
+    """Hidden files an earlier stage left in ``folder`` for these final names (it was killed between making them
+    and cleaning up), as (path, final name, kind, uncertain). Files of a run that is still alive are not listed.
+    A pid that has no process, whose process is a zombie, that started after the file was last changed, or whose
+    command line does not run ``stage``, does not keep a file unlisted; where that cannot be told for a live pid,
+    the file is listed with ``uncertain`` True (it may still be in use)."""
     found = []
     for p in sorted(Path(folder).glob(".*")):
         m = _LEFTOVER.match(p.name)
         if not m or m.group("final") not in finals:
             continue
         pid = int(m.group("pid"))
+        uncertain = False
         try:
             os.kill(pid, 0)
             alive = True
-        except ProcessLookupError:
+        except (ProcessLookupError, OverflowError, ValueError):
             alive = False
         except OSError:
             alive = True                            # not ours to signal, so it exists
+        if alive and pid == os.getpid():
+            continue
         if alive:
-            # a live pid may be a newer process that took the number: the file was last changed (made, or renamed
-            # to .prev) before that process started, so it cannot be that process's own
+            st = _proc_stat(pid)
+            if st is not None and st[0] in ("Z", "X"):
+                alive = False                       # a zombie is not running
+        if alive:
             started = process_start(pid)
             try:
-                if started is None or p.lstat().st_ctime + 2 >= started:
-                    continue                        # in use, or not told: left alone
+                changed = p.lstat().st_ctime
             except OSError:
                 continue
-        found.append((p, m.group("final"), m.group("kind")))
+            if started is not None and changed + 2 < started:
+                alive = False                       # that process started after the file was last changed
+            elif runs_stage(pid) is True:
+                continue                            # a stage that is running: its files are in use
+            elif runs_stage(pid) is False and started is not None:
+                alive = False                       # an older process that does not run stage
+            else:
+                uncertain = True                    # not told: possibly in use
+        found.append((p, m.group("final"), m.group("kind"), uncertain))
     return found
 
 
@@ -234,10 +319,8 @@ def load(project: Union[str, Path]) -> Optional[dict]:
     return data if isinstance(data, dict) and "md5" in data else None
 
 
-def changed_notice(project: Union[str, Path]) -> Optional[str]:
-    """One sentence when the project is not what stage wrote (its md5 differs from the stamp's), else None:
-    also None for a file with no stamp, or one that cannot be read."""
-    project = Path(project)
+def _notice(project: Path) -> Optional[str]:
+    """The sentence of :func:`changed_notice` from one reading of the project and its stamp, no lock taken."""
     stamped = load(project)
     if stamped is None or not project.is_file():
         return None
@@ -254,20 +337,67 @@ def changed_notice(project: Union[str, Path]) -> Optional[str]:
             f"what stage wrote")
 
 
-def keep_edited(project: Union[str, Path]) -> Optional[Path]:
-    """Before a restage: when the project was changed since stage wrote it, move it aside to
-    ``<name>.edited-<mtime>.3mf`` (never deleted) and return that path; else leave it and return None."""
+def changed_notice(project: Union[str, Path]) -> Optional[str]:
+    """One sentence when the project is not what stage wrote (its md5 differs from the stamp's), else None:
+    also None for a file with no stamp, or one that cannot be read. The reading is made under a shared lock on
+    the folder (waiting at most ``READ_WAIT`` s, and reading anyway when it cannot have it), so it does not land
+    between a stage's renames; a project found changed is compared once more before it is called changed."""
     project = Path(project)
-    if changed_notice(project) is None:
-        return None
+    with locked(project.parent, shared=True):
+        found = _notice(project)
+        if found is not None:
+            found = _notice(project)
+    return found
+
+
+class KeepFailed(OSError):
+    """The edited project could not be copied aside."""
+
+
+def _kept_name(project: Path) -> Path:
     tag = datetime.fromtimestamp(project.stat().st_mtime, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     kept = project.with_name(f"{project.stem}.edited-{tag}{project.suffix}")
     n = 1
-    while kept.exists():
+    while kept.exists() or kept.is_symlink():
         n += 1
         kept = project.with_name(f"{project.stem}.edited-{tag}-{n}{project.suffix}")
-    if project.is_symlink():                        # a link stays a link: the edited bytes are copied, and the fresh
-        shutil.copyfile(project, kept)              # project is written through the link to its target
-    else:
-        project.rename(kept)
     return kept
+
+
+def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place: bool = False, say=None) -> dict:
+    """The one locked stretch of a stage: under an exclusive lock on ``folder`` it reads ``project`` and its stamp
+    as they are now; when the project was changed since stage wrote it, copies its bytes to ``<name>.edited-<time>``
+    beside it (never deleted; a link is copied, not moved); then renames the (temporary, final) ``pairs`` into place
+    (or, ``in_place``, copies over the finals) and on any failure puts everything back. Returns ``{"kept": Path or
+    None, "notes": [...]}``. A copy made for a run that then failed is removed only when the project is back to the
+    bytes it was copied from; otherwise it stays, and stderr says so."""
+    project = Path(project)
+    notes = []
+    with locked(folder, say=say) as lk:
+        if not lk.held:
+            notes.append(f"{folder} could not be locked ({lk.reason}); another stage writing it at the same time "
+                         f"could mix its files")
+        kept = None
+        if project.is_file() and _notice(project) is not None and _notice(project) is not None:
+            kept = _kept_name(project)
+            try:
+                shutil.copyfile(project, kept)
+            except OSError as e:
+                kept.unlink(missing_ok=True)
+                raise KeepFailed(e.errno, f"{project.name} was changed since stage wrote it and could not be kept "
+                                          f"aside in {kept.parent}: {e.strerror or e}") from None
+        try:
+            (_install_in_place if in_place else _install)(pairs)
+        except BaseException:
+            if kept is not None:
+                try:
+                    if project.is_file() and md5_of(project) == md5_of(kept):
+                        kept.unlink()
+                        kept = None
+                except OSError:
+                    pass
+                if kept is not None:
+                    print(f"  note: {project.name} was being rewritten when this stage failed; the edited project "
+                          f"is kept as {kept.name} in {kept.parent}", file=sys.stderr)
+            raise
+    return {"kept": kept, "notes": notes}
