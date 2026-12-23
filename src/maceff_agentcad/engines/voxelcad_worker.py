@@ -322,11 +322,10 @@ def _resolution(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     it made none). A sheet or gap narrower than about this does not survive the contouring, and a width
     or a position read off the mesh is good to about this much.
 
-    Also where the mesh is. VoxelCAD releases that declare ``EXPORT_FRAME = "world"`` write the mesh
-    where the program built the part, so the offset is zero. Older ones write it from the corner of the
-    grid (the first voxel's corner is the mesh's origin), so a point of the mesh plus the grid's corner
-    (``bbox_min``, in the program's frame) is the point of the part. QC needs that to set the program's
-    feature boxes against the mesh."""
+    Also where the mesh is. The worker refuses a VoxelCAD that does not declare ``EXPORT_FRAME = "world"``
+    (``_require_world_frame``), so every mesh it reports is where the program built the part and the
+    offset is zero. The key is still written: a record that says [0, 0, 0] has measured the frame, where
+    an absent key reads as an engine that never said."""
     md = out["metadata"]
     try:
         edge = max(float(v) for v in model.grid.voxel_size_vector)
@@ -338,21 +337,23 @@ def _resolution(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     # of exactly half a limit should read as that, not as a hair over it
     md["resolution_mm"] = float(f"{edge * max(1, int(surface.get('mc_stride') or 1)):.6g}")
     if "bbox_min" in md:
-        md["mesh_offset"] = [0.0, 0.0, 0.0] if _mesh_in_world_frame(out) else list(md["bbox_min"])
+        md["mesh_offset"] = [0.0, 0.0, 0.0]
 
 
-def _mesh_in_world_frame(out: Optional[Dict[str, Any]] = None) -> bool:
-    """True when the installed VoxelCAD writes meshes in the program's own frame, which it says with
-    ``EXPORT_FRAME = "world"``. A release without the name writes from the corner of its grid (the old
-    frame); a value other than ``"world"`` is not understood, so it is read as the old frame too, with a
-    warning in ``out`` when given."""
+def _require_world_frame() -> None:
+    """Refuse a VoxelCAD that does not declare ``EXPORT_FRAME = "world"``. Older releases write the mesh
+    from the corner of the grid, so where the part sits in the file could not be trusted; this is raised
+    before anything is built, and the worker reports it as the run's error."""
     import voxelcad
     frame = getattr(voxelcad, "EXPORT_FRAME", None)
-    if frame is not None and frame != "world" and out is not None:
-        out.setdefault("warnings", []).append(
-            f"voxelcad declares EXPORT_FRAME = {frame!r}, which is not understood (only 'world' is); "
-            "QC reads its mesh as written from the corner of the grid")
-    return frame == "world"
+    if frame == "world":
+        return
+    found = "no EXPORT_FRAME declared" if frame is None else f"EXPORT_FRAME = {frame!r}"
+    raise RuntimeError(
+        f"this VoxelCAD has {found}; maceff_agentcad needs EXPORT_FRAME = 'world'. Without it the mesh's "
+        "position could not be trusted (older releases write the mesh from the corner of the grid). Update: "
+        "install VoxelCAD from https://github.com/cversek/voxelcad and rebuild its kernels with "
+        "`python setup.py build_ext --inplace`")
 
 
 # --- entry --------------------------------------------------------------------
@@ -360,6 +361,7 @@ def _mesh_in_world_frame(out: Optional[Dict[str, Any]] = None) -> bool:
 def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
     mode = job["mode"]
     t0 = time.monotonic()
+    _require_world_frame()
     model, voxel = _build_at_resolution(job, out)
 
     spec = job.get("resolution") or {}
