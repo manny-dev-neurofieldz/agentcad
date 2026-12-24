@@ -41,6 +41,11 @@ runs the source, so what is left when the build is done is the final pass's decl
 they are reported as ``metadata["qc_annotations"]``. The mesh's resolution, the voxel edge times
 the marching-cubes stride of the pipeline that ran, is reported as ``metadata["resolution_mm"]``
 for QC to leave unmeasured the walls the mesh is too coarse to show.
+
+What the program and VoxelCAD warn about (``warnings.warn``) is kept from the last pass alone, for the
+same reason, and because the probe's voxels are coarse on purpose. It goes into the result's
+``warnings`` as text and into ``metadata["build_warnings"]`` as records; a record whose ``about`` is
+"mesh" says that the mesh is not all of the part (a wall that vanished, a gap that closed).
 """
 
 import json
@@ -50,6 +55,7 @@ import struct
 import sys
 import time
 import traceback
+import warnings
 from typing import Any, Dict, List, Optional
 
 _PROBE_VOXEL = 1.0          # coarse first pass: only the grid limits are read
@@ -107,9 +113,18 @@ def _extent(model) -> List[float]:
     return [float(g.xlim[1] - g.xlim[0]), float(g.ylim[1] - g.ylim[0]), float(g.zlim[1] - g.zlim[0])]
 
 
-def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
-    """Execute the source at the resolved voxel size; returns (model, resolved_voxel_size)."""
+def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any], caught: Optional[List[Any]] = None):
+    """Execute the source at the resolved voxel size; returns (model, resolved_voxel_size).
+    ``caught`` collects the warnings raised; each pass drops those of the pass before it."""
     import voxelcad.environment as ENV
+
+    caught = [] if caught is None else caught
+    before = len(caught)
+
+    def build(voxel_size: float, *, report: bool):
+        del caught[before:]
+        ENV.voxel_size = voxel_size
+        return _harvest(_execute(source), defines, out["warnings"], report=report)
 
     spec = job.get("resolution") or {}
     explicit = spec.get("voxel_size")
@@ -118,8 +133,7 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     source = job["source_path"]
 
     if explicit:
-        ENV.voxel_size = float(explicit)
-        model = _harvest(_execute(source), defines, out["warnings"], report=True)
+        model = build(float(explicit), report=True)
         model.render_volume()
         return model, float(explicit)
 
@@ -128,9 +142,8 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     # is smaller than the probe voxel handed to it, which newer VoxelCADs refuse.
     probe = _PROBE_VOXEL
     for last in (False, False, True):
-        ENV.voxel_size = probe
         try:
-            probe_model = _harvest(_execute(source), defines, out["warnings"], report=True)
+            probe_model = build(probe, report=True)
         except ValueError as e:
             if last or "voxel_size" not in str(e):
                 raise
@@ -147,8 +160,7 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
         raise ValueError("model has zero extent; cannot size a grid from it")
     voxel = longest / grid_target
     # Pass 2: the real build at the derived size.
-    ENV.voxel_size = voxel
-    model = _harvest(_execute(source), defines, out["warnings"], report=False)
+    model = build(voxel, report=False)
     model.render_volume()
     # A boolean's grid before rendering reports one operand's extent while the
     # rendered volume lands on the operands' union grid, so only the rendered
@@ -159,8 +171,7 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     if longest_cells > 1.25 * grid_target:
         actual = max(_extent(model)) - 2.0 * voxel
         voxel = actual / grid_target
-        ENV.voxel_size = voxel
-        model = _harvest(_execute(source), defines, out["warnings"], report=False)
+        model = build(voxel, report=False)
         model.render_volume()
         out["warnings"].append("grid sized twice: the boolean's rendered extent differed from its probe extent")
     return model, voxel
@@ -365,11 +376,54 @@ def _require_world_frame() -> None:
 
 # --- entry --------------------------------------------------------------------
 
+#: Warnings for whoever writes a library, not for whoever builds a part with it.
+_FOR_DEVELOPERS = (DeprecationWarning, PendingDeprecationWarning, FutureWarning, ImportWarning, ResourceWarning)
+
+
+#: Where agentcad's user sets what VoxelCAD's texts ask to change.
+_MESH_HINT = "Set it in [engine.voxelcad] of maceff-agentcad.toml: mc_stride, and voxel_size or a larger grid."
+_SIZE_HINT = ("Set the voxels in one place, voxel_size or grid in [engine.voxelcad] of maceff-agentcad.toml, and give "
+              "the program's shapes none: they all take it from there.")
+
+
+def _warning_records(caught: List[Any], source_path: str) -> List[Dict[str, Any]]:
+    """The warnings of a build as records, each once: category, message, the line of the program it points
+    at (None elsewhere), what it is ``about`` ("mesh" when VoxelCAD found that the mesh is not all of the
+    part, else "build"), and a ``hint``: where in the project the advice is followed."""
+    lib = sys.modules.get("voxelcad")               # absent when its import is what failed
+    on_mesh = tuple(c for c in (getattr(lib, name, None) for name in ("ThinWallWarning", "ClosedGapWarning")) if c)
+    records: List[Dict[str, Any]] = []
+    for w in caught:
+        if issubclass(w.category, _FOR_DEVELOPERS) or "Deprecat" in w.category.__name__:
+            continue
+        text, about = str(w.message), "mesh" if issubclass(w.category, on_mesh) else "build"
+        rec = {"category": w.category.__name__, "message": text,
+               "line": int(w.lineno) if w.filename == source_path else None, "about": about,
+               "hint": _MESH_HINT if about == "mesh" else _SIZE_HINT if "voxel_size=" in text else ""}
+        if rec not in records:
+            records.append(rec)
+    return records
+
+
 def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Build the part and render or export it, and report what was warned about on the way, also when it fails."""
+    from maceff_agentcad.engine import warning_text
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")            # a warning of an earlier pass must not silence the last one's
+        try:
+            _run(job, out, caught)
+        finally:
+            records = _warning_records(caught, job["source_path"])
+            if records:
+                out["warnings"] += [warning_text(r) for r in records]
+                out["metadata"]["build_warnings"] = records
+
+
+def _run(job: Dict[str, Any], out: Dict[str, Any], caught: List[Any]) -> None:
     mode = job["mode"]
     t0 = time.monotonic()
     _require_world_frame()
-    model, voxel = _build_at_resolution(job, out)
+    model, voxel = _build_at_resolution(job, out, caught)
 
     spec = job.get("resolution") or {}
     try:
@@ -410,7 +464,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         run(job, out)
     except Exception as e:  # the worker's whole job is to turn any failure into a result record
-        out["errors"].append(_last_line(e))
+        hint = f" {_SIZE_HINT}" if isinstance(e, MemoryError) and "voxel_size" in str(e) else ""
+        out["errors"].append(_last_line(e) + hint)
         out["traceback"] = traceback.format_exc()
     with open(job["result_path"], "w") as f:
         json.dump(out, f, indent=1, default=str)

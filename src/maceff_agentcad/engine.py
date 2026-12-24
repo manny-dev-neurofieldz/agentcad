@@ -58,15 +58,29 @@ Defines = Optional[Mapping[str, str]]
 #:                         engine whose mesh is where the program built it leaves the key unset. QC sets a
 #:                         program's feature boxes against the mesh with the offset of the export
 #:                         that wrote the mesh it reads
+#:   build_warnings        what the program and its CAD library warned about while the part was built,
+#:                         as records: category, message, line (of the program, or None), about
+#:                         ("mesh": the exported mesh is not all of the part; "build": anything else)
+#:                         and hint (where the project follows the advice). ``warning_text`` is a
+#:                         record's sentence. The tray lists all of them, QC those about the mesh
 METADATA_KEYS = frozenset({
     "bbox_min", "bbox_size", "bbox", "volume", "area", "center_of_mass", "counts",
     "is_valid", "face_census", "short_edges", "min_edge_mm", "expected_solids",
     "twisted_faces", "twisted_faces_detail",
     "grid_resolution", "voxel_size", "grid_target", "occupied_voxels", "surface",
-    "kind", "runtime_s", "facet_count", "qc_annotations", "resolution_mm", "mesh_offset",
+    "kind", "runtime_s", "facet_count", "qc_annotations", "resolution_mm", "mesh_offset", "build_warnings",
     # engine identity lines
     "build123d_version", "openscad_version", "voxelcad_version",
 })
+
+def warning_text(record: Mapping[str, Any]) -> str:
+    """The sentence of a ``build_warnings`` record, the same wherever it is printed."""
+    category = str(record.get("category") or "")
+    text = ("" if category in ("", "UserWarning") else f"{category}: ") + str(record.get("message", ""))
+    if record.get("line"):
+        text += f" (line {record['line']} of the program)"
+    return text + (f" {record['hint']}" if record.get("hint") else "")
+
 
 #: Settings every engine accepts in its ``[engine.<name>]`` table regardless
 #: of backend: they parameterise the report, not the kernel.

@@ -26,6 +26,10 @@ Every print problem found after a print was a number that could have been read b
 - When is a ceiling a bridge, and how is its span measured?
 - How is a floor too thin across the layers found?
 
+**1.2 A Mesh That Is Not All of the Part**
+- What says that a wall is missing from the mesh QC measures?
+- How is such a loss made an error, or accepted?
+
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?
 - How is a rule's severity changed or a rule turned off?
@@ -89,6 +93,7 @@ Measured today, on the mesh in its print pose:
 - `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
 - `max_overhang`: faces turned down further than the limit from vertical, the face on the bed (within one layer of the lowest point) and the ceilings of bridges excepted, grouped into regions that share a vertex, each with its area and worst angle.
 - `max_bridge` and the floors (section 1.1).
+- `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
 
 A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know.
 
@@ -99,6 +104,10 @@ A part is judged against `--printer NAME` when given, else the project's `[qc] p
 A ceiling is a set of faces within 5 degrees of facing straight down, above the first layer, joined where they share a vertex. Along each principal axis of its footprint (from the footprint's exact second moments), material within reach beyond both ends means the ceiling is held there; the reach is 2 mm or a fifth of the ceiling's extent, whichever is larger, so a fillet between a ceiling and its support still finds the support. A ceiling held along an axis is a bridge, and its span is its extent along that axis, the shorter one when it is held along both (a roof held all round). A bridge longer than `max_bridge_mm` is a `max_bridge` finding, unless the project's `[print]` table states `supports = true`, in which case the report lists it as supported. A ceiling held at one end or none is a cantilever or a floating roof, and stays an overhang. Every bridge is listed in the report with its span, width and verdict. The material has to be joined to the ceiling: a post across an air gap holds nothing.
 
 A floor is found across the layers, which the in-layer width cannot do: each layer of a thin horizontal plate is wide. Vertical lines on a grid over the part (spaced at the wall limit, or the part's width over 120 when that is larger) give the material along z; a run shorter than the wall limit is thin there. A thin run whose grid neighbours have no thin run at that height is the rim of a thin area (a chamfer or a fillet), and is left out. Each thin area is judged by its median thickness, as a wall is, and reports its thinnest run and its area.
+
+### 1.2 A Mesh That Is Not All of the Part
+
+QC measures the exported mesh, so a wall that is not in the mesh is a wall no other rule can find thin. VoxelCAD compares its mesh with its voxels, and each loss it reports about the export QC reads (`maceff-agentcad-engines`, section 5) is a `mesh_complete` finding with the place and the setting to change. It is a warning; `[qc] severity = { mesh_complete = "error" }` makes the gate hold such a part, and `suppress("mesh_complete", why=...)` in the program accepts it. `maceff_agentcad stage` repeats the ones not accepted. No finding is not proof: an engine that makes no such check reports nothing, and the check has limits of its own.
 
 ## 2 Limits and Their Layers
 

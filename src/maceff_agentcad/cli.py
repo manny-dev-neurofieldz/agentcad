@@ -99,24 +99,28 @@ def cmd_render(args):
     _check_source(engine, source, args, defines)
     result = engine.render(source, output_dir, views=views, image_size=args.size, defines=defines)
 
-    for warn in result.warnings:
-        print(f"Warning: {warn}", file=sys.stderr)
-    for err in result.errors:
-        print(f"Error: {err}", file=sys.stderr)
-
-    for view_name, img_path in result.images.items():
-        print(f"  {view_name}: {img_path}")
+    rep = None
     if getattr(args, "report", False):
         from maceff_agentcad.report import feature_effect, render_lines
         rep = feature_effect(None, result.metadata,
                              expected_solids=int(engine.setting("expected_solids")),
                              short_edge_mm=float(engine.setting("short_edge_mm")))
+    for warn in result.warnings:
+        if rep is None or warn not in rep.warnings:          # the report says it below
+            print(f"Warning: {warn}", file=sys.stderr)
+    for err in result.errors:
+        print(f"Error: {err}", file=sys.stderr)
+
+    for view_name, img_path in result.images.items():
+        print(f"  {view_name}: {img_path}")
+    if rep is not None:
         print("Report:")
         for line in render_lines(rep):
             print(line, file=sys.stderr if line.lstrip().startswith("warning:") else sys.stdout)
     else:
         for key, value in result.metadata.items():
-            print(f"  {key}: {value}")
+            if key != "build_warnings":                      # printed above, as warnings
+                print(f"  {key}: {value}")
 
     if result.success:
         print(f"\nRendered {len(result.images)} view(s) in {result.render_time_ms:.0f}ms")
@@ -452,8 +456,10 @@ def cmd_session_iterate(args):
     session.save_state()
     print(f"Iteration v{it.number} recorded")
     if it.render_result:
+        shown = it.report.warnings if it.report and it.render_result.success else []
         for warn in it.render_result.warnings:
-            print(f"  Warning: {warn}", file=sys.stderr)
+            if warn not in shown:                            # the report says it below
+                print(f"  Warning: {warn}", file=sys.stderr)
     if it.render_result and it.render_result.success:
         print(f"  Rendered {len(it.image_paths)} view(s) in {it.render_result.render_time_ms:.0f}ms")
         for view, path in it.image_paths.items():
