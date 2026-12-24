@@ -38,10 +38,10 @@ against Formlabs Form 3
 warning: min_feature
 limits: min_wall_mm 0.4 (process default (resin)), min_feature_mm 0.3
 not measured: max_overhang (no overhang limit for this process
-qc: 0 error(s), 104 warning(s)
+qc: 0 error(s), ... warning(s)
 ```
 
-**Measured**: the overhang rule does not apply to this process, and about a hundred warnings remain: slivers of sheet a few hundredths of a millimetre thick where the body's cylinder trims the lattice, under the resin process's 0.3 mm. (A project states its printer in `[qc] printer`; `--printer` tries one without editing the file.)
+**Measured**: the overhang rule does not apply to this process, and dozens of warnings remain: slivers of sheet where the body's cylinder trims the lattice, under the resin process's 0.3 mm. How many depends on where the mesh lies, to a fraction of a voxel, so the counts here aren't printed. (A project states its printer in `[qc] printer`; `--printer` tries one without editing the file.)
 
 **Changed**: thicker sheets, `wall` from 0.35 to 0.5.
 
@@ -58,12 +58,12 @@ Iteration v2 recorded
 the part is in pieces
 # image: examples/gyroid_support_plug/_work/v2/gyroid_support_plug_v2_iso.png -> v3_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug --printer form3
-qc: 0 error(s), 8 warning(s)
+qc: 0 error(s), ... warning(s)
 ```
 
 ![Iteration 3, iso view: it looks whole](../../docs/images/gyroid_support_plug/v3_iso.png)
 
-**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC drops to a handful of warnings, and the tray says the part is in pieces: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. A loose island in a resin print is debris in the tank.
+**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC gives fewer warnings, and the tray says the part is in pieces: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. A loose island in a resin print is debris in the tank.
 
 **Changed**: a thin skin round the lattice to tie the cut sheet ends together (`walkthrough/skin.py`, a `skin` knob).
 
@@ -82,12 +82,12 @@ Iteration v3 recorded
 counts     solids 1 (-2)
 # image: examples/gyroid_support_plug/_work/v3/gyroid_support_plug_v3_iso.png -> v4_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug --printer form3
-qc: 0 error(s), 4 warning(s)
+qc: 0 error(s), ... warning(s)
 ```
 
 ![Iteration 4, iso view: the lattice closed into a cup](../../docs/images/gyroid_support_plug/v4_iso.png)
 
-**Measured**: one solid, and a few warnings left: floors of about 0.27 mm against 0.3, about two voxels at this grid, which a finer `voxel_size` would settle either way. **Looked at**: and here the render changes the answer. The skin has closed the open lattice into a solid-walled cup, which makes a support meant to be flexible stiffer, and no number above says so.
+**Measured**: one solid, and fewer warnings again: floors of 0.25 to 0.3 mm against 0.3, about two voxels at this grid, which a finer `voxel_size` would settle either way. **Looked at**: and here the render changes the answer. The skin has closed the open lattice into a solid-walled cup, which makes a support meant to be flexible stiffer, and no number above says so.
 
 ## The decision this session leaves
 
