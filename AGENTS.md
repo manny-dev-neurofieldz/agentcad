@@ -294,6 +294,7 @@ Commands: `maceff_agentcad info`
 - Which surface pipeline does it render and export with?
 - What does it measure, and what can it not?
 - What does VoxelCAD warn about, and where is that seen?
+- How are flat faces and sharp edges made, and what does it cost?
 
 **6 Camera Presets**
 - Which views can be rendered, and which are rendered by default?

@@ -638,7 +638,7 @@ def mm_text(value: float) -> str:
 
 def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """What an iteration's metadata says about how a grid engine made its mesh: ``voxel_mm`` (the cell
-    edge) and ``stride`` (of the marching cubes), for the report's words, and ``offset`` (the engine's
+    edge), ``stride`` (of the marching cubes) and ``exact`` (its points moved onto the shapes), for the report's words, and ``offset`` (the engine's
     ``mesh_offset``: where the mesh's origin lies in the program's frame). None when it says none of them."""
     md = metadata or {}
     out: Dict[str, Any] = {}
@@ -652,6 +652,8 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
     stride = surface.get("mc_stride") if isinstance(surface, dict) else None
     if isinstance(stride, int) and not isinstance(stride, bool):
         out["stride"] = max(1, stride)
+    if isinstance(surface, dict) and surface.get("exact"):
+        out["exact"] = True
     try:
         offset = [float(v) for v in md.get("mesh_offset") or ()]
     except (TypeError, ValueError):
