@@ -227,8 +227,9 @@ def test_a_held_file_that_cannot_be_put_back_is_named_with_where_it_sits(tmp_pat
             raise OSError(5, "Input/output error")      # the stamp cannot go in, and the held project cannot go back
         return real(src, dst)
     monkeypatch.setattr(stampmod.os, "replace", replace)
+    monkeypatch.setattr(stampmod.os, "link", replace)
     with pytest.raises(OSError):
-        stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
+        stampmod._install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
                           (tmp_path / "p.stamp.json.tmp", tmp_path / "p.stamp.json")])
     err = capsys.readouterr().err
     held = [q for q in tmp_path.iterdir() if q.name.endswith(".prev")]
@@ -246,7 +247,7 @@ def test_a_hold_that_cannot_be_removed_after_a_complete_install_is_a_note(tmp_pa
             raise OSError(13, "Permission denied")
         return real(self, missing_ok=missing_ok)
     monkeypatch.setattr(Path, "unlink", unlink)
-    stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
+    stampmod._install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
     assert (tmp_path / "p.3mf").read_text() == "new project"
     err = capsys.readouterr().err
     assert "note:" in err and ".prev" in err, err
@@ -327,7 +328,7 @@ def test_an_in_place_rewrite_that_stops_part_way_says_which_files_are_new_and_wh
     if os.geteuid() == 0:
         pytest.skip("root writes anywhere")
     with pytest.raises(OSError) as e:
-        stampmod.install_in_place([(tmp_path / f"src_{n}", tmp_path / n) for n in "abc"])
+        stampmod._install_in_place([(tmp_path / f"src_{n}", tmp_path / n) for n in "abc"])
     msg = str(e.value.strerror)
     assert "Permission denied" in msg and "already rewritten: a" in msg and "still old: b, c" in msg, msg
 

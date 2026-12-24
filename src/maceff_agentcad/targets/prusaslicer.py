@@ -443,7 +443,7 @@ class PrusaSlicerTarget(OutputTarget):
             paths[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
             stamp.write_stamp(paths[0], __version__, sidecar, dest=paths[2], name=written.name)
 
-        result = {"kept": None, "notes": []}
+        result = {"kept": None, "why": None, "notes": []}
         md5 = None
         try:
             try:
@@ -488,7 +488,7 @@ class PrusaSlicerTarget(OutputTarget):
                        f"stamped: {stamp.stamp_path(written).name} (writer, time and md5 of the project)"]
                       + resolved.notes + result["notes"])
         out.md5 = md5                                # what this run wrote: a later step checks it is still there
-        out.kept = result["kept"]                    # the edited project this run kept aside, or None
+        out.kept, out.kept_why = result["kept"], result["why"]     # the edited project kept aside, or None
         return out
 
     def read_settings(self, path: Path) -> Dict[str, str]:

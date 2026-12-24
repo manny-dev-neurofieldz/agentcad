@@ -113,14 +113,15 @@ def test_a_folder_that_cannot_be_opened_is_staged_unlocked_and_says_so(tmp_path,
     assert len(result["notes"]) == 1 and "could not be locked" in result["notes"][0] and "Permission denied" in result["notes"][0]
 
 
-def test_a_reader_waits_a_short_while_for_the_lock_and_reads_anyway(tmp_path, monkeypatch, capsys, base, hold):
+def test_a_reader_that_never_gets_the_lock_says_it_could_not_compare(tmp_path, monkeypatch, capsys, base, hold):
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     resave_as_prusaslicer(out / "asm.3mf")
     monkeypatch.setattr(stampmod, "READ_WAIT", 0.3)
     hold(out)
     t0 = time.monotonic()
     notice = stampmod.changed_notice(out / "asm.3mf")
-    assert 0.25 <= time.monotonic() - t0 < 2 and notice and "PrusaSlicer" in notice
+    assert 0.25 <= time.monotonic() - t0 < 2
+    assert "could not be compared" in notice and "written by" not in notice, "half a stage's work is no proof of an edit"
 
 
 def test_two_readers_share_the_lock(tmp_path, hold):
@@ -132,8 +133,8 @@ def test_two_readers_share_the_lock(tmp_path, hold):
 
 
 def test_a_reader_never_sees_the_project_between_the_stage_s_renames(tmp_path, monkeypatch, capsys, base):
-    """gcode check, or the next stage, takes the shared lock: while one stage has placed the project and not yet the
-    stamp, it waits instead of calling the project edited."""
+    """gcode check, or the next stage, takes the shared lock: while one stage has placed the stamp and not yet the
+    project, it waits instead of calling the project edited."""
     import threading
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     new = out / ".new.3mf"
@@ -146,7 +147,7 @@ def test_a_reader_never_sees_the_project_between_the_stage_s_renames(tmp_path, m
 
     def slow(a, b):
         real(a, b)
-        if Path(b).name == "asm.3mf":
+        if Path(b).name == "asm.stamp.json":
             placed.set()
             go.wait(3)
     monkeypatch.setattr(stampmod.os, "replace", slow)
@@ -256,6 +257,205 @@ def test_a_failed_restage_still_names_the_leftovers(tmp_path, monkeypatch, capsy
     assert rc == 2 and f"leftover from an interrupted stage: {left.name}" in err, (rc, err)
 
 
+def three(folder, stamp=True, project="stage's own", name="p"):
+    """A project of stage's with its placement and stamp, and the (temporary, final) pairs of the next stage."""
+    (folder / f"{name}.3mf").write_text("stage's own")
+    (folder / f"{name}.placement.json").write_text("old placement")
+    if stamp:
+        stampmod.write_stamp(folder / f"{name}.3mf", "t")
+    (folder / f"{name}.3mf").write_text(project)
+    return fresh(folder, name)
+
+
+def fresh(folder, name="p", new="new"):
+    finals = [folder / f"{name}.3mf", folder / f"{name}.placement.json", folder / f"{name}.stamp.json"]
+    tmps = [stampmod.unique_name(stampmod.real_target(f)) for f in finals]
+    tmps[0].write_text(new)
+    tmps[1].write_text(f"{new} placement")
+    stampmod.write_stamp(tmps[0], "t", dest=tmps[2], name=finals[0].name)
+    return list(zip(tmps, [stampmod.real_target(f) for f in finals]))
+
+
+def edits(folder):
+    return sorted(p.read_text() for p in Path(folder).glob("*.edited-*"))
+
+
+KILLED = ("import os, signal, sys\n"
+          "from pathlib import Path\n"
+          "from tests.test_stage_lock import fresh\n"
+          "from maceff_agentcad.targets import stamp\n"
+          "folder, at, n = Path(sys.argv[1]), int(sys.argv[2]), 0\n"
+          "pairs = fresh(folder)\n"
+          "def step(real):\n"
+          "    def run(*a, **k):\n"
+          "        global n\n"
+          "        n += 1\n"
+          "        if n == at: os.kill(os.getpid(), signal.SIGKILL)\n"
+          "        return real(*a, **k)\n"
+          "    return run\n"
+          "for name in ('replace', 'link'): setattr(os, name, step(getattr(os, name)))\n"
+          "Path.unlink = step(Path.unlink)\n"
+          "stamp.commit(pairs, folder, folder / 'p.3mf')\n")
+
+
+@pytest.mark.parametrize("project", ["stage's own", "the operator's edit"])
+def test_a_kill_at_any_step_loses_no_edit_and_invents_none(tmp_path, project):
+    """The stage is killed before its first, second, ... file operation; then a second stage runs to its end."""
+    root = Path(stampmod.__file__).parents[2]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(Path(__file__).parents[1])])}
+    for at in range(1, 40):
+        folder = tmp_path / str(at)
+        folder.mkdir()
+        stampmod.discard([t for t, _ in three(folder, project=project)])
+        done = subprocess.run([sys.executable, "-c", KILLED, str(folder), str(at)], env=env, capture_output=True, text=True)
+        survived = [p.read_text() for p in folder.iterdir() if p.is_file()]
+        assert project == "stage's own" or project in survived, f"step {at}: the edit is gone"
+        stampmod.commit(fresh(folder, new="newer"), folder, folder / "p.3mf")
+        assert (folder / "p.3mf").read_text() == "newer" and stampmod.changed_notice(folder / "p.3mf") is None
+        if project == "stage's own":
+            assert edits(folder) == [], f"step {at}: stage's own project was taken for an edit"
+        else:
+            assert project in [p.read_text() for p in folder.iterdir()], f"step {at}: the edit is gone after the next stage"
+        if done.returncode == 0:
+            break
+        assert done.returncode == -9, done.stderr
+    assert at > 8, "the loop reached the end of a whole stage, step by step"
+
+
+def test_a_project_saved_between_the_judgement_and_the_move_is_kept(tmp_path, monkeypatch):
+    pairs = three(tmp_path)
+    real = os.replace
+
+    def save_first(a, b):
+        if Path(a) == tmp_path / "p.3mf":
+            (tmp_path / "p.3mf").write_text("saved just now")
+        return real(a, b)
+    monkeypatch.setattr(stampmod.os, "replace", save_first)
+    result = stampmod.commit(pairs, tmp_path, tmp_path / "p.3mf")
+    assert edits(tmp_path) == ["saved just now"] and result["kept"].parent == tmp_path and result["why"] == stampmod.SAVED
+    assert (tmp_path / "p.3mf").read_text() == "new" and hidden(tmp_path) == []
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_project_saved_into_the_gap_is_never_replaced(tmp_path, monkeypatch, links):
+    """Between moving the old project aside and placing the new one, another program saves its own there."""
+    pairs = three(tmp_path, project="edit one")
+    real, saved = os.link, []
+
+    def link(a, b):
+        if Path(b) == tmp_path / "p.3mf" and not saved:
+            saved.append(1)
+            (tmp_path / "p.3mf").write_text("edit two")
+        if not links:
+            raise OSError(1, "Operation not permitted")
+        return real(a, b)
+    monkeypatch.setattr(stampmod.os, "link", link)
+    result = stampmod.commit(pairs, tmp_path, tmp_path / "p.3mf")
+    assert edits(tmp_path) == ["edit one", "edit two"] and (tmp_path / "p.3mf").read_text() == "new"
+    assert result["why"] == stampmod.CHANGED and any("kept too" in n for n in result["notes"]), result
+
+
+def test_a_project_that_is_saved_without_end_is_an_error_that_loses_nothing(tmp_path, monkeypatch):
+    pairs = three(tmp_path)
+    real, n = os.link, []
+
+    def link(a, b):
+        if Path(b) == tmp_path / "p.3mf" and len(n) < stampmod._TRIES:
+            n.append(1)
+            (tmp_path / "p.3mf").write_text(f"save {len(n)}")
+        return real(a, b)
+    monkeypatch.setattr(stampmod.os, "link", link)
+    with pytest.raises(OSError, match="keeps saving"):
+        stampmod.commit(pairs, tmp_path, tmp_path / "p.3mf")
+    texts = [p.read_text() for p in tmp_path.iterdir()]
+    assert all(f"save {i}" in texts for i in range(1, stampmod._TRIES + 1)) and "stage's own" in texts
+    assert (tmp_path / "p.placement.json").read_text() == "old placement"
+
+
+def test_an_interrupt_right_after_a_move_puts_the_project_back(tmp_path, monkeypatch):
+    pairs = three(tmp_path, project="edit")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir() if not p.name.startswith(".")}
+    real = os.replace
+
+    def moved_then_interrupted(a, b):
+        real(a, b)
+        if Path(a) == tmp_path / "p.3mf":
+            raise KeyboardInterrupt
+    monkeypatch.setattr(stampmod.os, "replace", moved_then_interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        stampmod.commit(pairs, tmp_path, tmp_path / "p.3mf")
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("damage", ["", "{", "[1]", "{}"])
+def test_a_project_whose_stamp_cannot_be_read_is_kept_and_the_reason_said(tmp_path, damage):
+    pairs = three(tmp_path)
+    (tmp_path / "p.stamp.json").write_text(damage)
+    result = stampmod.commit(pairs, tmp_path, tmp_path / "p.3mf")
+    assert edits(tmp_path) == ["stage's own"] and "cannot be read" in result["why"] and "cannot be told" in result["why"]
+
+
+def test_a_project_without_a_stamp_is_kept_only_beside_what_an_interrupted_stage_left(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        three_pairs = three(d, stamp=False)
+        if d == b:
+            (b / ".p.stamp.json.99999999.abcdef0123.prev").write_text("{}")
+        why = stampmod.commit(three_pairs, d, d / "p.3mf")["why"]
+        assert (edits(d), bool(why)) == (([], False) if d == a else (["stage's own"], True)), (d, why)
+
+
+def test_a_project_an_interrupted_stage_left_behind_is_named_as_that(tmp_path):
+    pairs = three(tmp_path)
+    stampmod._note_replaced(pairs, tmp_path / "p.3mf", stampmod.md5_of(tmp_path / "p.3mf"))
+    os.replace(*pairs[2])                                       # the new stamp is in, and then the stage was killed
+    notice = stampmod.changed_notice(tmp_path / "p.3mf")
+    assert "interrupted" in notice and "stage it again" in notice and "written by" not in notice
+
+
+def test_two_folders_whose_projects_link_to_one_file_take_turns_there_too(tmp_path, hold, monkeypatch):
+    shared, a = tmp_path / "shared", tmp_path / "a"
+    shared.mkdir()
+    a.mkdir()
+    (a / "p.3mf").symlink_to(shared / "p.3mf")
+    pairs = three(a)
+    holder = hold(shared)                                       # as a stage through b/p.3mf holds it
+    monkeypatch.setattr(stampmod, "LOCK_WAIT", 0.3)
+    with pytest.raises(stampmod.Busy, match="shared"):
+        stampmod.commit(pairs, a, a / "p.3mf")
+    holder.kill()
+    holder.wait()
+    (shared / "p.3mf").write_text("the other folder's stage")
+    assert "another folder's link" in stampmod.changed_notice(a / "p.3mf")
+
+
+def test_several_locks_are_taken_once_each_and_in_one_order(tmp_path, monkeypatch):
+    for d in "ab":
+        (tmp_path / d).mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+    taken, real = [], stampmod.locked
+    monkeypatch.setattr(stampmod, "locked", lambda f, **k: taken.append(Path(f).name) or real(f, **k))
+    for order in (["b", "a", "link", "a"], ["link", "b"]):
+        with stampmod.locked_all([tmp_path / d for d in order], wait=1) as lk:
+            assert lk.held
+    assert taken == ["a", "b", "a", "b"]
+
+
+@pytest.mark.parametrize("mode", [0o000, 0o444])
+def test_a_folder_that_cannot_be_entered_is_one_error_line(tmp_path, monkeypatch, capsys, base, mode):
+    if os.geteuid() == 0:
+        pytest.skip("root enters anything")
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    out.chmod(mode)
+    try:
+        rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    finally:
+        out.chmod(0o755)
+    errors = [line for line in err.splitlines() if line.startswith("Error:")]
+    assert rc == 2 and "Traceback" not in err and len(errors) == 1 and str(out) in errors[0], (rc, err)
+
+
 # --- stage --slice: only a project this run wrote ----------------------------------------------------------------
 
 def _slice_case(tmp_path, monkeypatch, capsys, replace_when):
@@ -282,12 +482,57 @@ def _slice_case(tmp_path, monkeypatch, capsys, replace_when):
 
 def test_a_project_another_stage_replaced_is_not_sliced(tmp_path, monkeypatch, capsys):
     rc, calls, cap = _slice_case(tmp_path, monkeypatch, capsys, "before")
-    assert rc == 1 and calls == [] and "another stage replaced it" in cap.err and "not sliced" in cap.err
+    assert rc == 1 and calls == [] and "it was replaced since" in cap.err and "not sliced" in cap.err
 
 
-def test_a_project_replaced_while_it_was_sliced_is_reported(tmp_path, monkeypatch, capsys):
+def test_a_project_replaced_while_it_was_sliced_leaves_the_other_run_s_gcode_alone(tmp_path, monkeypatch, capsys):
+    (tmp_path / "plate.gcode").write_bytes(b"the other run's")
     rc, calls, cap = _slice_case(tmp_path, monkeypatch, capsys, "during")
-    assert rc == 1 and len(calls) == 1 and "replaced by another stage while it was sliced" in cap.err
+    assert rc == 1 and len(calls) == 1 and "it was replaced since" in cap.err and "is not kept" in cap.err
+    assert (tmp_path / "plate.gcode").read_bytes() == b"the other run's" and hidden(tmp_path) == []
+
+
+def test_a_run_slices_and_reads_its_own_files_whatever_happens_beside_them(tmp_path, monkeypatch, capsys):
+    """Two runs share one folder: the slicer gets this run's copy, and the G-code that is checked is the one it made."""
+    from maceff_agentcad import cli
+    from maceff_agentcad.commands import stage as stagecmd
+    from maceff_agentcad.targets import Written
+    (tmp_path / "plate.3mf").write_bytes(b"mine")
+    (tmp_path / "plate.placement.json").write_text("{}")
+    (tmp_path / "plate.bgcode").write_bytes(b"an earlier slice")
+    written = Written([tmp_path / "plate.3mf", tmp_path / "plate.placement.json"])
+    written.md5 = stampmod.md5_of(tmp_path / "plate.3mf")
+    read = []
+
+    class T:
+        def slice(self, project, out):
+            assert project.read_bytes() == b"mine" and project.parent == out != tmp_path
+            (out / "plate.gcode").write_bytes(b"my gcode")
+            return out / "plate.gcode"
+
+    def check(a):
+        (tmp_path / "plate.gcode").write_bytes(b"another run's, placed a moment later")
+        read.append(Path(a.file).read_bytes())
+        return 0
+    monkeypatch.setattr(cli, "cmd_gcode_check", check)
+    monkeypatch.setattr(cli, "_supports_read", lambda a: read.append((Path(a.file).read_bytes(), a.stl_root)))
+    monkeypatch.setattr(cli, "_supports_report", lambda a, r: None)
+    rc = stagecmd._slice_and_read(T(), written, tmp_path, type("C", (), {"project_dir": tmp_path})())
+    assert rc == 0 and read == [b"my gcode", (b"my gcode", str(tmp_path))]
+    assert f"sliced: {tmp_path / 'plate.gcode'}" in capsys.readouterr().out
+    assert not (tmp_path / "plate.bgcode").exists() and hidden(tmp_path) == [], "no older slice, no working folder"
+
+
+def test_a_failed_slice_leaves_no_working_folder(tmp_path, capsys):
+    from maceff_agentcad.commands import stage as stagecmd
+    from maceff_agentcad.targets import TargetError, Written
+
+    class T:
+        def slice(self, project, out):
+            raise TargetError("PrusaSlicer could not slice plate.3mf (exit 1)")
+    (tmp_path / "plate.3mf").write_bytes(b"mine")
+    assert stagecmd._slice_and_read(T(), Written([tmp_path / "plate.3mf"]), tmp_path, None) == 2
+    assert "could not slice" in capsys.readouterr().err and hidden(tmp_path) == []
 
 
 # --- leftovers ----------------------------------------------------------------------------------------------------
@@ -324,6 +569,32 @@ def test_a_pid_that_started_after_the_file_does_not_keep_it_and_two_seconds_of_s
     assert stampmod.leftovers(tmp_path, ["p.3mf"]) == [], "within the slack of the clock: in use"
     monkeypatch.setattr(stampmod, "process_start", lambda pid: ctime + 2.5)
     assert [x[0] for x in stampmod.leftovers(tmp_path, ["p.3mf"])] == [f]
+
+
+def test_a_python_that_may_have_called_stage_itself_may_still_be_using_its_files(tmp_path):
+    p = subprocess.Popen([sys.executable, "-c", "print(flush=True); import time; time.sleep(60)"], stdout=subprocess.PIPE)
+    try:
+        p.stdout.readline()
+        time.sleep(0.1)
+        left_for(tmp_path, p.pid)
+        ((_, _, _, uncertain),) = stampmod.leftovers(tmp_path, ["p.3mf"])
+        assert uncertain is True
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_leftover_with_this_process_s_own_reused_pid_is_named_and_its_own_files_are_not(tmp_path):
+    old = left_for(tmp_path, os.getpid())                       # a killed stage had the pid this one has now
+    stampmod.unique_name(tmp_path / "p.3mf").write_text("mine")
+    assert [(x[0], x[3]) for x in stampmod.leftovers(tmp_path, ["p.3mf"])] == [(old, False)]
+
+
+def test_the_working_folder_of_a_killed_slice_is_named(tmp_path, capsys):
+    from maceff_agentcad.commands import stage as stagecmd
+    (tmp_path / ".p.3mf.99999999.abcdef0123.slice").mkdir()
+    stagecmd._report_leftovers(stampmod, tmp_path, ["p.3mf"], sys.stdout)
+    assert "working folder of an unfinished slice of p.3mf" in capsys.readouterr().out
 
 
 def test_the_time_that_counts_is_the_last_change_not_the_modification(tmp_path, stage_like, monkeypatch):
