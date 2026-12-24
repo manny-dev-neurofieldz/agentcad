@@ -27,7 +27,7 @@ def _print_report(name, report):
         r = report["resolution"]
         made = [f"voxel {r['voxel_mm']:g} mm"] if r.get("voxel_mm") is not None else []
         made += [f"stride {r['stride']}"] if r.get("stride") is not None else []
-        print(f"  mesh resolution: {mm_text(r['mm'])}" + (f" ({' x '.join(made)})" if made else "") +
+        print(f"  mesh resolution: {mm_text(r['mm'])}" + (f" ({' x '.join(made)}{', exact faces' if r.get('exact') else ''})" if made else "") +
               "; a width is read only where the mesh resolves at most half its limit")
     if report.get("not_judged"):
         print(f"  QC {report['not_judged']}")

@@ -63,6 +63,17 @@ def _check_source(engine, source, args, defines=None, flag="-D"):
         sys.exit(2)
 
 
+def _apply_exact(engine, args):
+    """``--exact`` for this one run, over the project's setting; an engine without the setting refuses it."""
+    if not getattr(args, "exact", False):
+        return
+    if "exact" not in engine.known_settings:
+        print(f"Error: --exact: {engine.name} has no such setting; it is for a grid engine's mesh (voxelcad)",
+              file=sys.stderr)
+        sys.exit(2)
+    engine.override_setting("exact", True)
+
+
 def _engine_for(engine_name, cfg):
     """Resolve the engine: explicit flag, else the project config, else openscad.
 
@@ -91,6 +102,7 @@ def cmd_render(args):
         print(f"Error: {engine.name} is not available.", file=sys.stderr)
         sys.exit(1)
 
+    _apply_exact(engine, args)
     output_dir = Path(args.output_dir) if args.output_dir else source.parent / "output"
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -150,6 +162,7 @@ def cmd_export(args):
               file=sys.stderr)
         sys.exit(2)
     _check_source(engine, source, args, defines)
+    _apply_exact(engine, args)
     knob = (getattr(args, "variants", None) or "").partition("=")[0].strip()
     if knob:
         _check_source(engine, source, args, {knob: ""}, flag="--variants")
@@ -183,6 +196,8 @@ def cmd_export(args):
         print(f"Warning: {warn}", file=sys.stderr)
     if result.success:
         facets = f", {result.facet_count} facets" if result.facet_count else ""
+        if (result.metadata.get("surface") or {}).get("exact"):
+            facets += ", exact faces"
         print(f"Exported: {result.output_path} ({fmt}{facets}, {result.render_time_ms:.0f}ms)")
     else:
         for err in result.errors:
@@ -1658,6 +1673,8 @@ def cmd_check(args):
 # policy contract, exporters) can walk it.
 
 DEFINE_HELP = "Override a model parameter (repeatable)"
+EXACT_HELP = ("Move the mesh onto the shapes the part is made of: flat faces, sharp edges (VoxelCAD; slower; "
+              "exact in the project's [engine.voxelcad] does the same for every command)")
 SLICED_FILE_HELP = "Sliced file: Prusa binary G-code (.bgcode) or plain G-code"
 
 
@@ -1672,6 +1689,7 @@ def _register_render_export(sub, groups):
                           help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
     p_render.add_argument("--report", action="store_true",
                           help="Print the measured report (the tray) instead of raw metadata")
+    p_render.add_argument("--exact", action="store_true", help=EXACT_HELP)
     p_render.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help=DEFINE_HELP)
     p_render.set_defaults(func=cmd_render)
 
@@ -1684,6 +1702,7 @@ def _register_render_export(sub, groups):
                           help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
     p_export.add_argument("--variants", metavar="KNOB=v1,v2,...", default=None,
                           help="Export one file per value of KNOB, the value in each filename (a clearance plate)")
+    p_export.add_argument("--exact", action="store_true", help=EXACT_HELP)
     p_export.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help=DEFINE_HELP)
     p_export.set_defaults(func=cmd_export)
 

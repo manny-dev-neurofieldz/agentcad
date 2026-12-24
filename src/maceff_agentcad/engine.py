@@ -186,6 +186,12 @@ class CADEngine(ABC):
         """Where a setting's value comes from: the project's engine table, or the default."""
         return f"project setting {key}" if key in self._settings else "default"
 
+    def override_setting(self, key: str, value: Any) -> None:
+        """Set a known setting for this engine object alone: what a command's flag says over the project."""
+        if key not in self.known_settings:
+            raise KeyError(f"{self.name} has no setting {key!r}")
+        self._settings[key] = value
+
     def setting(self, key: str, default: Any = None) -> Any:
         """Read a merged setting with a default (universal settings carry their own)."""
         if key in self._settings:
