@@ -144,11 +144,33 @@ def test_a_wall_beside_a_declared_flexure_is_still_judged(tmp_path):
     assert [r for r in rules if r in qc.WALL_RULES] == ["min_wall"]
 
 
+def test_a_features_stricter_wall_holds_beside_a_thinner_wall(tmp_path):
+    part = box(30, 20, 2, (0, 0, 1)) + box(10, 1.5, 10, (-5, 0, 7)) + box(10, 2, 10, (5, 0, 7))
+    rib = {"type": "feature", "kind": "rib", "name": "rib", "box": [0.2, -2, 2, 10, 2, 12], "limits": {"min_wall_mm": 3},
+           "file": "part.py", "line": 3}
+    _, report = judged(tmp_path, part, [rib])
+    assert [f["feature"] for f in report["findings"] if f["rule"] == "min_wall"] == ["rib"]
+
+
 def test_a_ledge_beside_a_post_is_no_bridge():
     ledge = box(4, 10, 20, (-2, 0, 10)) + box(8, 10, 2, (4, 0, 19))
     held = lambda shape: qc.measure_bridges(posed_mesh(shape))["bridges"]
     assert held(ledge + box(4, 10, 20, (11, 0, 10))) == []                   # 1 mm of air between them
     assert len(held(ledge + box(4, 10, 20, (10, 0, 10)))) == 1               # joined: a bridge
+
+
+@pytest.mark.parametrize("turned", [0, 20, 45])
+def test_a_square_ceiling_spans_the_same_however_it_lies(turned):
+    pocket = b3d.Rot(0, 0, turned) * (box(20, 20, 10) - box(8, 8, 10, (0, 0, -2)))
+    (bridge,) = qc.measure_bridges(posed_mesh(pocket))["bridges"]
+    assert bridge["span_mm"] == pytest.approx(8, abs=0.01)
+
+
+@pytest.mark.parametrize("wide", [100, 260])
+def test_a_thin_sloped_roof_is_a_floor_on_a_large_part_too(wide):
+    roof = b3d.Rot(30, 0, 0) * box(wide, wide, 0.6)
+    floors = qc.measure_floors(posed_mesh(roof), 0.9)["regions"]
+    assert floors and floors[0]["thickness_mm"] == pytest.approx(0.6 / math.cos(math.radians(30)), abs=0.01)
 
 
 def posed_mesh(shape):

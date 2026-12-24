@@ -426,6 +426,19 @@ def _inside(target, mesh, x: float, y: float, z: float) -> bool:
                for iv in rec["intervals"])
 
 
+def _narrowest(X):
+    """Two axes at right angles (columns), the first the direction in which the points reach the least far: it
+    stands on an edge of their hull."""
+    import numpy as np
+    from scipy.spatial import ConvexHull
+    hull = X[ConvexHull(X).vertices]
+    along = np.roll(hull, -1, axis=0) - hull
+    normals = np.stack([-along[:, 1], along[:, 0]], axis=1) / np.linalg.norm(along, axis=1)[:, None]
+    reach = X @ normals.T
+    a = normals[int(np.argmin(np.ptp(reach, axis=0)))]
+    return np.stack([a, [-a[1], a[0]]], axis=1)
+
+
 def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
     """Ceilings (faces within ``CEILING_DEG`` of looking straight down, the bed excepted), joined
     where they share a vertex. Along each principal axis of a ceiling's footprint, material just
@@ -461,7 +474,9 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
         c = (A[:, None] * s / 3.0).sum(axis=0) / A.sum()
         M = (A[:, None, None] / 12.0 * (np.einsum("tki,tkj->tij", T2, T2) + np.einsum("ti,tj->tij", s, s))).sum(axis=0)
         X = xy - c
-        _, V = np.linalg.eigh(M / A.sum() - np.outer(c, c))
+        spread, V = np.linalg.eigh(M / A.sum() - np.outer(c, c))
+        if spread[0] > 0.98 * spread[1]:                    # a square or a round has no long axis: take its narrowest way
+            V = _narrowest(X)
         held = []
         for axis in (V[:, 0], V[:, 1]):
             s = X @ axis
@@ -521,11 +536,14 @@ def measure_floors(mesh, limit: float) -> Dict[str, Any]:
                     for iv in rec["intervals"] if iv["kind"] == "material" and iv["length"] < limit]
             if thin:
                 runs[(i, j)] = thin
+    def between(a, b, zm):              # level with it, or on one slope: as far above on one side as below on the other
+        return any((abs(z1 - zm) < limit and abs(z2 - zm) < limit) or abs(z1 + z2 - 2 * zm) < limit / 2
+                   for z1, _ in runs.get(a, []) for z2, _ in runs.get(b, []))
+
     interior = []
     for (i, j), found in runs.items():
         for zm, thickness in found:
-            if all(any(abs(z2 - zm) < limit for z2, _ in runs.get(nb, []))
-                   for nb in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1))):
+            if between((i - 1, j), (i + 1, j), zm) and between((i, j - 1), (i, j + 1), zm):
                 interior.append((float(xs[i]), float(ys[j]), zm, thickness))
     regions = []
     if interior:
