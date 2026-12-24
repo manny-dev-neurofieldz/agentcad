@@ -50,5 +50,5 @@ def test_the_gyroid_examples_first_iteration_qc_is_stable_where_it_should_be(tmp
     thin = rules.count("min_feature") + rules.count("min_wall")
     assert thin <= 8, f"{thin} thin places, more than the 2 to 8 seen across versions"
     overhangs = rules.count("max_overhang")
-    assert 300 <= overhangs <= 560, f"{overhangs} max_overhang warnings, outside the 333 to 525 seen across versions"
+    assert 300 <= overhangs <= 560, f"{overhangs} max_overhang warnings, outside the 330 to 525 seen across versions"
     assert warnings == len(rules)
