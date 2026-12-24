@@ -134,13 +134,10 @@ AWAY = ("from voxelcad import Cube\n"
 
 
 def test_the_engine_says_where_its_mesh_sits_in_the_frame_the_program_built_in(tmp_path):
-    """An older VoxelCAD writes a mesh from the corner of its grid, so a part built at (10, 20, 30) comes out
-    near the origin and mesh_offset is the corner; one that declares EXPORT_FRAME = "world" writes it in place
-    and the offset is zero. Either way the mesh plus the offset is the part, to within the mesh's resolution."""
+    """A part built at (10, 20, 30) comes out there, mesh_offset is zero, and the mesh is the part to within
+    the mesh's resolution."""
     import numpy as np
-    import voxelcad
     from maceff_agentcad import qc
-    world = getattr(voxelcad, "EXPORT_FRAME", "grid") == "world"
     source = tmp_path / "away.py"
     source.write_text(AWAY)
     for settings in ({"voxel_size": 0.2, "mc_stride": 2}, {"voxel_size": 0.2, "mc_stride": 1},
@@ -149,14 +146,10 @@ def test_the_engine_says_where_its_mesh_sits_in_the_frame_the_program_built_in(t
         assert result.success, result.errors
         md = result.metadata
         mesh = qc.load_mesh(tmp_path / "away.stl")
-        if world:
-            assert md["mesh_offset"] == pytest.approx([0, 0, 0])
-            assert mesh.lo.min() > 9.0, "the mesh is where the program built the part"
-        else:
-            assert md["mesh_offset"] == pytest.approx(md["bbox_min"]) and md["mesh_offset"][0] == pytest.approx(9.8)
-            assert mesh.lo.max() < 1.0, "the mesh starts at the grid's corner, not at the part"
+        assert md["mesh_offset"] == pytest.approx([0, 0, 0])
+        assert mesh.lo.min() > 9.0, "the mesh is where the program built the part"
         for found, wanted in ((mesh.lo, (10, 20, 30)), (mesh.hi, (14, 26, 38))):
-            assert np.abs(found + md["mesh_offset"] - wanted).max() <= 2 * md["resolution_mm"], settings
+            assert np.abs(found - wanted).max() <= 2 * md["resolution_mm"], settings
 
 
 # --- QC measures a wall only where the mesh can show one -----------------------------------------------------
@@ -215,10 +208,7 @@ def test_finalize_judges_the_latest_iteration_by_its_declarations_and_its_resolu
     session = DesignSession("lattice", get_engine("voxelcad", settings={"voxel_size": 0.1}), config=cfg)
     iteration = session.iterate(GYROID.read_text(), origin=GYROID)
     assert iteration.metadata["resolution_mm"] == pytest.approx(0.2)
-    import voxelcad
-    expected = ([0, 0, 0] if getattr(voxelcad, "EXPORT_FRAME", "grid") == "world"
-                else iteration.metadata["bbox_min"])
-    assert iteration.metadata["mesh_offset"] == pytest.approx(expected)
+    assert iteration.metadata["mesh_offset"] == pytest.approx([0, 0, 0])
     session.finalize()
     wall = next(f for f in session.qc_report["findings"] if f["rule"] in ("min_feature", "min_wall"))
     assert (wall["feature"], wall["severity"]) == ("lattice", "error")
