@@ -124,11 +124,18 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
         return model, float(explicit)
 
     # Pass 1: a coarse probe to read the model's extent. Refine once if the
-    # model is small enough that the probe grid degenerates.
+    # model is small enough that the probe grid degenerates, or if a shape of it
+    # is smaller than the probe voxel handed to it, which newer VoxelCADs refuse.
     probe = _PROBE_VOXEL
-    for _ in range(3):
+    for last in (False, False, True):
         ENV.voxel_size = probe
-        probe_model = _harvest(_execute(source), defines, out["warnings"], report=True)
+        try:
+            probe_model = _harvest(_execute(source), defines, out["warnings"], report=True)
+        except ValueError as e:
+            if last or "voxel_size" not in str(e):
+                raise
+            probe /= 100.0
+            continue
         # Primitives pad their grid by one voxel per side; at the probe size
         # that padding is a large fraction of a small part, so remove it
         # before deriving the cell size from the geometry's own extent.

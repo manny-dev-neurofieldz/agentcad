@@ -422,6 +422,8 @@ def leftovers(folder: Union[str, Path], finals) -> list:
             if runs and not later:
                 continue                            # a stage that is running: its files are in use
             uncertain = bool(runs) or (runs is None and not later) or (runs is False and started is None)
+        if not os.path.lexists(p):
+            continue                                # another run cleaned it up while this one was looking
         found.append((p, m.group("final"), m.group("kind"), uncertain))
     return found
 

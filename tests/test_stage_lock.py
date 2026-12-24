@@ -587,6 +587,17 @@ def test_a_running_stage_keeps_its_files_unnamed(tmp_path, stage_like):
     assert stampmod.leftovers(tmp_path, ["p.3mf"]) == []
 
 
+def test_a_file_that_another_run_cleans_up_meanwhile_is_not_named(tmp_path, monkeypatch):
+    """Found by Bez."""
+    gone, stays = left_for(tmp_path, 11), left_for(tmp_path, 12)
+
+    def dead(pid):
+        gone.unlink(missing_ok=True)
+        return False
+    monkeypatch.setattr(stampmod, "_alive", dead)
+    assert [x[0] for x in stampmod.leftovers(tmp_path, ["p.3mf"])] == [stays]
+
+
 def test_a_pid_that_started_after_the_file_does_not_keep_it_and_two_seconds_of_slack_hold(tmp_path, stage_like,
                                                                                          monkeypatch):
     f = left_for(tmp_path, stage_like.pid)
