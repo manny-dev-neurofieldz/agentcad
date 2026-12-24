@@ -115,12 +115,21 @@ def test_the_engine_reports_the_finest_feature_its_mesh_can_show(tmp_path):
     assert render.metadata["resolution_mm"] == pytest.approx(0.2)         # a render reports it as an export does
 
 
+#: 80 and 56 voxels of 0.075 mm: a VoxelCAD that reports the real voxel edge, extent / count, reports a smaller one
+#: than asked for when the part is no whole number of voxels.
+WHOLE_VOXELS = ("from voxelcad import Cube\n"
+                "def build():\n"
+                "    return Cube(size=6.0, center=True) - Cube(size=[4.2, 4.2, 6.0], center=True)\n")
+
+
 def test_a_resolution_of_exactly_half_a_limit_reads_as_that_and_both_wall_rules_measure(tmp_path):
     """The grid keeps float32 edges (0.075 is 0.07500000298..., and three of them 0.22500000894), so the product is
     rounded to six digits; unrounded, a mesh at exactly half the 0.45 mm feature limit would read as a hair over it
     and lose the rule."""
     from maceff_agentcad import qc
-    result = get_engine("voxelcad", settings={"voxel_size": 0.075, "mc_stride": 3}).export(GYROID, tmp_path / "edge.stl")
+    source = tmp_path / "box.py"
+    source.write_text(WHOLE_VOXELS)
+    result = get_engine("voxelcad", settings={"voxel_size": 0.075, "mc_stride": 3}).export(source, tmp_path / "edge.stl")
     assert result.success, result.errors
     assert result.metadata["resolution_mm"] == 0.225
     report = qc.run(None, result.output_path, qc.QCSettings(), printer_override="mk4",

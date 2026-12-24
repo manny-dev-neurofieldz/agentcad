@@ -76,6 +76,28 @@ def test_default_grid_target_sizes_the_model(engine, cube_source, tmp_path):
     assert md["voxel_size"][0] == pytest.approx(10.0 / 256, rel=0.05)
 
 
+def test_a_program_that_hands_the_voxel_size_on_to_a_small_shape_is_sized(engine, tmp_path):
+    """The first pass reads the extent at voxels of 1 mm, and a VoxelCAD that refuses a voxel larger than the shape
+    it is for refuses the 0.8 mm ball there; the pass is made again with finer voxels, and the part is built."""
+    src = tmp_path / "dimple.py"
+    src.write_text("from voxelcad import Cube, Sphere\n"
+                   "import voxelcad.environment as ENV\n"
+                   "def build(size=20.0):\n"
+                   "    dimple = Sphere(r=0.4, voxel_size=ENV.voxel_size).translate([0, 0, size / 2])\n"
+                   "    return Cube(size, center=True) - dimple\n")
+    result = engine.export(src, tmp_path / "dimple.stl")
+    assert result.success, result.errors
+    assert result.metadata["voxel_size"][0] == pytest.approx(20.0 / 256, rel=0.05)
+    assert result.metadata["volume"] == pytest.approx(8000.0, rel=0.03)
+
+
+def test_a_program_that_is_wrong_at_every_voxel_size_reports_its_own_error(engine, tmp_path):
+    src = tmp_path / "wrong.py"
+    src.write_text("def build():\n    raise ValueError('voxel_size: no such thing here')\n")
+    result = engine.export(src, tmp_path / "wrong.stl")
+    assert not result.success and result.errors == ["ValueError: voxel_size: no such thing here"]
+
+
 def test_explicit_voxel_size_is_applied_and_an_oversize_grid_warns(cube_source, tmp_path):
     eng = get_engine("voxelcad", settings={"voxel_size": 0.1, "warn_voxels": 100_000})
     if not eng.available():
