@@ -31,8 +31,7 @@ Settings (``[engine.voxelcad]``):
 
 Measured metadata: grid_resolution, voxel_size, grid_target, surface
 (the pipeline that actually ran: method, cutoff, order, stride, triangles,
-seconds), bbox_min,
-bbox_size, occupied_voxels, volume (occupied cells times the cell volume),
+seconds), bbox_min, bbox_size (the box of the filled cells), occupied_voxels, volume (occupied cells times the cell volume),
 counts.solids (connected components on the grid), runtime_s. Area, validity
 and a face census have no meaning on a voxel grid and are not reported.
 

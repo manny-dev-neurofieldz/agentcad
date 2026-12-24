@@ -173,7 +173,12 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any], caught: Optio
         voxel = actual / grid_target
         model = build(voxel, report=False)
         model.render_volume()
-        out["warnings"].append("grid sized twice: the boolean's rendered extent differed from its probe extent")
+        again = max(int(v) for v in model.grid.res_vector)
+        if again > 1.25 * grid_target:
+            out["warnings"].append(f"the program's own voxel_size sets the grid: {again} voxels along the longest "
+                                   f"side, not the grid = {grid_target} asked for")
+        else:
+            out["warnings"].append("grid sized twice: the boolean's rendered extent differed from its probe extent")
     return model, voxel
 
 
@@ -212,10 +217,21 @@ def _measure(model, voxel: float, spec: Dict[str, Any]) -> Dict[str, Any]:
         md["volume_error"] = _last_line(e)
         return md
 
+    # Packed bits are stored Fortran-ordered so Z-slices are contiguous.
+    vol = bits.reshape(tuple(res), order="F")
+    if occupied:
+        # The box of the part: the grid has room around it, and may hold all that a cutter reaches.
+        box = []
+        for axis, (low, extent) in enumerate(zip(md["bbox_min"], md["bbox_size"])):
+            filled = np.flatnonzero(vol.any(axis=tuple(a for a in range(3) if a != axis)))
+            edge = extent / res[axis]
+            box.append([round(low + n * edge, 9) for n in (int(filled[0]), int(filled[-1]) + 1)])
+        md["bbox"] = box
+        md["bbox_min"] = [low for low, _ in box]
+        md["bbox_size"] = [round(high - low, 9) for low, high in box]
+
     try:
         from scipy import ndimage
-        # Packed bits are stored Fortran-ordered so Z-slices are contiguous.
-        vol = bits.reshape(tuple(res), order="F")
         _, count = ndimage.label(vol)
         md["counts"] = {"solids": int(count)}
     except ImportError as e:
