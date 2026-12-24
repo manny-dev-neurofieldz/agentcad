@@ -1,9 +1,8 @@
 """QC places the program's feature boxes against the mesh with the offset of the export that wrote that
-mesh. A session iterated under one VoxelCAD frame and finalized under the other is judged by the
-finalize export's offset, never by the iteration's: a stale offset slides the boxes off the part and a
-0.3 mm plate's min_feature error disappears."""
+mesh. A session saved by an older release holds a non-zero offset in its iterations; the finalize export's
+offset is what judges, never the iteration's: a stale offset slides the boxes off the part and a 0.3 mm
+plate's min_feature error disappears."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -77,8 +76,8 @@ def test_an_export_without_a_record_of_its_frame_is_made_again(tmp_path):
     assert session.iterations[-1].metadata["export_facts"]["mesh_offset"] == first["mesh_offset"]    # the record is back
 
 
-def test_the_part_sits_at_the_same_place_under_either_frame(tmp_path):
-    """mesh + mesh_offset is the part where the program built it, whichever frame the VoxelCAD writes."""
+def test_the_part_sits_where_the_program_built_it(tmp_path):
+    """mesh + mesh_offset is the part where the program built it (the offset is zero)."""
     import numpy as np
     from maceff_agentcad import qc
     source = tmp_path / "plate.py"
@@ -89,47 +88,6 @@ def test_the_part_sits_at_the_same_place_under_either_frame(tmp_path):
     off = np.array(result.metadata.get("mesh_offset", [0, 0, 0]))
     assert np.abs(mesh.lo + off - (20, 20, 20)).max() <= 0.4
     assert np.abs(mesh.hi + off - (30, 30, 20.3)).max() <= 0.4
-
-
-WORLD_SRC = os.environ.get("VOXELCAD_WORLD_SRC")
-
-
-@pytest.mark.skipif(not WORLD_SRC or not Path(WORLD_SRC).is_dir(),
-                    reason="set VOXELCAD_WORLD_SRC to a VoxelCAD source dir declaring EXPORT_FRAME = 'world'")
-def test_iterated_under_the_old_frame_and_finalized_under_the_world_frame(tmp_path, monkeypatch):
-    """Two real VoxelCADs: the installed one must write the old frame, the one named by the variable the new."""
-    import subprocess
-    import sys
-    probe = "import voxelcad;print(getattr(voxelcad,'EXPORT_FRAME','grid'))"
-    run = lambda path: subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
-                                      env={**os.environ, "PYTHONPATH": path}).stdout.strip()
-    old_path = os.environ.get("PYTHONPATH", "")
-    if run(old_path) != "grid" or run(WORLD_SRC + os.pathsep + old_path) != "world":
-        pytest.skip("need an installed old-frame VoxelCAD and a world-frame one at VOXELCAD_WORLD_SRC")
-    session, source = _session(tmp_path)
-    session.iterate(source.read_text(), origin=source)
-    assert session.iterations[-1].metadata["mesh_offset"] != [0.0, 0.0, 0.0]
-    monkeypatch.setenv("PYTHONPATH", WORLD_SRC + os.pathsep + old_path)
-    session.finalize(export_all=True)
-    assert session.qc_report["resolution"]["offset"] == [0.0, 0.0, 0.0]
-    from maceff_agentcad import qc
-    mesh = qc.load_mesh(session.project.exports_dir / "plate_v1.stl")
-    assert abs(mesh.lo.min() - 20.0) <= 0.4, "the world-frame mesh is where the program built the plate"
-    assert _plate_errors(session), session.qc_report["findings"]
-
-
-def test_an_unknown_export_frame_is_the_old_frame_with_a_warning(monkeypatch):
-    import voxelcad
-    from maceff_agentcad.engines import voxelcad_worker as worker
-    out = {"warnings": []}
-    monkeypatch.setattr(voxelcad, "EXPORT_FRAME", "centred", raising=False)
-    assert worker._mesh_in_world_frame(out) is False
-    assert len(out["warnings"]) == 1 and "EXPORT_FRAME" in out["warnings"][0] and "'centred'" in out["warnings"][0]
-    out = {"warnings": []}
-    monkeypatch.setattr(voxelcad, "EXPORT_FRAME", "world", raising=False)
-    assert worker._mesh_in_world_frame(out) is True and out["warnings"] == []
-    monkeypatch.delattr(voxelcad, "EXPORT_FRAME")
-    assert worker._mesh_in_world_frame(out) is False and out["warnings"] == []      # absent: the old frame, quietly
 
 
 # --- the review's three edges -------------------------------------------------------------------------------
@@ -158,37 +116,6 @@ def _forget_records(proj):
     for it in data["iterations"]:
         it["metadata"].pop("export_facts", None)
     state.write_text(json.dumps(data))
-
-
-def test_an_unknown_export_frame_is_said_on_finalize_and_on_qc(tmp_path, monkeypatch, capsys):
-    """The warning is in the export's result; finalize and qc print it, not only iterate.
-
-    qc's exit status is not asserted on purpose: with EXPORT_FRAME faked as unknown, the mesh is read in the old
-    frame, so where it lands, and whether the thin plate fails QC, depends on the frame the installed VoxelCAD
-    really writes (an old-frame VoxelCAD: exit 1; a world-frame one, since cversek/voxelcad#11: shifted, a warning
-    only). The warning is the behaviour under test."""
-    from maceff_agentcad import cli
-    proj = _cli_project(tmp_path / "p")
-    patch = tmp_path / "patch"
-    patch.mkdir()
-    (patch / "sitecustomize.py").write_text("import voxelcad\nvoxelcad.EXPORT_FRAME = 'centred'\n")
-    monkeypatch.setenv("PYTHONPATH", str(patch) + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    capsys.readouterr()
-    try:
-        cli.main(["session", "finalize", str(proj)])
-    except SystemExit:
-        pass
-    err = capsys.readouterr().err
-    assert "EXPORT_FRAME = 'centred'" in err, err
-    (proj / "exports" / "plate_v1.stl").unlink()
-    # Whether QC then fails the plate depends on which frame the installed VoxelCAD really writes: an old-frame
-    # mesh read as old-frame is judged where it is, a world-frame mesh read as old-frame lands shifted. The warning
-    # is what this test is about.
-    try:
-        cli.main(["qc", str(proj)])
-    except SystemExit:
-        pass
-    assert "EXPORT_FRAME = 'centred'" in capsys.readouterr().err
 
 
 def test_a_session_from_before_the_record_has_its_voxel_exports_written_again_and_says_so(tmp_path, capsys):
