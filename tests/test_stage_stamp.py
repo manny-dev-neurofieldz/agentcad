@@ -336,13 +336,14 @@ def test_an_in_place_rewrite_that_stops_part_way_says_which_files_are_new_and_wh
 def test_a_leftover_of_an_interrupted_stage_is_named_on_the_next_run_and_left_alone(tmp_path, monkeypatch, capsys, base):
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     left = out / ".asm.3mf.99999999.abcdef0123.prev"          # a pid that is not running
-    left.write_text("earlier copy")
+    shutil.copyfile(out / "asm.3mf", left)                   # stage's own earlier project, as a kill leaves it
+    earlier = left.read_bytes()
     mine = out / ".asm.3mf.notmypattern.prev"
     mine.write_text("someone else's")
     rc, text, err = restage_with_two_copies(capsys, asm, base, out)
     assert rc == 0, err
     assert f"note: leftover from an interrupted stage: {left.name}" in text and "earlier copy of asm.3mf" in text, text
-    assert mine.name not in text and left.read_text() == "earlier copy" and mine.exists()
+    assert mine.name not in text and left.read_bytes() == earlier and mine.exists()
 
 
 @pytest.mark.parametrize("exc", [OSError(28, "No space left on device"), KeyboardInterrupt()])
@@ -365,7 +366,8 @@ def test_a_failure_after_a_linked_target_was_overwritten_keeps_the_edited_copy(t
     real_copy = shutil.copyfile
 
     def copy_then_fail(src, dst, *a, **k):
-        if Path(dst).name == "asm.placement.json":
+        if Path(dst).name == "asm.3mf":             # the project goes last: it is half written when this fails
+            Path(dst).write_bytes(b"half a project")
             raise exc
         return real_copy(src, dst, *a, **k)
     monkeypatch.setattr(stampmod.shutil, "copyfile", copy_then_fail)
@@ -400,11 +402,12 @@ def test_a_leftover_beside_a_links_target_is_named_too(tmp_path, monkeypatch, ca
     shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
     (out / "asm.3mf").symlink_to(real / "asm.3mf")
     left = real / ".asm.3mf.99999999.abcdef0123.prev"
-    left.write_text("the old project")
+    shutil.copyfile(real / "asm.3mf", left)
+    earlier = left.read_bytes()
     rc, text, err = restage_with_two_copies(capsys, asm, base, out)
     assert rc == 0, err
     assert f"leftover from an interrupted stage: {left}" in text and "earlier copy of asm.3mf" in text, text
-    assert left.read_text() == "the old project", "named, never removed"
+    assert left.read_bytes() == earlier, "named, never removed"
 
 
 def test_gcode_check_of_a_project_a_kill_removed_is_one_error_line(tmp_path, capsys):

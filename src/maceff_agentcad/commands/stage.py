@@ -119,6 +119,15 @@ def _differs(printer, other):
 
 
 def cmd_stage(args):
+    try:
+        return _cmd_stage(args)
+    except KeyboardInterrupt:
+        print("Interrupted: the files in the output folder are whole (written, or as they were); a slice that was "
+              "running was abandoned", file=sys.stderr)
+        return 130
+
+
+def _cmd_stage(args):
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad import targets
     from maceff_agentcad.cli import _engine_for, _resolve_project
@@ -210,10 +219,11 @@ def cmd_stage(args):
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
     from maceff_agentcad.targets import stamp
     names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
+    names_scanned = names + [f"{job.name}.gcode", f"{job.name}.bgcode"]     # a slice's G-code is made under a hidden name
     try:
         written = target.write_job(job, out_dir)
     except BaseException as e:                      # everything was put back inside write_job
-        _report_leftovers(stamp, out_dir, names, sys.stderr)
+        _report_leftovers(stamp, out_dir, names_scanned, sys.stderr)
         if isinstance(e, targets.TargetError):
             return _refuse(e)
         raise
@@ -221,7 +231,13 @@ def cmd_stage(args):
         k = written.kept
         print(f"  note: {job.name}.3mf {written.kept_why or stamp.CHANGED}; kept as {k.name} in {k.parent}, and the "
               f"staged project is written fresh")
-    _report_leftovers(stamp, out_dir, names, sys.stdout)
+    _report_leftovers(stamp, out_dir, names_scanned, sys.stdout)
+    before = getattr(written, "before", None)
+    if before is not None and before != getattr(written, "md5", None) and not args.slice:
+        older = [f for f in (out_dir / f"{job.name}.gcode", out_dir / f"{job.name}.bgcode") if f.is_file()]
+        for f in older:
+            print(f"  note: {f.name} beside the project is from the project before this one, not from this; slice "
+                  f"again before printing it (it is kept, not deleted)")
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
@@ -265,8 +281,13 @@ def _report_leftovers(stamp, out_dir, names, file):
             continue
         for path, final, kind, uncertain in stamp.leftovers(folder, sorted(finals)):
             what = {"prev": f"an earlier copy of {final}; if {final} is missing, rename it back",
-                    "slice": f"the working folder of an unfinished slice of {final}; safe to delete",
+                    "slice": f"the working folder of an unfinished slice of {final}; delete it once no prusa-slicer "
+                             f"is still running from it",
                     "tmp": f"an unfinished new copy of {final}; safe to delete"}[kind]
+            if kind == "prev" and final.endswith(".3mf") and stamp.holds_an_edit(path, folder / final):
+                what = (f"this is a project that was EDITED, not stage's own: it was moved aside when a stage was "
+                        f"killed; do not delete it; rename it to {final} to go on with it, or to "
+                        f"{final[:-4]}.edited-<date>.3mf to keep it beside a fresh one")
             if uncertain:
                 what += "; but the process that made it may still be running"
             shown = path.name if folder == out_dir else str(path)

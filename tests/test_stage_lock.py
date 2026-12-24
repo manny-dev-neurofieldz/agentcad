@@ -395,7 +395,8 @@ def test_a_project_whose_stamp_cannot_be_read_is_kept_and_the_reason_said(tmp_pa
     assert edits(tmp_path) == ["stage's own"] and "cannot be read" in result["why"] and "cannot be told" in result["why"]
 
 
-def test_a_project_without_a_stamp_is_kept_only_beside_what_an_interrupted_stage_left(tmp_path):
+def test_a_project_without_a_stamp_is_kept_only_beside_what_an_interrupted_stage_left(tmp_path, monkeypatch):
+    monkeypatch.setattr(stampmod, "application_of", lambda p: stampmod.WRITER)     # stage's own, from before stamps
     a, b = tmp_path / "a", tmp_path / "b"
     for d in (a, b):
         d.mkdir()

@@ -254,7 +254,7 @@ def _install(pairs, project: Optional[Path] = None, before: Optional[str] = None
                     held.append((final, hold))
                     if final == project:
                         os.replace(final, hold)
-                        projects.append((hold, bool(projects) or md5_of(hold) != before))
+                        projects.append((hold, bool(projects) or _differs(hold, before)))
                     else:
                         _second_name(final, hold)
                 placed.append((final, _id(tmp)))
@@ -277,6 +277,14 @@ def _install(pairs, project: Optional[Path] = None, before: Optional[str] = None
         if hold not in keep:
             _drop(hold)
     return projects
+
+
+def _differs(path: Path, md5: Optional[str]) -> bool:
+    """Whether the file is not the one with this md5; one that cannot be read, or that was never judged, differs."""
+    try:
+        return md5 is None or md5_of(path) != md5
+    except OSError:
+        return True
 
 
 def _put_back(held, placed) -> None:
@@ -393,6 +401,19 @@ def leftovers(folder: Union[str, Path], finals) -> list:
     return found
 
 
+def holds_an_edit(hold: Union[str, Path], project: Union[str, Path]) -> Optional[bool]:
+    """Whether a held-aside file (a ``.prev`` of ``project``) is an operator's edit: its md5 is neither the one the
+    stamp beside ``project`` names nor the one it replaces (no stamp: unless stage wrote it). None when unreadable."""
+    try:
+        md5 = md5_of(hold)
+    except OSError:
+        return None
+    stamped = load(project)
+    if stamped is None:
+        return application_of(hold) != WRITER
+    return md5 not in (stamped["md5"], stamped.get("replaces"))
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -426,8 +447,8 @@ def _notice(project: Path) -> Optional[str]:
     except OSError:
         return None
     if now == stamped.get("replaces"):
-        return (f"{clean(project.name)} is the project before the one its stamp and placement describe: a stage was "
-                f"interrupted between them; stage it again")
+        return (f"{clean(project.name)} is the project before the one its stamp and placement describe (stage's own "
+                f"earlier one, there after an interrupted stage or put back by hand); stage it again")
     app = clean(application_of(project) or "an unknown application")
     linked = (" (it is a link: a stage through another folder's link to the same file would show here too)"
               if os.path.islink(project) else "")
@@ -457,22 +478,34 @@ CHANGED = "had been changed since stage wrote it (see its stamp)"
 SAVED = "was saved by another program while stage was writing"
 
 
-def _why_keep(project: Path, finals) -> Optional[str]:
-    """Why the project that is there must be kept, as the end of a sentence that starts with its name; None when it is
-    stage's own, or an older one that never had a stamp. What cannot be told is kept."""
+ANOTHER = ("was written by another stage since this folder's stamp (its Application is maceff-agentcad: a link "
+           "shared with another folder, or two stages at once, does this), and may hold changes")
+
+
+def _judge(project: Path, finals):
+    """(why, md5): why the project that is there must be kept, as the end of a sentence that starts with its name (None
+    when it is stage's own, or an older one of stage's that never had a stamp), and the md5 that judgement was made on
+    (None when the file cannot be read). Only that md5 is used afterwards. What cannot be told is kept."""
+    try:
+        md5 = md5_of(project)
+    except OSError as e:
+        return f"cannot be read ({e.strerror or e}), so whether it was changed cannot be told", None
     path = stamp_path(project)
+    app = application_of(project)
     if not os.path.lexists(path):
         folders = {f.parent for f in finals}
-        left = any(leftovers(d, [f.name for f in finals if f.parent == d]) for d in folders)
-        return ("has no stamp, beside what an interrupted stage left, so whether it was changed cannot be told"
-                if left else None)
+        if any(leftovers(d, [f.name for f in finals if f.parent == d]) for d in folders):
+            return "has no stamp, beside what an interrupted stage left, so whether it was changed cannot be told", md5
+        if app == WRITER:
+            return None, md5                        # an older project of stage's, from before stamps
+        return (f"has no stamp and was last written by {clean(app or 'an unknown program')}, so it may hold an "
+                f"operator's changes"), md5
     stamped = load(project)
     if stamped is None:
-        return f"has a stamp that cannot be read ({path.name}), so whether it was changed cannot be told"
-    try:
-        return None if md5_of(project) in (stamped["md5"], stamped.get("replaces")) else CHANGED
-    except OSError as e:
-        return f"cannot be read ({e.strerror or e}), so whether it was changed cannot be told"
+        return f"has a stamp that cannot be read ({path.name}), so whether it was changed cannot be told", md5
+    if md5 in (stamped["md5"], stamped.get("replaces")):
+        return None, md5
+    return (ANOTHER if app == WRITER else CHANGED), md5
 
 
 class KeepFailed(OSError):
@@ -532,14 +565,17 @@ def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place:
         if not lk.held:
             notes.append(f"{folder} could not be locked ({lk.reason}); another stage writing it at the same time "
                          f"could mix its files")
+        _no_loop(project)
         there = project.is_file()
-        why = _why_keep(project, finals) if there else None
+        why, before = _judge(project, finals) if there else (None, None)
         if in_place:
-            return {"kept": _rewrite(pairs, project, why), "why": why, "notes": notes}
-        try:
-            before = md5_of(project) if there else None
-        except OSError:
-            before = None                           # judged unreadable: kept, whatever it holds
+            # the new stamp, naming the md5 it replaces, goes first and the project last: a kill between them leaves
+            # a stamp that knows the project there is an earlier one of stage's, not an edit
+            stamped = real_target(stamp_path(project))
+            pairs.sort(key=lambda pair: 0 if pair[1] == stamped else 2 if pair[1] == target else 1)
+            if there and why is None and before is not None:
+                _note_replaced(pairs, project, before)
+            return {"kept": _rewrite(pairs, project, why), "why": why, "notes": notes, "before": before}
         try:
             if there and why is None and before is not None:
                 _note_replaced(pairs, project, before)
@@ -557,7 +593,16 @@ def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place:
                 kept, why = now, why or SAVED
             else:
                 notes.append(f"{project.name} {SAVED}; that one is kept too, as {now.name} in {now.parent}")
-    return {"kept": kept, "why": why, "notes": notes}
+    return {"kept": kept, "why": why, "notes": notes, "before": before}
+
+
+def _no_loop(project: Path) -> None:
+    """A link that leads back to itself has nowhere to write through: refuse it by name, not as 'another program'."""
+    try:
+        os.stat(project)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise OSError(errno.ELOOP, f"{project.name} is a link that leads back to itself") from None
 
 
 def _note_replaced(pairs, project: Path, md5: str) -> None:
