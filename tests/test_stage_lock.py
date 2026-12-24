@@ -524,6 +524,20 @@ def test_a_run_slices_and_reads_its_own_files_whatever_happens_beside_them(tmp_p
     assert not (tmp_path / "plate.bgcode").exists() and hidden(tmp_path) == [], "no older slice, no working folder"
 
 
+@pytest.mark.parametrize("mode, when", [("ex", "before the copy"), ("sh", "before the G-code")])
+def test_a_slice_that_waits_for_the_folder_says_so(tmp_path, monkeypatch, capsys, hold, mode, when):
+    """A shared lock lets the copy through, and holds up only the G-code."""
+    holder = hold(tmp_path, mode)
+    real = time.sleep
+
+    def let_go(s):                                  # it was told by now: the first look found the lock taken
+        holder.kill()
+        real(s)
+    monkeypatch.setattr(stampmod.time, "sleep", let_go)
+    rc, calls, cap = _slice_case(tmp_path, monkeypatch, capsys, "during")
+    assert rc == 1 and len(calls) == 1 and cap.err.count("waiting for it") == 1, when
+
+
 def test_a_failed_slice_leaves_no_working_folder(tmp_path, capsys):
     from maceff_agentcad.commands import stage as stagecmd
     from maceff_agentcad.targets import TargetError, Written
@@ -538,8 +552,19 @@ def test_a_failed_slice_leaves_no_working_folder(tmp_path, capsys):
 
 # --- leftovers ----------------------------------------------------------------------------------------------------
 
+@pytest.fixture(params=["proc", "ps"])
+def looks(request, monkeypatch):
+    """Processes are looked up in /proc, and with ps where there is none, as on macOS."""
+    if request.param == "ps":
+        monkeypatch.setattr(stampmod, "PROC", Path("/no/such/proc"))
+        if shutil.which("ps") is None:
+            pytest.skip("no ps")
+    elif not stampmod.PROC.is_dir():
+        pytest.skip("no /proc")
+
+
 @pytest.fixture
-def stage_like():
+def stage_like(looks):
     """A live process whose command line runs `stage`."""
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "stage"])
     for _ in range(200):                            # until the child has exec'd: before that it shows our own command line
@@ -572,7 +597,7 @@ def test_a_pid_that_started_after_the_file_does_not_keep_it_and_two_seconds_of_s
     assert [x[0] for x in stampmod.leftovers(tmp_path, ["p.3mf"])] == [f]
 
 
-def test_a_python_that_may_have_called_stage_itself_may_still_be_using_its_files(tmp_path):
+def test_a_python_that_may_have_called_stage_itself_may_still_be_using_its_files(tmp_path, looks):
     p = subprocess.Popen([sys.executable, "-c", "print(flush=True); import time; time.sleep(60)"], stdout=subprocess.PIPE)
     try:
         p.stdout.readline()
@@ -606,26 +631,25 @@ def test_the_time_that_counts_is_the_last_change_not_the_modification(tmp_path, 
     assert stampmod.leftovers(tmp_path, ["p.3mf"]) == [], "ctime is recent: the file is not older than the process"
 
 
-def test_a_zombie_is_not_running(tmp_path):
+def test_a_zombie_is_not_running(tmp_path, looks):
     p = subprocess.Popen(["true"])
     for _ in range(100):
-        st = stampmod._proc_stat(p.pid)
-        if st and st[0] == "Z":
+        if stampmod._state(p.pid) == "Z":
             break
         time.sleep(0.05)
     try:
-        assert st and st[0] == "Z"
+        assert stampmod._state(p.pid) == "Z"
         f = left_for(tmp_path, p.pid)
         assert [x[0] for x in stampmod.leftovers(tmp_path, ["p.3mf"])] == [f]
     finally:
         p.wait()
 
 
-def test_an_older_process_that_does_not_run_stage_does_not_keep_the_file(tmp_path):
+def test_an_older_process_that_does_not_run_stage_does_not_keep_the_file(tmp_path, looks):
     p = subprocess.Popen(["sleep", "60"])
     try:
         for _ in range(200):
-            if (stampmod.PROC / str(p.pid) / "cmdline").read_bytes().startswith(b"sleep"):
+            if stampmod.runs_stage(p.pid) is False:     # not our own command line any more
                 break
             time.sleep(0.02)
         time.sleep(1.2)
@@ -650,8 +674,9 @@ def test_a_pid_of_another_user_is_a_live_process_not_a_dead_one(tmp_path, stage_
 
     def denied(pid, sig):
         raise PermissionError(1, "Operation not permitted")
-    monkeypatch.setattr(stampmod.os, "kill", denied)
-    assert stampmod.leftovers(tmp_path, ["p.3mf"]) == []
+    with monkeypatch.context() as m:                # undone before the process is stopped
+        m.setattr(stampmod.os, "kill", denied)
+        assert stampmod.leftovers(tmp_path, ["p.3mf"]) == []
 
 
 def test_a_pid_too_big_to_exist_is_a_dead_one_not_an_overflow(tmp_path):

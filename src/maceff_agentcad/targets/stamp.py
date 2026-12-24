@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -142,7 +143,7 @@ def locked(folder: Union[str, Path], shared: bool = False, wait: Optional[float]
                     os.close(fd)
                     fd = None
                     raise Busy(errno.EBUSY, f"{folder} is in use by another stage (waited {wait:g} s)")
-                if not told and say is not None and not shared:
+                if not told and say is not None:
                     say(f"{folder} is in use by another stage; waiting for it (up to {wait:g} s)")
                     told = True
                 time.sleep(_POLL)
@@ -336,6 +337,18 @@ def _install_in_place(pairs, project: Optional[Path] = None, before: Optional[st
 PROC = Path("/proc")
 
 
+def _ps(pid: int, field: str) -> Optional[str]:
+    """One field of a process from ``ps``, for a system without ``/proc`` such as macOS; None when it cannot be told."""
+    if PROC.is_dir():
+        return None
+    try:
+        out = subprocess.run(["ps", "-o", f"{field}=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
+                             env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
 def _proc_stat(pid: int):
     """(state letter, start in clock ticks since boot) of a process from ``/proc``, or None."""
     try:
@@ -345,11 +358,20 @@ def _proc_stat(pid: int):
         return None
 
 
+def _state(pid: int) -> Optional[str]:
+    """The state letter of a process, or None where that cannot be told."""
+    st = _proc_stat(pid)
+    return st[0] if st else (_ps(pid, "stat") or "")[:1] or None
+
+
 def process_start(pid: int) -> Optional[float]:
-    """When process ``pid`` started (epoch seconds), read from ``/proc``; None where that cannot be told."""
+    """When process ``pid`` started (epoch seconds), from ``/proc`` or ``ps``; None where that cannot be told."""
     st = _proc_stat(pid)
     if st is None:
-        return None
+        try:
+            return time.mktime(time.strptime(_ps(pid, "lstart") or "", "%a %b %d %H:%M:%S %Y"))
+        except ValueError:
+            return None
     try:
         boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text().splitlines()
                     if line.startswith("btime "))
@@ -364,7 +386,7 @@ def runs_stage(pid: int) -> Optional[bool]:
     try:
         args = (PROC / str(pid) / "cmdline").read_bytes().split(b"\0")
     except OSError:
-        return None
+        args = (_ps(pid, "command") or "").encode().split()
     if not any(args):
         return None                                 # a kernel thread, or hidden
     if b"stage" in args:
@@ -417,8 +439,7 @@ def _alive(pid: int) -> bool:
         return False
     except OSError:
         pass                                        # not ours to signal, so it exists
-    st = _proc_stat(pid)
-    return st is None or st[0] not in ("Z", "X")    # a zombie is not running
+    return _state(pid) not in ("Z", "X")            # a zombie is not running
 
 
 def load(project: Union[str, Path]) -> Optional[dict]:

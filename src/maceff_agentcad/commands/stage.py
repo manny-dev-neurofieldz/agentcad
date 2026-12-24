@@ -307,6 +307,9 @@ def _slice_and_read(target, written, out_dir, cfg):
     wrote = getattr(written, "md5", None)
     folders = {out_dir, project.parent, stamp.real_target(project).parent}
 
+    def say(line):
+        print(f"  note: {line}", file=sys.stderr)
+
     def no_longer_ours(path):
         try:
             if wrote is None or stamp.md5_of(path) == wrote:
@@ -320,7 +323,7 @@ def _slice_and_read(target, written, out_dir, cfg):
     try:
         work.mkdir()
         own = work / project.name
-        with stamp.locked_all(folders, shared=True, wait=stamp.LOCK_WAIT) as lk:
+        with stamp.locked_all(folders, shared=True, wait=stamp.LOCK_WAIT, say=say) as lk:
             if lk.busy:
                 return _refuse(f"{project.name} was staged and not sliced: {out_dir} is in use by another stage")
             shutil.copyfile(project, own)
@@ -332,7 +335,7 @@ def _slice_and_read(target, written, out_dir, cfg):
                   file=sys.stderr)
             return 1
         made = target.slice(own, work)
-        with stamp.locked_all(folders):
+        with stamp.locked_all(folders, say=say):
             gone = no_longer_ours(project)
             if gone:
                 print(f"Error: {project.name} is no longer the project this run wrote ({gone}); the G-code sliced "

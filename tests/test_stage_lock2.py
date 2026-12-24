@@ -457,11 +457,9 @@ def test_a_stage_interrupted_in_the_locked_stretch_leaves_no_temporary_file(tmp_
 
 def test_the_leftover_note_says_may_still_be_running_for_a_python(tmp_path, capsys):
     from maceff_agentcad.commands import stage as stagecmd
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    p = subprocess.Popen([sys.executable, "-c", "print(flush=True); import time; time.sleep(60)"], stdout=subprocess.PIPE)
     try:
-        for _ in range(200):
-            if (stampmod.PROC / str(p.pid) / "cmdline").read_bytes().split(b"\0")[0].endswith(b"python"):
-                break
+        p.stdout.readline()                         # it runs Python by now, and not our own command line
         left = left_for(tmp_path, p.pid)
         os.utime(left)
         stagecmd._report_leftovers(stampmod, tmp_path, ["p.3mf"], sys.stdout)
