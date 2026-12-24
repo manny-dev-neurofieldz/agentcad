@@ -224,7 +224,7 @@ def parse(text: str) -> GCodeModel:
                 trailing_retraction += de
             if "F" in words:
                 feed = words["F"]
-            moved = (nx, ny) != (x, y)
+            moved = (nx, ny) != (x, y) or (head in ("G2", "G3") and ("I" in words or "J" in words))    # or a full circle
             if de > 0 and moved and not has_layer_comments and (not layers or abs(layers[-1].z - nz) > 1e-6):
                 start_layer(nz, None)                         # no layer comments: layers by Z
             if feed > 0 and layers and layer_idx >= 0:

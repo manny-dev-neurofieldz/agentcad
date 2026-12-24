@@ -292,3 +292,41 @@ def test_a_stop_that_isnt_where_the_spec_says_is_refused(wrong, says):
     assert bend()["cases"]["c"]["gap_pairs"]["stop"] > 0
     with pytest.raises(SpecError, match=says):
         bend(**wrong)
+
+
+SUPPORTED = "\n".join(["M83", ";LAYER_CHANGE", ";Z:0.2", ";HEIGHT:0.2", ";TYPE:Support material", ";WIDTH:0.45", "G1 X0 Y0 F6000",
+                       "G1 X1 Y0 E1", ";LAYER_CHANGE", ";Z:0.4", ";HEIGHT:0.2", ";TYPE:Perimeter", "G1 X0 Y0 F6000", "G1 X9 Y0 E1", ""])
+
+
+def test_contacts_that_are_hidden_or_unknown_are_not_called_none(tmp_path, capsys):
+    from tests.gcode_fixtures import run_cli
+    file = tmp_path / "a.gcode"
+    file.write_text(SUPPORTED)
+    _, out, _ = run_cli(capsys, "gcode", "supports", str(file))
+    assert "1 contact band(s) under 1 mm2" in out and "no support touches" not in out
+    file.write_text("\n".join(l for l in SUPPORTED.split("\n") if ";TYPE" not in l))
+    assert "isn't known" in run_cli(capsys, "gcode", "supports", str(file))[1]
+    assert "supports: unknown" in run_cli(capsys, "gcode", "summary", str(file))[1]
+
+
+@pytest.mark.parametrize("command", ["summary", "decode"])
+def test_a_missing_or_damaged_file_is_said_in_a_line(command, tmp_path, capsys):
+    import gzip
+    from tests.gcode_fixtures import run_cli
+    cut = tmp_path / "cut.gcode.gz"
+    cut.write_bytes(gzip.compress(SUPPORTED.encode())[:-12])
+    for path in (cut, tmp_path / "none.gcode"):
+        rc, _, err = run_cli(capsys, "gcode", command, str(path))
+        assert rc == 1 and err.startswith("Error: ") and path.name in err
+
+
+def test_a_flag_of_the_printer_check_is_0_or_1():
+    from maceff_agentcad.gcode import m862
+    read = m862.parse("M862.1 P0.4 A2 F5")
+    assert (read.abrasive, read.high_flow) == (None, None) and "0 or 1" in read.unread[0]
+
+
+def test_a_full_circle_counts():
+    model = parse("M83\nG1 Z0.2 F600\nG1 X10 Y0 E1\nG2 X10 Y0 I-5 J0 E3")
+    assert sum(p.filament for p in model.paths) == pytest.approx(4)
+    assert model.paths[0].length == pytest.approx(10 + 10 * math.pi, rel=0.01)

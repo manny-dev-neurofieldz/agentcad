@@ -950,7 +950,7 @@ def cmd_gcode_decode(args):
 
     if args.no_verify:
         print("warning: CRC checks skipped (--no-verify)", file=sys.stderr)
-    text = bgcode.gcode_text(Path(args.file), verify=not args.no_verify)
+    text = _read_sliced(bgcode.gcode_text, Path(args.file), verify=not args.no_verify)
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
         print(f"{args.output}: {len(text.splitlines())} lines")
@@ -995,12 +995,24 @@ def cmd_gcode_thumbnails(args):
         print(f"{Path(args.file).name}: no thumbnails in this file (the slicer was set to write none); nothing written")
 
 
+def _read_sliced(reader, path, *args, **kw):
+    """``reader(path, ...)``, a file that is missing or damaged said in a line and not a traceback."""
+    from maceff_agentcad.gcode.bgcode import BGCodeError
+    try:
+        return reader(path, *args, **kw)
+    except BGCodeError:
+        raise                                       # main says so, with its hints
+    except (OSError, ValueError) as e:
+        print(f"Error: {path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
 def cmd_gcode_summary(args):
     """Layers, filament, and extrusion by object and feature of a sliced file."""
     from maceff_agentcad.gcode import layertime, sliced
 
     path = Path(args.file)
-    loaded = sliced.load(path)
+    loaded = _read_sliced(sliced.load, path)
     try:
         s = sliced.summary_record(loaded, args.time_source, args.band_mm)
     except ValueError as e:
@@ -1025,7 +1037,7 @@ def cmd_gcode_summary(args):
         print(f"  supports: {100 * sp['share']:.1f}% of extrusion, layers {sp['first_layer']}-{sp['last_layer']}"
               f" (z {sp['first_z']}-{sp['last_z']})")
     else:
-        print("  supports: none")
+        print("  supports: " + ("none" if s["features_known"] else "unknown (no feature comments)"))
     if s["unknown_features"]:
         print(f"  unclassified feature types: {s['unknown_features']}")
     print("\n".join(layertime.render_text(s["layer_time"])))
@@ -1212,7 +1224,11 @@ def _supports_report(args, read):
     from maceff_agentcad.gcode import supports
 
     path, cd, parsed, placement = read
-    bands = [b for b in supports.find_contacts(parsed, contact_distance=cd) if b.area_mm2 >= args.min_area]
+    every = supports.find_contacts(parsed, contact_distance=cd)
+    bands = [b for b in every if b.area_mm2 >= args.min_area]
+    small = [b for b in every if b.area_mm2 < args.min_area]
+    hidden = (f"{len(small)} contact band(s) under {args.min_area:g} mm2 are not listed, about {sum(b.area_mm2 for b in small):.0f} mm2 "
+              f"in all (--min-area 0 lists them)") if small else ""
     stl_root = Path(args.stl_root or Path(args.placement).parent) if args.placement else None
     meshes = {}
     # Every band is placed and judged before either output is written, so --json and the text agree on the
@@ -1232,10 +1248,12 @@ def _supports_report(args, read):
               f"(;TYPE:) (contact distance {cd} mm)")
         return
     if not bands:
-        print(f"{path.name}: no support touches a part (contact distance {cd} mm)")
+        print(f"{path.name}: {hidden or 'no support touches a part'} (contact distance {cd} mm)")
         return
     print(f"{path.name}: {len(bands)} contact band(s), about {sum(b.area_mm2 for b in bands):.0f} mm2 in all "
           f"(contact distance {cd} mm; bed frame)")
+    if hidden:
+        print(f"  {hidden}")
     for b in sorted(bands, key=lambda b: -b.area_mm2):
         print(f"  {b.sentence()}")
         if args.placement:
