@@ -22,6 +22,7 @@ engine did not report prints as "n/a"; nothing is guessed.
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from maceff_agentcad.engine import warning_text
 from maceff_agentcad.findings import Finding
 
 _CENSUS_ORDER = ("plane", "cylinder", "cone", "sphere", "torus", "bspline", "other")
@@ -189,6 +190,10 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
         rep.lines.append(f"{'runtime':<10} {_fmt(cur['runtime_s'])} s")
 
     # --- warnings -----------------------------------------------------------
+    for rec in cur.get("build_warnings") or []:
+        on_mesh = rec.get("about") == "mesh"
+        rep.warn("mesh_complete" if on_mesh else "build_warning", "mesh" if on_mesh else "build", None, "no warning",
+                 warning_text(rec), layer="the engine")
     solids = counts.get("solids")
     expect = expected_solids if expected_solids is not None else cur.get("expected_solids")
     if solids is not None and expect is not None and int(solids) != int(expect):

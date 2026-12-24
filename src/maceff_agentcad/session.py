@@ -516,10 +516,13 @@ class DesignSession:
                                        origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
                                        resolution_mm=(mesh_md or {}).get("resolution_mm"),
                                        grid=qcmod.mesh_facts(mesh_md),
-                                       no_mesh_reason=NOT_JUDGED if mesh_md is None else None)
+                                       no_mesh_reason=NOT_JUDGED if mesh_md is None else None,
+                                       build_warnings=(mesh_md or {}).get("build_warnings"))
             if self.project.variants:
                 newest = self.project.variants[0]
-                newest.findings = (newest.findings or []) + self.qc_report["findings"]
+                # the tray's word on the mesh gives way to QC's: the same check, on the mesh that was written
+                tray = [f for f in newest.findings or [] if f.get("rule") != "mesh_complete"]
+                newest.findings = tray + self.qc_report["findings"]
             held = qcmod.errors(self.qc_report)
             if qs.gate and held:
                 self.qc_failed = True

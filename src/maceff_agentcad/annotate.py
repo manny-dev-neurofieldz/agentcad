@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 #: The limits a feature may set, by the name QC reads them under.
 LIMIT_KEYS = ("min_wall_mm", "min_feature_mm", "max_overhang_deg", "max_bridge_mm")
 #: The rules a suppression may name.
-RULES = ("build_volume", "min_feature", "min_wall", "max_overhang", "max_bridge")
+RULES = ("build_volume", "min_feature", "min_wall", "max_overhang", "max_bridge", "mesh_complete")
 #: The feature kinds QC knows how to describe; any other kind is kept as written.
 KINDS = ("feature", "wall", "floor", "bridge", "overhang", "hole", "boss", "rib", "pin")
 #: The arguments each declaration takes, under the type an echo line names it with, and the ones it

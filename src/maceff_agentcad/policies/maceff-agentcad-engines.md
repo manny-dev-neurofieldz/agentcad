@@ -54,6 +54,7 @@ Choose the engine by what the part must be. Each row is what an engine gives you
 - What is VoxelCAD for, and how is its grid sized?
 - Which surface pipeline does it render and export with?
 - What does it measure, and what can it not?
+- What does VoxelCAD warn about, and where is that seen?
 
 **6 Camera Presets**
 - Which views can be rendered, and which are rendered by default?
@@ -102,6 +103,8 @@ The keys an engine may report are fixed so that the tray and every later check r
 
 A session needs geometry from every iteration. When a render carries no volume and the engine exports STL, the session exports a mesh and measures it, so an OpenSCAD iteration still reports its box, volume and solid count; a lone `maceff_agentcad render` does not (`maceff-agentcad-render-export`).
 
+What the program and its CAD library warned about while the part was built is reported as `build_warnings`, a record each: `category`, `message`, `line` (of the program), `about` (`mesh` when the exported mesh is not all of the part, else `build`) and `hint` (where in the project the advice is followed). VoxelCAD supplies them (section 5). The tray lists every one, the iteration's record keeps them, and QC judges those about the mesh (`maceff-agentcad-qc`, section 1.2).
+
 Three more keys are for QC and not for the tray (`maceff-agentcad-qc`); the iteration keeps them with the rest:
 
 - `qc_annotations`: the features, suppressions and print pose a program declared, as records that each carry the `file` and `line` it was declared at. build123d and VoxelCAD supply them from the program's `maceff_agentcad.annotate` calls, one build's worth (VoxelCAD executes a source more than once to size its grid, and keeps the last pass's). OpenSCAD supplies them from the `echo("MACEFF_AGENTCAD_QC", ...)` lines in its output, each distinct line once, with a line of None because an echo carries none. An engine whose program declares nothing leaves the key out.
@@ -141,6 +144,14 @@ The grid is sized from the model: `grid` voxels along its longest side (default 
 It reports the grid (resolution, voxel size, target), the surface pipeline that ran, the box, the occupied voxels, the volume (occupied cells times the cell volume) and the solid count (connected components on the grid). Area, validity and a face census have no meaning on a grid and are not reported.
 
 For QC it also reports `resolution_mm` (the voxel edge times the marching-cubes stride of the pipeline that ran, so `voxel_size = 0.1` at the default `mc_stride = 2` is 0.2 mm), `mesh_offset` (zero: the engine refuses a VoxelCAD that does not declare `EXPORT_FRAME = "world"`) and the program's `qc_annotations`. The worker executes a source twice or three times when the grid is sized from the model, and the annotation registry is cleared before each pass, so the declarations reported are the last pass's, one of each. A wall thinner than about the resolution does not survive the contouring, so QC reads a width off the mesh only where the resolution is at most half the limit (`maceff-agentcad-qc`, section 4); pick `voxel_size` and `mc_stride` for the walls the part must be checked for.
+
+What VoxelCAD warns about while it builds the last pass is printed by the command and kept as `build_warnings`:
+
+- `ThinWallWarning`: a wall, post or fin of the part is not in the mesh, or is there in part. `ClosedGapWarning`: a slot, hole or channel closed in the mesh. Both name the place and what to change; `mc_stride = 1` first, then a smaller `voxel_size`. A VoxelCAD without these names does not check its mesh, and then nothing is said.
+- Shapes whose voxel sizes are far apart: one has a `voxel_size` in the program and another has none, and the finer one is used for the whole part. Give the program's shapes no `voxel_size`; `voxel_size` or `grid` in the project's `[engine.voxelcad]` then holds for all of them.
+- A part whose voxels would take more than half of the free memory is refused with a `MemoryError` that names a `voxel_size` that fits; the iteration fails with it.
+
+The check does not see everything: a thin wall that comes out full of holes can pass it. Look at the render, and declare the wall as a feature so that QC reads its width.
 
 ## 6 Camera Presets
 
