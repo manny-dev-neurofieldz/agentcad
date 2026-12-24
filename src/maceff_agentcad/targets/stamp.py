@@ -315,12 +315,15 @@ def _drop(hold: Path) -> None:
               file=sys.stderr)
 
 
-def _install_in_place(pairs) -> None:
+def _install_in_place(pairs, project: Optional[Path] = None, before: Optional[str] = None) -> None:
     """For a folder that cannot take new names: copy each (source, final) over the existing final file, in
-    order (the stamp last), as stage always did. Not atomic: a failure part-way leaves the files written so far."""
+    order (the stamp first), as stage always did. Not atomic: a failure part-way leaves the files written so far.
+    ``project`` is written over only while it is still the file that was judged (md5 ``before``)."""
     done = []
     for i, (src, final) in enumerate(pairs):
         try:
+            if final == project and before is not None and _differs(final, before):
+                raise OSError(errno.EBUSY, f"{final.name} {SAVED}, and is left as it was saved")
             shutil.copyfile(src, final)
         except OSError as e:
             left = [Path(f).name for _, f in pairs[i:]]
@@ -401,17 +404,10 @@ def leftovers(folder: Union[str, Path], finals) -> list:
     return found
 
 
-def holds_an_edit(hold: Union[str, Path], project: Union[str, Path]) -> Optional[bool]:
-    """Whether a held-aside file (a ``.prev`` of ``project``) is an operator's edit: its md5 is neither the one the
-    stamp beside ``project`` names nor the one it replaces (no stamp: unless stage wrote it). None when unreadable."""
-    try:
-        md5 = md5_of(hold)
-    except OSError:
-        return None
-    stamped = load(project)
-    if stamped is None:
-        return application_of(hold) != WRITER
-    return md5 not in (stamped["md5"], stamped.get("replaces"))
+def holds_an_edit(hold: Union[str, Path]) -> bool:
+    """Whether another program last wrote a held-aside project, so that it is an operator's edit. The stamp can't say:
+    the stages since have written new ones, and stage's own older project is in none of them."""
+    return application_of(hold) not in (None, WRITER)
 
 
 def _alive(pid: int) -> bool:
@@ -491,11 +487,11 @@ def _judge(project: Path, finals):
     except OSError as e:
         return f"cannot be read ({e.strerror or e}), so whether it was changed cannot be told", None
     path = stamp_path(project)
-    app = application_of(project)
     if not os.path.lexists(path):
         folders = {f.parent for f in finals}
         if any(leftovers(d, [f.name for f in finals if f.parent == d]) for d in folders):
             return "has no stamp, beside what an interrupted stage left, so whether it was changed cannot be told", md5
+        app = application_of(project)
         if app == WRITER:
             return None, md5                        # an older project of stage's, from before stamps
         return (f"has no stamp and was last written by {clean(app or 'an unknown program')}, so it may hold an "
@@ -505,7 +501,7 @@ def _judge(project: Path, finals):
         return f"has a stamp that cannot be read ({path.name}), so whether it was changed cannot be told", md5
     if md5 in (stamped["md5"], stamped.get("replaces")):
         return None, md5
-    return (ANOTHER if app == WRITER else CHANGED), md5
+    return (ANOTHER if application_of(project) == WRITER else CHANGED), md5
 
 
 class KeepFailed(OSError):
@@ -554,8 +550,9 @@ def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place:
     ``in_place``, copies over the finals), and on any failure puts everything back. A project that was changed, or
     that cannot be told from a changed one, is kept as ``<name>.edited-<time>`` beside it and never deleted.
 
-    The project goes in last, and the new stamp names the md5 it replaces: wherever a kill lands, stage's own earlier
-    project is not taken for an edited one. Returns ``{"kept": Path or None, "why": str or None, "notes": [...]}``."""
+    The new stamp goes in first, naming the md5 of the project it replaces, and the project last: wherever a kill
+    lands, stage's own earlier project is known for that, and not taken for an edited one. Returns
+    ``{"kept": Path or None, "why": str or None, "notes": [...]}``."""
     project = Path(project)
     pairs = [(Path(t), Path(f)) for t, f in pairs]
     finals = [f for _, f in pairs]
@@ -568,18 +565,13 @@ def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place:
         _no_loop(project)
         there = project.is_file()
         why, before = _judge(project, finals) if there else (None, None)
-        if in_place:
-            # the new stamp, naming the md5 it replaces, goes first and the project last: a kill between them leaves
-            # a stamp that knows the project there is an earlier one of stage's, not an edit
-            stamped = real_target(stamp_path(project))
-            pairs.sort(key=lambda pair: 0 if pair[1] == stamped else 2 if pair[1] == target else 1)
-            if there and why is None and before is not None:
-                _note_replaced(pairs, project, before)
-            return {"kept": _rewrite(pairs, project, why), "why": why, "notes": notes, "before": before}
+        stamped = real_target(stamp_path(project))
+        pairs.sort(key=lambda pair: 0 if pair[1] == stamped else 2 if pair[1] == target else 1)
         try:
             if there and why is None and before is not None:
                 _note_replaced(pairs, project, before)
-            pairs.sort(key=lambda pair: pair[1] == target)
+            if in_place:
+                return {"kept": _rewrite(pairs, project, why, target, before), "why": why, "notes": notes}
         except BaseException:
             discard([t for t, _ in pairs])
             raise
@@ -593,7 +585,7 @@ def commit(pairs, folder: Union[str, Path], project: Union[str, Path], in_place:
                 kept, why = now, why or SAVED
             else:
                 notes.append(f"{project.name} {SAVED}; that one is kept too, as {now.name} in {now.parent}")
-    return {"kept": kept, "why": why, "notes": notes, "before": before}
+    return {"kept": kept, "why": why, "notes": notes}
 
 
 def _no_loop(project: Path) -> None:
@@ -614,7 +606,7 @@ def _note_replaced(pairs, project: Path, md5: str) -> None:
             tmp.write_text(json.dumps({**data, "replaces": md5}, indent=1) + "\n")
 
 
-def _rewrite(pairs, project: Path, why: Optional[str]) -> Optional[Path]:
+def _rewrite(pairs, project: Path, why: Optional[str], target: Path, before: Optional[str]) -> Optional[Path]:
     """The in-place form: the edited project is copied first, since its file is about to be written over."""
     kept = None
     if why is not None:
@@ -625,7 +617,7 @@ def _rewrite(pairs, project: Path, why: Optional[str]) -> Optional[Path]:
             raise KeepFailed(e.errno, f"{project.name} {why}, and could not be kept aside in {project.parent}: "
                                       f"{e.strerror or e}") from None
     try:
-        _install_in_place(pairs)
+        _install_in_place(pairs, target, before)
     except BaseException:
         if kept is not None:
             try:

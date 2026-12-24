@@ -93,26 +93,6 @@ def test_alternating_stages_through_two_links_to_one_file_say_another_stage_wrot
     assert "another stage" in text and "changed since stage wrote it" not in text, text
 
 
-# --- 4: the earlier project's G-code -----------------------------------------------------------------------------
-
-def test_a_gcode_of_the_project_before_is_named_not_deleted(tmp_path, monkeypatch, capsys, base):
-    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
-    (out / "asm.gcode").write_text("from the first project")
-    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
-    assert rc == 0, err
-    assert "asm.gcode beside the project is from the project before this one" in text and (out / "asm.gcode").exists()
-
-
-def test_no_note_about_gcode_when_there_was_no_project_before(tmp_path, monkeypatch, capsys, base):
-    from tests.test_stage_warnings import tilted_plate
-    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 35, None)])
-    out = tmp_path / "fresh"
-    out.mkdir()
-    (out / "asm.gcode").write_text("whatever")
-    rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", base, "-o", out)
-    assert rc == 0 and "beside the project is from" not in text
-
-
 # --- 5: in place, the stamp first ---------------------------------------------------------------------------------
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
@@ -157,6 +137,55 @@ def test_a_held_project_that_is_stage_s_own_is_the_plain_earlier_copy(tmp_path, 
     rc, text, err = restage_with_two_copies(capsys, asm, base, out)
     note = [l for l in text.splitlines() if held.name in l]
     assert note and "EDITED" not in note[0] and "an earlier copy of asm.3mf" in note[0], text
+
+
+def test_after_a_kill_and_later_stages_stage_s_own_project_is_never_called_edited(tmp_path, monkeypatch, capsys, base):
+    """The stamp is rewritten by every stage since, so an older project of stage's own matches none of its md5s."""
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    held = out / ".asm.3mf.99999999.abcdef0123.prev"
+    shutil.copyfile(out / "asm.3mf", held)
+    for copies in (2, 1, 2):
+        rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", base, "-o", out,
+                                "--copies", str(copies))
+        assert rc == 0, err
+        note = [l for l in text.splitlines() if held.name in l]
+        assert note and "EDITED" not in note[0] and "an earlier copy of asm.3mf" in note[0], (copies, text)
+
+
+def test_the_stamp_goes_in_first_and_the_project_last(tmp_path, monkeypatch, capsys, base):
+    """A kill between them then leaves a stamp that knows the project there as the one before."""
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    order, real_replace, real_place = [], os.replace, stampmod._place
+    monkeypatch.setattr(stampmod.os, "replace", lambda a, b: (order.append(Path(b).name), real_replace(a, b))[1])
+    monkeypatch.setattr(stampmod, "_place", lambda a, b: (order.append(Path(b).name), real_place(a, b))[1])
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert [n for n in order if not n.startswith(".")] == ["asm.stamp.json", "asm.placement.json", "asm.3mf"], order
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_in_place_a_project_saved_after_the_judgement_is_left_and_said(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = stampmod.shutil.copyfile
+
+    def save_meanwhile(src, dst, *a, **k):
+        if Path(dst).name == "asm.placement.json":
+            (out / "asm.3mf").write_bytes(b"the operator's late save")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(stampmod.shutil, "copyfile", save_meanwhile)
+    out.chmod(0o555)
+    try:
+        rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    finally:
+        out.chmod(0o755)
+    assert rc != 0 and "saved by another program" in err and "still old: asm.3mf" in err, (rc, err)
+    assert (out / "asm.3mf").read_bytes() == b"the operator's late save"
+
+
+def test_a_project_that_matches_its_stamp_is_judged_without_reading_its_model(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    monkeypatch.setattr(stampmod, "application_of", lambda p: pytest.fail("the lock was held for a parse nobody needs"))
+    assert stampmod._judge(out / "asm.3mf", [out / "asm.3mf"])[0] is None
 
 
 # --- 7: Ctrl-C ----------------------------------------------------------------------------------------------------

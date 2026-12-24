@@ -489,7 +489,6 @@ class PrusaSlicerTarget(OutputTarget):
                       + resolved.notes + result["notes"])
         out.md5 = md5                                # what this run wrote: a later step checks it is still there
         out.kept, out.kept_why = result["kept"], result["why"]     # the edited project kept aside, or None
-        out.before = result.get("before")            # md5 of the project this one replaced, or None
         return out
 
     def read_settings(self, path: Path) -> Dict[str, str]:
