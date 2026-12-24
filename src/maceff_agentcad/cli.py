@@ -1040,7 +1040,11 @@ def cmd_gcode_check(args):
     from maceff_agentcad.gcode import check
     from maceff_agentcad.targets import TargetError
 
-    if Path(args.file).is_file() and check.is_3mf(args.file):
+    try:
+        is_3mf = Path(args.file).is_file() and check.is_3mf(args.file)
+    except OSError:
+        is_3mf = False                          # the reading below names the problem
+    if is_3mf:
         from maceff_agentcad.targets import stamp
         changed = stamp.changed_notice(args.file)
         if changed:
@@ -1050,6 +1054,13 @@ def cmd_gcode_check(args):
         cfg = check.embedded_config(Path(args.file))
     except BGCodeError:
         raise                                   # main's handler names the file and the --no-verify hint
+    except OSError as e:                        # a missing, unreadable or unreachable file: a line, not a traceback
+        hint = ""
+        if isinstance(e, FileNotFoundError) and Path(args.file).suffix == ".3mf":
+            hint = ("; if an interrupted stage removed it, a hidden .<name>.<pid>.<random>.prev file beside it "
+                    "holds the earlier copy (stage names it on its next run)")
+        print(f"Error: {args.file}: {e.strerror or e}{hint}", file=sys.stderr)
+        return 1
     except ValueError as e:                     # a 3MF without its settings, a file with none: a sentence, not a traceback
         print(f"Error: {e}", file=sys.stderr)
         return 1

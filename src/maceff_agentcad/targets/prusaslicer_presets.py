@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -283,26 +284,34 @@ def shipped_percent_keys() -> dict:
 
 
 def version_number(version: str) -> str:
-    """The numeric part of a slicer version (``2.9.6`` of ``2.9.6+UNKNOWN`` or ``2.9.6+linux-x64-GTK3``)."""
-    m = re.match(r"\d+(?:\.\d+)*", version.strip())
-    return m.group(0) if m else version.strip()
+    """A slicer version without its build: everything from the first ``+`` is dropped (``2.9.6`` of
+    ``2.9.6+UNKNOWN``), so any prerelease text before it stays (``2.9.6-alpha1``, ``2.9.6rc1``), as its defaults
+    may differ from the release's."""
+    return version.strip().split("+", 1)[0]
 
 
 def cached_slicer_defaults(program: str, version: str) -> Dict[str, str]:
-    """``slicer_defaults`` for one slicer version, sliced once and kept under the user's cache folder
-    (``$XDG_CACHE_HOME`` or ``~/.cache``, ``maceff_agentcad/``); a cache that cannot be read or written is skipped."""
+    """``slicer_defaults`` for one slicer version (its build ignored), sliced once and kept under the user's cache
+    folder (``$XDG_CACHE_HOME`` or ``~/.cache``, ``maceff_agentcad/``); a cache that cannot be read, is not a
+    non-empty map of text to text, or cannot be written is skipped, and a bad one is replaced."""
     root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "maceff_agentcad"
-    path = root / f"prusaslicer_defaults_{re.sub(r'[^0-9A-Za-z._+-]', '_', version)}.json"
+    path = root / f"prusaslicer_defaults_{re.sub(r'[^0-9A-Za-z._+-]', '_', version_number(version))}.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if (isinstance(cached, dict) and cached
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in cached.items())):
+            return cached
+    except (OSError, ValueError, RecursionError):
         pass
     defaults = slicer_defaults(program)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:10]}.tmp")
     try:
         root.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(defaults, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        with open(tmp, "x", encoding="utf-8") as f:     # the mode the user's umask gives, as a plain write would
+            f.write(json.dumps(defaults, indent=1, sort_keys=True) + "\n")
+        os.replace(tmp, path)                           # a reader sees the whole old file or the whole new one
     except OSError:
-        pass
+        tmp.unlink(missing_ok=True)
     return defaults
 
 

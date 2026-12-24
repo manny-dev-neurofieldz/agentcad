@@ -1,6 +1,7 @@
 """``maceff_agentcad stage``: a finalized project's parts, posed and placed on the bed, written by an
 output target."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -118,6 +119,15 @@ def _differs(printer, other):
 
 
 def cmd_stage(args):
+    try:
+        return _cmd_stage(args)
+    except KeyboardInterrupt:
+        print("Interrupted: no file in the output folder is half written; a slice that was running was abandoned. A "
+              "project that was just being moved aside is under a hidden name, which the next stage names", file=sys.stderr)
+        return 130
+
+
+def _cmd_stage(args):
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad import targets
     from maceff_agentcad.cli import _engine_for, _resolve_project
@@ -208,44 +218,20 @@ def cmd_stage(args):
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
     from maceff_agentcad.targets import stamp
-    kept = []                                       # only this job's own project is ever moved aside
-    mine = out_dir / f"{job.name}.3mf"
-    try:
-        moved = stamp.keep_edited(mine) if mine.is_file() else None
-    except OSError as e:
-        return _refuse(f"{mine.name} was changed since stage wrote it and could not be kept aside in "
-                       f"{out_dir}: {e.strerror or e}; nothing was staged, and {mine.name} is untouched")
-    if moved is not None:
-        kept.append((mine, moved))
+    names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
+    names_scanned = names + [f"{job.name}.gcode", f"{job.name}.bgcode"]     # a slice's G-code is made under a hidden name
     try:
         written = target.write_job(job, out_dir)
-    except BaseException as e:                      # any failure: the operator's copy goes back
-        for p, k in kept:
-            try:
-                if p.is_symlink() and p.exists():
-                    # a link was never moved: its copy goes only if the target still holds the bytes it was copied
-                    # from; an in-place rewrite may already have written the new project over the target
-                    if stamp.md5_of(p) == stamp.md5_of(k):
-                        k.unlink()
-                    else:
-                        print(f"  note: {p.name} links to a file this stage had begun to rewrite; the edited "
-                              f"project is kept as {k.name}", file=sys.stderr)
-                elif not p.exists():
-                    k.rename(p)
-            except OSError as back:
-                print(f"  note: could not put {p.name} back: {back.strerror or back}; it is kept as {k.name}",
-                      file=sys.stderr)
+    except BaseException as e:                      # everything was put back inside write_job
+        _report_leftovers(stamp, out_dir, names_scanned, sys.stderr)
         if isinstance(e, targets.TargetError):
             return _refuse(e)
         raise
-    for p, k in kept:
-        print(f"  note: {p.name} had been changed since stage wrote it (see its stamp); kept as {k.name}, "
-              f"and the staged project is written fresh")
-    for path, final, kind in stamp.leftovers(out_dir, [f"{job.name}.3mf", f"{job.name}.placement.json",
-                                                         f"{job.name}.stamp.json"]):
-        what = (f"an earlier copy of {final}; if {final} is missing, rename it back" if kind == "prev"
-                else f"an unfinished new copy of {final}; safe to delete")
-        print(f"  note: leftover from an interrupted stage: {path.name} ({what})")
+    if getattr(written, "kept", None):
+        k = written.kept
+        print(f"  note: {job.name}.3mf {written.kept_why or stamp.CHANGED}; kept as {k.name} in {k.parent}, and the "
+              f"staged project is written fresh")
+    _report_leftovers(stamp, out_dir, names_scanned, sys.stdout)
     print(f"staged {name} for {target.name} on {printer.label} ({bed_from}): {len(parts)} part(s), "
           f"{sum(p.copies for p in parts)} instance(s)")
     for path in written:
@@ -272,33 +258,131 @@ def cmd_stage(args):
     return 0
 
 
+def _report_leftovers(stamp, out_dir, names, file):
+    """Name, never remove, the hidden files an interrupted stage left for these names: in the output folder and
+    beside a link's target (a link is written through)."""
+    out_dir = Path(out_dir)
+    folders = {out_dir: set(names)}
+    for n in names:
+        real = stamp.real_target(out_dir / n)
+        folders.setdefault(real.parent, set()).add(real.name)
+    for folder, finals in folders.items():
+        if not folder.is_dir():
+            continue
+        if not os.access(folder, os.R_OK):
+            print(f"  note: {folder} cannot be listed here, so leftovers of an interrupted stage were not looked "
+                  f"for", file=file)
+            continue
+        for path, final, kind, uncertain in stamp.leftovers(folder, sorted(finals)):
+            what = {"prev": f"an earlier copy of {final}; if {final} is missing, rename it back",
+                    "slice": f"the working folder of an unfinished slice of {final}; delete it once no prusa-slicer "
+                             f"is still running from it",
+                    "tmp": f"an unfinished new copy of {final}; safe to delete"}[kind]
+            if kind == "prev" and final.endswith(".3mf") and stamp.holds_an_edit(path):
+                what = (f"this is a project that was EDITED, not stage's own: it was moved aside when a stage was "
+                        f"killed; do not delete it; rename it to {final} to go on with it, or to "
+                        f"{final[:-4]}.edited-<date>.3mf to keep it beside a fresh one")
+            if uncertain:
+                what += "; but the process that made it may still be running"
+            shown = path.name if folder == out_dir else str(path)
+            print(f"  note: leftover from an interrupted stage: {shown} ({what})", file=file)
+
+
 def _slice_and_read(target, written, out_dir, cfg):
     """Slice the staged project headless, then read what came out as gcode check and gcode supports would:
-    the settings against the project's intent (exit 1 on an error), and where supports touch the parts."""
+    the settings against the project's intent (exit 1 on an error), and where supports touch the parts.
+
+    All of it happens on this run's own files, in a hidden folder beside the project: a copy of the project this run
+    wrote and of its placement, and the G-code made from them. The G-code is given its place under the folder's lock,
+    and only while the project there is still this run's, so two runs at once never read or leave each other's."""
+    import shutil
     from argparse import Namespace
     from maceff_agentcad import targets
     from maceff_agentcad.cli import _supports_read, _supports_report, cmd_gcode_check
+    from maceff_agentcad.targets import stamp
 
+    out_dir = Path(out_dir)
     project = next((Path(p) for p in written if Path(p).suffix == ".3mf"), Path(written[0]))
     sidecar = next((Path(p) for p in written if str(p).endswith(".placement.json")), None)
+    wrote = getattr(written, "md5", None)
+    folders = {out_dir, project.parent, stamp.real_target(project).parent}
+
+    def say(line):
+        print(f"  note: {line}", file=sys.stderr)
+
+    def no_longer_ours(path):
+        try:
+            if wrote is None or stamp.md5_of(path) == wrote:
+                return None
+            by = stamp.application_of(path)
+            return f"it was replaced since, by {stamp.clean(by)}" if by else "it was replaced since"
+        except OSError as e:
+            return f"it cannot be read: {e.strerror or e}"
+
+    work = stamp.unique_name(out_dir / project.name, ".slice")
     try:
-        sliced = target.slice(project, out_dir)
+        work.mkdir()
+        own = work / project.name
+        with stamp.locked_all(folders, shared=True, wait=stamp.LOCK_WAIT, say=say) as lk:
+            if lk.busy:
+                return _refuse(f"{project.name} was staged and not sliced: {out_dir} is in use by another stage")
+            shutil.copyfile(project, own)
+            if sidecar:
+                shutil.copyfile(sidecar, work / sidecar.name)
+        gone = no_longer_ours(own)
+        if gone:
+            print(f"Error: {project.name} is no longer the project this run wrote ({gone}); it was not sliced",
+                  file=sys.stderr)
+            return 1
+        made = target.slice(own, work)
+        with stamp.locked_all(folders, say=say):
+            gone = no_longer_ours(project)
+            if gone:
+                print(f"Error: {project.name} is no longer the project this run wrote ({gone}); the G-code sliced "
+                      f"from this run's is not kept", file=sys.stderr)
+                return 1
+            sliced = _give_place(made, out_dir)
+        print(f"sliced: {sliced}")
+        checked = cmd_gcode_check(Namespace(file=str(made), project=str(cfg.project_dir), intent=None, json=False))
+        # Where supports touch is advisory: a contact in a cavity is printed, not counted. A support map that cannot
+        # be read at all is counted, so exit 0 still means everything that was sliced was read. Only the reading is
+        # caught: a failure in the analysis after it is a bug, and surfaces as one.
+        args = Namespace(file=str(made), contact_distance=None, min_area=1.0,
+                         placement=str(work / sidecar.name) if sidecar else None,
+                         stl_root=str(sidecar.parent) if sidecar else None, png=None, json=False)
+        try:
+            read = _supports_read(args)
+        except (OSError, ValueError) as e:          # a BGCodeError is a ValueError
+            print(f"Error: the support map of {sliced} could not be read: {e}", file=sys.stderr)
+            return 1
+        _supports_report(args, read)
+        return checked or 0
     except targets.TargetError as e:
         return _refuse(e)
-    print(f"sliced: {sliced}")
-    checked = cmd_gcode_check(Namespace(file=str(sliced), project=str(cfg.project_dir), intent=None, json=False))
-    # Where supports touch is advisory: a contact in a cavity is printed, not counted. A support map that cannot
-    # be read at all is counted, so exit 0 still means everything that was sliced was read. Only the reading is
-    # caught: a failure in the analysis after it is a bug, and surfaces as one.
-    args = Namespace(file=str(sliced), contact_distance=None, min_area=1.0,
-                     placement=str(sidecar) if sidecar else None, stl_root=None, png=None, json=False)
+    except stamp.Busy as e:
+        return _refuse(f"{e.strerror or e}; {project.name} was staged, and its G-code was not kept")
+    except OSError as e:
+        return _refuse(f"{project.name} was staged and could not be sliced into {out_dir}: {e.strerror or e}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _give_place(made, out_dir):
+    """Put a copy of the G-code beside the project; ``made`` stays, a file of its own, to be read. An earlier slice of
+    the other kind goes, since it would read as this one."""
+    import os
+    import shutil
+    from maceff_agentcad.targets import stamp
+    final = Path(out_dir) / made.name
+    tmp = stamp.unique_name(final)
     try:
-        read = _supports_read(args)
-    except (OSError, ValueError) as e:              # a BGCodeError is a ValueError
-        print(f"Error: the support map of {sliced} could not be read: {e}", file=sys.stderr)
-        return 1
-    _supports_report(args, read)
-    return checked or 0
+        shutil.copyfile(made, tmp)
+        os.replace(tmp, final)
+    finally:
+        stamp.discard([tmp])
+    if final.suffix in (".gcode", ".bgcode"):
+        stamp.discard([final.with_suffix(".bgcode" if final.suffix == ".gcode" else ".gcode")])
+    return final
 
 
 def register(subparsers, groups):

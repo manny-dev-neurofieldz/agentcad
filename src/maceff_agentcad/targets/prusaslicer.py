@@ -26,6 +26,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -442,9 +443,13 @@ class PrusaSlicerTarget(OutputTarget):
             paths[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
             stamp.write_stamp(paths[0], __version__, sidecar, dest=paths[2], name=written.name)
 
+        result = {"kept": None, "why": None, "notes": []}
+        md5 = None
         try:
             try:
                 build(tmps)
+                md5 = stamp.md5_of(tmps[0])
+                in_place = False
             except OSError as e:
                 stamp.discard(tmps)
                 # a folder that takes no new names but whose files are writable: rewrite them in place, as before
@@ -455,21 +460,36 @@ class PrusaSlicerTarget(OutputTarget):
                 try:
                     kept = [scratch / f.name for f in finals]
                     build(kept)
-                    stamp.install_in_place(list(zip(kept, finals)))                  # the stamp last
+                    md5 = stamp.md5_of(kept[0])
+                    in_place = True
+                    # everything is built; now the one locked stretch: decide, keep, move, undo on failure
+                    result = stamp.commit(list(zip(kept, finals)), out_dir, written, in_place=True,
+                                          say=lambda line: print(f"  note: {line}", file=sys.stderr))
                 finally:
                     shutil.rmtree(scratch, ignore_errors=True)
-            else:
-                stamp.install(list(zip(tmps, finals)))                               # the stamp last
+            if not in_place:
+                result = stamp.commit(list(zip(tmps, finals)), out_dir, written,
+                                      say=lambda line: print(f"  note: {line}", file=sys.stderr))
+        except stamp.Busy as e:
+            stamp.discard(tmps)
+            raise TargetError(f"{e.strerror or e}; nothing was written to {out_dir}; try again when it has "
+                              f"finished") from None
+        except stamp.KeepFailed as e:
+            stamp.discard(tmps)
+            raise TargetError(f"{e.strerror or e}; nothing was staged, and {written.name} is untouched") from None
         except OSError as e:
             stamp.discard(tmps)
             raise TargetError(f"cannot write the project to {out_dir}: {e.strerror or e}") from None
         except BaseException:
             stamp.discard(tmps)
             raise
-        return Written([written, sidecar],
-                       [f"base configuration: {base_path.name} ({len(base)} settings)",
-                        f"stamped: {stamp.stamp_path(written).name} (writer, time and md5 of the project)"]
-                       + resolved.notes)
+        out = Written([written, sidecar],
+                      [f"base configuration: {base_path.name} ({len(base)} settings)",
+                       f"stamped: {stamp.stamp_path(written).name} (writer, time and md5 of the project)"]
+                      + resolved.notes + result["notes"])
+        out.md5 = md5                                # what this run wrote: a later step checks it is still there
+        out.kept, out.kept_why = result["kept"], result["why"]     # the edited project kept aside, or None
+        return out
 
     def read_settings(self, path: Path) -> Dict[str, str]:
         from maceff_agentcad.gcode.check import embedded_config

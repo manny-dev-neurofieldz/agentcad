@@ -38,7 +38,7 @@ against Formlabs Form 3
 warning: min_feature
 limits: min_wall_mm 0.4 (process default (resin)), min_feature_mm 0.3
 not measured: max_overhang (no overhang limit for this process
-qc: 0 error(s), ... warning(s)
+qc: 0 error(s), 104 warning(s)
 ```
 
 **Measured**: the overhang rule does not apply to this process, and about a hundred warnings remain: slivers of sheet a few hundredths of a millimetre thick where the body's cylinder trims the lattice, under the resin process's 0.3 mm. (A project states its printer in `[qc] printer`; `--printer` tries one without editing the file.)
@@ -58,7 +58,7 @@ Iteration v2 recorded
 the part is in pieces
 # image: examples/gyroid_support_plug/_work/v2/gyroid_support_plug_v2_iso.png -> v3_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug --printer form3
-qc: 0 error(s), ... warning(s)
+qc: 0 error(s), 8 warning(s)
 ```
 
 ![Iteration 3, iso view: it looks whole](../../docs/images/gyroid_support_plug/v3_iso.png)
@@ -82,7 +82,7 @@ Iteration v3 recorded
 counts     solids 1 (-2)
 # image: examples/gyroid_support_plug/_work/v3/gyroid_support_plug_v3_iso.png -> v4_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug --printer form3
-qc: 0 error(s), ... warning(s)
+qc: 0 error(s), 4 warning(s)
 ```
 
 ![Iteration 4, iso view: the lattice closed into a cup](../../docs/images/gyroid_support_plug/v4_iso.png)

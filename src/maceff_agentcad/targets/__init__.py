@@ -74,6 +74,9 @@ class Written(list):
     def __init__(self, paths: Iterable[Path] = (), notes: Iterable[str] = ()):
         super().__init__(paths)
         self.notes: List[str] = list(notes)
+        self.md5: Optional[str] = None               # md5 of the project this run wrote, when a target says
+        self.kept: Optional[Path] = None             # an edited project this run kept aside, when there was one
+        self.kept_why: Optional[str] = None          # and why, as the end of a sentence that starts with its name
 
 
 class OutputTarget(ABC):

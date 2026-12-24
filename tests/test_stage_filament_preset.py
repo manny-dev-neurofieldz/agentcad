@@ -1,6 +1,8 @@
 """stage compares a base configuration's filament section with the filament preset it names
 (stagecheck.filament_preset_drift): advisory only, keys the preset's own inherits chain sets."""
 
+import json
+import os
 from pathlib import Path
 
 from maceff_agentcad import stagecheck
@@ -219,3 +221,35 @@ def test_another_version_is_sliced_once_and_its_defaults_are_cached(tmp_path, mo
         assert rc == 0, err
         assert "the PrusaSlicer 9.9.9 default" in out
     assert asked == [1], "the second stage reads the cached defaults"
+
+
+def _cache_file(tmp_path, version="9.9.9"):
+    return tmp_path / "xdg-cache" / "maceff_agentcad" / f"prusaslicer_defaults_{version}.json"
+
+
+@pytest.mark.parametrize("content", ["[]", "{}", '{"temperature": 5}', '{"a": ["b"]}', "null", "{"])
+def test_a_cache_of_the_wrong_shape_is_sliced_again_and_replaced(tmp_path, monkeypatch, content):
+    path = _cache_file(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(content)
+    monkeypatch.setattr(presets, "slicer_defaults", lambda program: {"filament_vendor": "Other"})
+    assert presets.cached_slicer_defaults("/fake", "9.9.9") == {"filament_vendor": "Other"}
+    assert json.loads(path.read_text()) == {"filament_vendor": "Other"}
+
+
+def test_the_cache_is_written_under_a_temporary_name_and_renamed(tmp_path, monkeypatch):
+    monkeypatch.setattr(presets, "slicer_defaults", lambda program: {"filament_vendor": "Other"})
+    renamed = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: renamed.append((Path(a), Path(b))) or real(a, b))
+    presets.cached_slicer_defaults("/fake", "9.9.9")
+    assert len(renamed) == 1 and renamed[0][1] == _cache_file(tmp_path)
+    assert renamed[0][0].parent == renamed[0][1].parent and renamed[0][0] != renamed[0][1]
+    assert [p.name for p in renamed[0][1].parent.iterdir()] == [renamed[0][1].name]
+
+
+def test_a_prerelease_version_keeps_its_suffix_and_only_the_build_is_stripped():
+    assert presets.version_number("2.9.6-alpha1") == "2.9.6-alpha1"
+    assert presets.version_number("2.9.6-rc1+linux-x64") == "2.9.6-rc1"
+    assert presets.version_number("2.9.6+UNKNOWN") == "2.9.6"
+    assert presets.version_number(" 2.10.0 ") == "2.10.0"

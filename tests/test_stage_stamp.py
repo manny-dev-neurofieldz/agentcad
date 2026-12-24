@@ -2,6 +2,7 @@
 another program changed the project; a restage keeps that copy (maceff_agentcad.targets.stamp)."""
 
 import json
+import time
 import re
 import zipfile
 
@@ -226,8 +227,9 @@ def test_a_held_file_that_cannot_be_put_back_is_named_with_where_it_sits(tmp_pat
             raise OSError(5, "Input/output error")      # the stamp cannot go in, and the held project cannot go back
         return real(src, dst)
     monkeypatch.setattr(stampmod.os, "replace", replace)
+    monkeypatch.setattr(stampmod.os, "link", replace)
     with pytest.raises(OSError):
-        stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
+        stampmod._install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf"),
                           (tmp_path / "p.stamp.json.tmp", tmp_path / "p.stamp.json")])
     err = capsys.readouterr().err
     held = [q for q in tmp_path.iterdir() if q.name.endswith(".prev")]
@@ -245,7 +247,7 @@ def test_a_hold_that_cannot_be_removed_after_a_complete_install_is_a_note(tmp_pa
             raise OSError(13, "Permission denied")
         return real(self, missing_ok=missing_ok)
     monkeypatch.setattr(Path, "unlink", unlink)
-    stampmod.install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
+    stampmod._install([(tmp_path / "p.3mf.tmp", tmp_path / "p.3mf")])         # no exception: the install is done
     assert (tmp_path / "p.3mf").read_text() == "new project"
     err = capsys.readouterr().err
     assert "note:" in err and ".prev" in err, err
@@ -326,7 +328,7 @@ def test_an_in_place_rewrite_that_stops_part_way_says_which_files_are_new_and_wh
     if os.geteuid() == 0:
         pytest.skip("root writes anywhere")
     with pytest.raises(OSError) as e:
-        stampmod.install_in_place([(tmp_path / f"src_{n}", tmp_path / n) for n in "abc"])
+        stampmod._install_in_place([(tmp_path / f"src_{n}", tmp_path / n) for n in "abc"])
     msg = str(e.value.strerror)
     assert "Permission denied" in msg and "already rewritten: a" in msg and "still old: b, c" in msg, msg
 
@@ -334,36 +336,89 @@ def test_an_in_place_rewrite_that_stops_part_way_says_which_files_are_new_and_wh
 def test_a_leftover_of_an_interrupted_stage_is_named_on_the_next_run_and_left_alone(tmp_path, monkeypatch, capsys, base):
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     left = out / ".asm.3mf.99999999.abcdef0123.prev"          # a pid that is not running
-    left.write_text("earlier copy")
+    shutil.copyfile(out / "asm.3mf", left)                   # stage's own earlier project, as a kill leaves it
+    earlier = left.read_bytes()
     mine = out / ".asm.3mf.notmypattern.prev"
     mine.write_text("someone else's")
     rc, text, err = restage_with_two_copies(capsys, asm, base, out)
     assert rc == 0, err
     assert f"note: leftover from an interrupted stage: {left.name}" in text and "earlier copy of asm.3mf" in text, text
-    assert mine.name not in text and left.read_text() == "earlier copy" and mine.exists()
+    assert mine.name not in text and left.read_bytes() == earlier and mine.exists()
 
 
 @pytest.mark.parametrize("exc", [OSError(28, "No space left on device"), KeyboardInterrupt()])
 def test_a_failure_after_a_linked_target_was_overwritten_keeps_the_edited_copy(tmp_path, monkeypatch, capsys, base,
                                                                                 exc):
     # The in-place path copies the new 3MF over the link's target before the placement and stamp; a failure after
-    # that leaves the link resolving but its target no longer holds the edited bytes: the kept copy must stay.
+    # that leaves the link resolving but its target no longer holds the edited bytes: the kept copy must stay,
+    # and stderr says where it is.
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    for n in ("asm.3mf", "asm.placement.json", "asm.stamp.json"):
+        shutil.move(str(out / n), str(real / n))
+        (out / n).symlink_to(real / n)
+    resave_as_prusaslicer(real / "asm.3mf")
+    edited = (real / "asm.3mf").read_bytes()
+    real.chmod(0o555)                               # no new names there: the in-place path runs
+    real_copy = shutil.copyfile
+
+    def copy_then_fail(src, dst, *a, **k):
+        if Path(dst).name == "asm.3mf":             # the project goes last: it is half written when this fails
+            Path(dst).write_bytes(b"half a project")
+            raise exc
+        return real_copy(src, dst, *a, **k)
+    monkeypatch.setattr(stampmod.shutil, "copyfile", copy_then_fail)
+    try:
+        try:
+            rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+        except KeyboardInterrupt:
+            rc, text, err = "interrupt", "", capsys.readouterr().err
+    finally:
+        real.chmod(0o755)
+    kept = list(out.glob("asm.edited-*.3mf"))
+    assert len(kept) == 1 and kept[0].read_bytes() == edited, "the edited bytes survive somewhere"
+    assert (real / "asm.3mf").read_bytes() != edited and f"kept as {kept[0].name} in {out}" in err, err
+
+
+# --- follow-ups, round 2 ----------------------------------------------------------------------------------
+
+
+def test_the_lock_dies_with_its_holder(tmp_path):
+    """No lock file whose existence is the lock: a folder with nothing held can always be locked again."""
+    with stampmod.locked(tmp_path):
+        pass
+    with stampmod.locked(tmp_path):
+        pass
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_leftover_beside_a_links_target_is_named_too(tmp_path, monkeypatch, capsys, base):
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     real = tmp_path / "elsewhere"
     real.mkdir()
     shutil.move(str(out / "asm.3mf"), str(real / "asm.3mf"))
     (out / "asm.3mf").symlink_to(real / "asm.3mf")
-    resave_as_prusaslicer(real / "asm.3mf")
-    edited = (real / "asm.3mf").read_bytes()
-    from maceff_agentcad.targets import prusaslicer as ps
+    left = real / ".asm.3mf.99999999.abcdef0123.prev"
+    shutil.copyfile(real / "asm.3mf", left)
+    earlier = left.read_bytes()
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
+    assert rc == 0, err
+    assert f"leftover from an interrupted stage: {left}" in text and "earlier copy of asm.3mf" in text, text
+    assert left.read_bytes() == earlier, "named, never removed"
 
-    def overwrite_then_fail(self, job, out_dir):
-        (real / "asm.3mf").write_bytes(b"a new project, part of a rewrite that then failed")
-        raise exc
-    monkeypatch.setattr(ps.PrusaSlicerTarget, "write_job", overwrite_then_fail)
-    try:
-        restage_with_two_copies(capsys, asm, base, out)
-    except (OSError, KeyboardInterrupt):
-        pass
+
+def test_gcode_check_of_a_project_a_kill_removed_is_one_error_line(tmp_path, capsys):
+    rc, out, err = run_cli(capsys, "gcode", "check", tmp_path / "plate.3mf")
+    assert rc not in (0, None) and "Traceback" not in err + out
+    assert err.startswith("Error:") and "plate.3mf" in err and len(err.strip().splitlines()) == 1, err
+
+
+def test_the_kept_copy_note_says_which_folder_the_copy_is_in(tmp_path, monkeypatch, capsys, base):
+    asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
+    resave_as_prusaslicer(out / "asm.3mf")
+    rc, text, err = restage_with_two_copies(capsys, asm, base, out)
     kept = list(out.glob("asm.edited-*.3mf"))
-    assert len(kept) == 1 and kept[0].read_bytes() == edited, "the edited bytes survive somewhere"
+    assert rc == 0 and len(kept) == 1 and f"kept as {kept[0].name} in {out}" in text, text
