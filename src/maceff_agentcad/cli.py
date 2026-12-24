@@ -1227,6 +1227,10 @@ def _supports_report(args, read):
             _supports_png(Path(args.png), bands, placement, meshes, stl_root, regions)
             print(f"render: {args.png}", file=sys.stderr)
         return 1 if in_cavity else None
+    if not bands and not parsed.features_known:
+        print(f"{path.name}: whether support touches a part isn't known: the file has no feature comments "
+              f"(;TYPE:) (contact distance {cd} mm)")
+        return
     if not bands:
         print(f"{path.name}: no support touches a part (contact distance {cd} mm)")
         return

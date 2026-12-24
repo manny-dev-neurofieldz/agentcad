@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
-from maceff_agentcad.gcode.model import SUPPORT_FEATURES, GCodeModel
+from maceff_agentcad.gcode.model import BRIM_FEATURES, SUPPORT_FEATURES, GCodeModel
 
 Cell = Tuple[int, int]
 
@@ -75,11 +75,15 @@ def find_contacts(model: GCodeModel, contact_distance: float = 0.25, cell: float
     """Contact bands between support extrusion and the object printed directly above it. "Directly above" is a
     Z window, not a layer count: the slicer leaves ``contact_distance`` (its support_material_contact_distance)
     between support and part and rounds it to layers, so a part's first layer over a support can be three or
-    more thin layers up. The window is that distance plus two layer heights."""
+    more thin layers up. The window is that distance plus two layer heights. In a file without object labels a
+    band's ``object`` is None."""
     zs_list = [L.z for L in model.layers]
+    # a file sliced without object labels names none: what isn't support, skirt or tower is then the part
+    labelled = any(p.object is not None for p in model.paths)
+    beside = (*SUPPORT_FEATURES, *BRIM_FEATURES, "Wipe tower")
     occupied: Dict[int, Dict[Cell, Optional[str]]] = {}
     for p in model.paths:
-        if p.layer < 0 or p.feature in SUPPORT_FEATURES or p.object is None:
+        if p.layer < 0 or p.feature in SUPPORT_FEATURES or (p.object is None and (labelled or p.feature in beside)):
             continue
         r = max(1, int(round(((p.width or 0.45) / 2) / cell)))
         layer = occupied.setdefault(p.layer, {})
@@ -88,6 +92,13 @@ def find_contacts(model: GCodeModel, contact_distance: float = 0.25, cell: float
             for dx in range(-r, r + 1):
                 for dy in range(-r, r + 1):
                     layer[(cx + dx, cy + dy)] = p.object
+    held: Dict[int, Set[Cell]] = {}             # where support lies: only its uppermost layer under the part touches it
+    for p in model.paths:
+        if p.layer >= 0 and p.feature in SUPPORT_FEATURES:
+            r = max(1, int(round(((p.width or 0.45) / 2) / cell)))
+            for x, y in _samples(p.points, cell):
+                cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+                held.setdefault(p.layer, set()).update((cx + dx, cy + dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1))
     hits: Dict[Tuple[int, int, int], Tuple[Optional[str], float]] = {}
     for p in model.paths:
         if p.feature not in SUPPORT_FEATURES or p.layer < 0:
@@ -102,6 +113,8 @@ def find_contacts(model: GCodeModel, contact_distance: float = 0.25, cell: float
                 above = occupied.get(p.layer + k)
                 if above and c in above:
                     hits[(p.layer, c[0], c[1])] = (above[c], w)
+                    break
+                if c in held.get(p.layer + k, ()):
                     break
                 k += 1
     # bands: connected components over (layer +-1, cell +-1)
@@ -195,21 +208,23 @@ def band_enclosure(band: "Band", placement: Dict[str, Dict], mesh, samples: int 
     step = max(1, len(band.cells) // samples)
     votes: Dict[str, int] = {}
     for cell in band.cells[::step]:
-        v = enclosure(to_part(p, cell), mesh)
+        v = enclosure(to_part(p, cell), mesh, axes=p["inverse"][:3, :3].T)
         votes[v] = votes.get(v, 0) + 1
     return votes
 
 
-def enclosure(point, mesh, reach: float = 200.0) -> str:
+def enclosure(point, mesh, reach: float = 200.0, axes=None) -> str:
     """Where a contact point sits relative to a part mesh in the same frame: "cavity" when horizontal rays in
-    +-x and +-y all hit the part (the support is walled in on every side: a bore or pocket), else "outside".
+    +-x and +-y of the bed (the first two rows of ``axes``, the bed's axes in the mesh's frame; without it the
+    mesh's own) all hit the part (the support is walled in on every side: a bore or pocket), else "outside".
     Only "does each ray hit" is used: hit counts are not, because a ray grazing a mesh edge can drop an
     intersection. A contact point is the top of a support, under the part, never inside it."""
     import numpy as np
 
     p = np.asarray(point, float)
     hits = []
-    for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)):
-        pts, _ = mesh.ray_trace(p, p + reach * np.asarray(d, float))
+    x, y = np.eye(3)[:2] if axes is None else np.asarray(axes, float)[:2]
+    for d in (x, -x, y, -y):
+        pts, _ = mesh.ray_trace(p, p + reach * d)
         hits.append(len(pts))
     return "cavity" if all(h > 0 for h in hits) else "outside"

@@ -224,6 +224,8 @@ def _plane_segments(mesh: Mesh, axis: int, coord: float, on_plane_above: bool) -
     (one per triangle that it cuts). A vertex on the plane counts as above it, or below it."""
     pts, tri = mesh.welded()
     dist = pts[:, axis] - coord
+    # an STL holds single-precision numbers: 4.7 comes back as 4.6999998, and still lies on the plane at 4.7
+    dist[np.abs(dist) <= 2 * np.finfo(np.float32).eps * max(abs(coord), 1e-300)] = 0.0
     above = dist >= 0 if on_plane_above else dist > 0
     sides = above[tri]
     cut = sides.any(axis=1) & ~sides.all(axis=1)

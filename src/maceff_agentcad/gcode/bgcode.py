@@ -134,7 +134,8 @@ class BGCode:
                 packed = True
             else:
                 raise UnknownCode(f"unknown G-code encoding {enc}", b.offset, b.index)
-        text = "".join(parts)
+        # as a plain file is read; over the whole text, since a letter's bytes may lie in two blocks
+        text = "".join(parts).encode("latin-1").decode("utf-8", errors="replace")
         # spaces are restored once over the whole text: a line may be split across two blocks
         return _respace(text) if packed and decoder.used_no_spaces else text
 

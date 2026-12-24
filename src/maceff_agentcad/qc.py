@@ -164,13 +164,15 @@ def check_build_volume(vertices, printer: printers.Printer, pose: Optional[Dict[
         return finding("error", f"{found} in the print pose: {ext[2]:.1f} mm tall against the {printer.label}'s "
                                 f"{Z:g} mm; no turn about z helps",
                        "lay the part down (a [qc] pose up direction), split it, or choose a printer with more height")
+    turned = float((pose or {}).get("spin_deg", 0.0))
     fits = lambda w: w[0] <= X + eps and w[1] <= Y + eps
     if fits(ext):
         return finding("ok", f"{found} in the print pose fits the {printer.label}'s {X:g} x {Y:g} x {Z:g} mm")
     for deg in [90] + [d for d in range(1, 180) if d != 90]:      # a quarter turn first, then the smallest that fits
         if fits(_footprint(P, deg)):
             return finding("warning", f"{found} in the print pose fits the {X:g} x {Y:g} mm bed only spun {deg} "
-                                      f"degrees about z", f"set [qc] pose spin_deg = {deg}, and place it so on the bed")
+                                      f"degrees {'further ' if turned else ''}about z",
+                           f"set [qc] pose spin_deg = {(turned + deg) % 360:g}, and place it so on the bed")
     return finding("error", f"{found} in the print pose: the footprint fits the {X:g} x {Y:g} mm bed at no turn about z",
                    "re-pose the part, split it, or choose a printer with a larger bed")
 
@@ -215,7 +217,8 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
 
     A hit on the same loop within ``corner`` of the point, measured along the boundary, is a corner
     read from inside itself (two edges meeting, a tessellation step), not the far side of a wall,
-    and is skipped; the far side of a real wall lies further round the boundary than that."""
+    and is skipped. The far side of a wall lies further round the boundary, or, on a pin thinner than
+    that, faces the point (within 20 degrees)."""
     import numpy as np
     A = np.concatenate(polys)
     B = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
@@ -225,8 +228,8 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
     starts = np.concatenate([np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.vstack([p, p[:1]]), axis=0).T))[:-1]])
                              for p in polys])
     perimeter = np.array([float(np.hypot(*np.diff(np.vstack([p, p[:1]]), axis=0).T).sum()) for p in polys])
-    pts, nrm, at_loop, at_arc = [], [], [], []
-    for a, d, length, k, s0 in zip(A, E, lengths, loop, starts):
+    pts, nrm, at_loop, at_arc, at_edge = [], [], [], [], []
+    for m, (a, d, length, k, s0) in enumerate(zip(A, E, lengths, loop, starts)):
         if length < 1e-9:
             continue
         n = int(max(1, math.ceil(length / spacing)))
@@ -235,10 +238,11 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
         nrm.append(np.tile([-d[1] / length, d[0] / length], (n, 1)))
         at_loop.append(np.full(n, k))
         at_arc.append(s0 + t * length)
+        at_edge.append(np.full(n, m))
     if not pts:
         return (np.zeros((0, 2)), np.zeros(0)) + ((np.zeros((0, 2)),) if with_normals else ())
     P, N = np.concatenate(pts), np.concatenate(nrm)
-    P_loop, P_arc = np.concatenate(at_loop), np.concatenate(at_arc)
+    P_loop, P_arc, at_edge = np.concatenate(at_loop), np.concatenate(at_arc), np.concatenate(at_edge)
 
     def inside(Q):          # even-odd against every edge of the section
         y, x = Q[:, 1:2], Q[:, 0:1]
@@ -259,7 +263,10 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
         same = P_loop[:, None] == loop[None, :]
         along = np.abs(P_arc[:, None] - (starts[None, :] + np.clip(u, 0, 1) * lengths[None, :]))
         along = np.minimum(along, perimeter[P_loop][:, None] - along)
-        hit &= ~(same & (along < corner))
+        inward = np.zeros_like(E)           # of each edge, from its own points
+        inward[at_edge] = N
+        faces = (N[:, None, :] * inward[None, :, :]).sum(axis=2) < -math.cos(math.radians(20.0))
+        hit &= ~(same & (along < corner) & ~faces)
     widths = np.where(hit, dist, np.inf).min(axis=1)
     return (P, widths, N) if with_normals else (P, widths)
 
@@ -305,7 +312,7 @@ def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
             regions.append({"width_mm": float(at[3]), "at": [float(v) for v in at[:3]],
                             "normal": [float(at[4]), float(at[5]), 0.0],      # into the material, across the wall
                             "z_range": [float(R[:, 2].min()), float(R[:, 2].max())],
-                            "layers": int(len(np.unique(R[:, 2]))), "samples": int(len(R)),
+                            "layers": int(len(np.unique(R[:, 2]))), "samples": int(len(R)), "read_at": R,
                             "depth_mm": depth, "depth_min_mm": thinnest,
                             "kind": "wall" if depth < limit else "layer_sliver"})
         regions.sort(key=lambda r: r["width_mm"])
@@ -463,9 +470,14 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
             reach = max(2.0, 0.2 * float(s.max() - s.min()))
             offsets = np.arange(step, reach + 1e-9, step)
 
-            def holds(edge, sign):
-                return any(_inside(target, mesh, float(p[0]), float(p[1]), z - step)
-                           for p in (c + (edge + sign * d) * axis for d in offsets))
+            def holds(edge, sign):              # and joined to the ceiling: a post across a gap holds nothing
+                for d in offsets:
+                    p = c + (edge + sign * d) * axis
+                    if not _inside(target, mesh, float(p[0]), float(p[1]), z + 1e-3):
+                        return False
+                    if _inside(target, mesh, float(p[0]), float(p[1]), z - step):
+                        return True
+                return False
 
             if holds(s.min(), -1.0) and holds(s.max(), 1.0):
                 held.append((float(s.max() - s.min()), axis))
@@ -705,9 +717,10 @@ def _thin(kind: str, measured: float, region: Dict[str, Any], lim, qs: QCSetting
     fmin = ann.limit(feat, "min_feature_mm", lim) if "min_feature" in rules else None
     fwall = ann.limit(feat, "min_wall_mm", lim) if "min_wall" in rules else None
     if "min_wall" in rules:
-        if fwall is None or measured >= fwall[0]:
+        # with min_feature off, what is under it is still under the wall limit
+        is_feature = fmin is not None and measured < fmin[0] and qs.severity.get("min_feature") != "off"
+        if not is_feature and (fwall is None or measured >= fwall[0]):
             return None
-        is_feature = fmin is not None and measured < fmin[0]
     else:                                  # a mesh too coarse for the wall rule: only the feature rule reads
         if fmin is None or measured >= fmin[0]:
             return None
@@ -733,15 +746,37 @@ def _thin(kind: str, measured: float, region: Dict[str, Any], lim, qs: QCSetting
     return finding, point, normal
 
 
+def _by_place(region: Dict[str, Any], ann: Annotated, pose, tol: float) -> List[Dict[str, Any]]:
+    """A thin region cut along the boxes of the features and suppressions, each piece with its own narrowest width:
+    a feature answers for what is in its box, and not for a wall that joins it there."""
+    import numpy as np
+    R = region.get("read_at")
+    boxes = [r["box"] for r in [*ann.features, *(s for s in ann.suppressions if s["rule"] in WALL_RULES)] if r.get("box") is not None]
+    if R is None or not boxes:
+        return [region]
+    P = np.array([_to_part_frame(p, pose) for p in R[:, :3]], dtype=float)
+    within = np.array([np.all((P >= np.array(b[:3]) - tol) & (P <= np.array(b[3:]) + tol), axis=1) for b in boxes]).T
+    kinds, which = np.unique(within, axis=0, return_inverse=True)
+    if len(kinds) == 1:
+        return [region]
+    pieces = []
+    for k in range(len(kinds)):
+        S = R[which.reshape(-1) == k]
+        at = S[np.argmin(S[:, 3])]
+        pieces.append({**region, "width_mm": float(at[3]), "at": [float(v) for v in at[:3]],
+                       "normal": [float(at[4]), float(at[5]), 0.0], "z_range": [float(S[:, 2].min()), float(S[:, 2].max())],
+                       "layers": int(len(np.unique(S[:, 2]))), "samples": int(len(S))})
+    return sorted(pieces, key=lambda r: r["width_mm"])
+
+
 def check_walls(walls: Dict[str, Any], lim, qs: QCSettings, ann: Optional[Annotated] = None, pose=None, tol: float = 0.05,
                 rules: Tuple[str, ...] = WALL_RULES, uncertainty: float = 0.0):
     """A finding per thin wall region (layer slivers are counted, not judged)."""
     ann, out = ann or Annotated(), []
-    for r in walls["regions"]:
-        if r.get("kind") != "wall":
-            continue
+    frame = pose if pose is not None else qs.pose
+    for r in (piece for w in walls["regions"] if w.get("kind") == "wall" for piece in _by_place(w, ann, frame, tol)):
         z0, z1 = r["z_range"]
-        hit = _thin("wall", r["width_mm"], r, lim, qs, pose if pose is not None else qs.pose, ann, tol,
+        hit = _thin("wall", r["width_mm"], r, lim, qs, frame, ann, tol,
                     f"it runs over {r['layers']} layer(s), z {z0:.2f} to {z1:.2f} in the print pose, "
                     f"{r['depth_min_mm']:.3f} mm of material through the part at its thinnest (median {r['depth_mm']:.3f})",
                     rules, uncertainty)
@@ -774,7 +809,10 @@ def check_overhang(regions: List[Dict[str, Any]], lim, qs: QCSettings, ann: Opti
     for r in regions:
         point = _to_part_frame(r["at"], pose)
         feat = ann.claim(point, tol)
-        value, layer = ann.limit(feat, "max_overhang_deg", lim)
+        limit = ann.limit(feat, "max_overhang_deg", lim)
+        if limit is None:                       # only some features have one, and this place is in none of them
+            continue
+        value, layer = limit
         if r["worst_deg"] <= value + 1e-6:
             continue
         where = _fmt_point(point)
@@ -908,16 +946,17 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     else:
         part = posed(mesh, pose)
         tol = max(0.05, 1e-4 * float(part.diag), res or 0.0)       # a place on a coarse mesh is good to its resolution
-        if qs.severity.get("build_volume", RULES["build_volume"]) == "off":
-            not_measured["build_volume"] = "turned off in [qc] severity"
-        else:
+        for rule in RULES:
+            if qs.severity.get(rule) == "off":
+                not_measured[rule] = "turned off in [qc] severity"
+        if "build_volume" not in not_measured:
             pairs.append((check_build_volume(mesh.tri.reshape(-1, 3), printer, pose,
                                              qs.severity.get("build_volume", RULES["build_volume"])), None, None))
         in_force = limits_in_force(lim, ann)
         rules, noise, unreadable = WALL_RULES, 0.0, {}
         if res is not None:             # a coarse mesh is read for the rules it can show, with its resolution as the doubt
             rules, unreadable = readable_rules(res, in_force, grid)
-            not_measured.update(unreadable)
+            not_measured.update({r: why for r, why in unreadable.items() if r not in not_measured})
             noise = res
         wall_limits = [v for rule in rules for v in in_force[rule]]
         if wall_limits:
@@ -930,7 +969,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
                                  "thin_areas": len(floors["regions"])}
             pairs += check_floors(floors, lim, qs, ann, pose, tol, rules, noise)
         elif not unreadable:
-            not_measured["min_wall"] = "no wall limit for this process"
+            not_measured.setdefault("min_wall", "no wall limit for this process")
         exclude = None
         if "max_bridge_mm" in lim or any("max_bridge_mm" in f.get("limits", {}) for f in ann.features):
             bridged = measure_bridges(part, layer)
@@ -938,12 +977,13 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             supports = bool((getattr(cfg, "print_intent", None) or {}).get("supports", False))
             found, sampled["bridges"] = check_bridges(bridged["bridges"], lim, qs, ann, pose, tol, supports)
             pairs += found
-        if "max_overhang_deg" in lim:
-            steepest = min([lim["max_overhang_deg"][0]] + [f["limits"]["max_overhang_deg"] for f in ann.features
-                                                          if "max_overhang_deg" in f.get("limits", {})])
+        angles = ([lim["max_overhang_deg"][0]] if "max_overhang_deg" in lim else []) + \
+            [f["limits"]["max_overhang_deg"] for f in ann.features if "max_overhang_deg" in f.get("limits", {})]
+        if angles:
+            steepest = min(angles)
             pairs += check_overhang(measure_overhang(part, steepest, layer, exclude), lim, qs, ann, pose, tol)
         else:
-            not_measured["max_overhang"] = "no overhang limit for this process (resin prints on supports)"
+            not_measured.setdefault("max_overhang", "no overhang limit for this process (resin prints on supports)")
         kept, suppressed = _apply_suppressions(pairs, ann, tol)
     if mesh is None:
         kept, suppressed = [], []

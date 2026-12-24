@@ -132,12 +132,14 @@ def parse(text: str) -> GCodeModel:
     retract_len = 0.0                          # firmware retraction length when declared by the file (G10/G11)
     unknown: Dict[str, int] = {}
     feed = 0.0                                 # modal feedrate, mm/min
+    parking = 0.0                              # seconds since the layer's last extrusion
     m73_marks: List[Tuple[int, float]] = []
     has_layer_comments = ";LAYER_CHANGE" in text   # then extrusion before the first one is priming, layer -1
 
     def start_layer(zv: Optional[float], h: Optional[float]) -> None:
-        nonlocal layer_idx, current
+        nonlocal layer_idx, current, parking
         layer_idx += 1
+        parking = 0.0
         layers.append(Layer(layer_idx, zv if zv is not None else z, h))
         current = None
 
@@ -194,7 +196,9 @@ def parse(text: str) -> GCodeModel:
         elif head == "G4":
             words = dict((k, float(v)) for k, v in _WORD.findall(code[2:]))
             if layers:
-                layers[-1].time_est += words.get("P", 0.0) / 1000.0 + words.get("S", 0.0)
+                took = words.get("P", 0.0) / 1000.0 + words.get("S", 0.0)
+                layers[-1].time_est += took
+                parking += took
         elif head == "G92":
             words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
             if "E" in words:
@@ -220,19 +224,19 @@ def parse(text: str) -> GCodeModel:
                 trailing_retraction += de
             if "F" in words:
                 feed = words["F"]
+            moved = (nx, ny) != (x, y)
+            if de > 0 and moved and not has_layer_comments and (not layers or abs(layers[-1].z - nz) > 1e-6):
+                start_layer(nz, None)                         # no layer comments: layers by Z
             if feed > 0 and layers and layer_idx >= 0:
                 if head in ("G2", "G3") and ("I" in words or "J" in words):
                     dist = _arc_length(x, y, nx, ny, words.get("I", 0.0), words.get("J", 0.0), head == "G2")
                 else:
                     dist = math.sqrt((nx - x) ** 2 + (ny - y) ** 2 + (nz - z) ** 2)
-                layers[-1].time_est += (dist or abs(de)) / feed * 60.0
+                took = (dist or abs(de)) / feed * 60.0
+                layers[-1].time_est += took
+                parking = 0.0 if de > 0 else parking + took
             z = nz
-            moved = (nx, ny) != (x, y)
             if de > 0 and moved:
-                if not layers and not has_layer_comments:     # no layer comments: layers by Z
-                    start_layer(z, None)
-                elif layer_idx >= 0 and not features_known and abs(layers[-1].z - z) > 1e-6 and not pending_layer:
-                    start_layer(z, None)
                 obj_name = objects.get(obj_id) if obj_id is not None else None
                 key = (layer_idx, obj_name, feature, width)
                 if current is None or (current.layer, current.object, current.feature, current.width) != key:
@@ -252,6 +256,8 @@ def parse(text: str) -> GCodeModel:
             elif moved:
                 current = None
             x, y = nx, ny
+    if layers:                                       # raising the head at the end is no part of the last layer
+        layers[-1].time_est -= parking
     return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, m73_marks)
 
 
@@ -290,7 +296,7 @@ def summary(model: GCodeModel, filament_diameter: float = DEFAULT_FILAMENT_DIAME
     return {
         "schema": "maceff_agentcad.gcode.summary/1",
         "layers": len(model.layers),
-        "top_z": model.layers[-1].z if model.layers else None,
+        "top_z": max(L.z for L in model.layers) if model.layers else None,      # one part after another ends on a low one
         "filament_used": amounts(model.filament_used),
         "features_known": model.features_known,
         "unknown_features": model.unknown_features,
