@@ -104,3 +104,12 @@ def test_find_walks_up_from_a_source_to_the_nearest_declaration(tmp_path):
     assert mates.find("absent", src) is None
     with pytest.raises(mates.MateError, match="declares no"):
         mates.pose_for("absent", src, src)
+
+
+def test_a_mate_above_the_working_folder_is_found_from_a_relative_path(tmp_path, monkeypatch):
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "part.py").write_text("")
+    (tmp_path / "maceff-agentcad.toml").write_text("[mates.pin]\nnominal_mm = 0.2\n")
+    monkeypatch.chdir(tmp_path / "source")
+    from pathlib import Path
+    assert mates.find("pin", Path("part.py"))[0].nominal_mm == 0.2

@@ -216,3 +216,19 @@ def test_a_program_that_exits_does_not_end_the_probe_in_silence(tmp_path, progra
     p.write_text(program)
     with pytest.raises(RuntimeError, match="ended itself"):
         probe.load_shape(p)
+
+
+def test_two_programs_in_one_process_read_the_files_beside_them(tmp_path, monkeypatch):
+    """The engine runs a program in its own folder; so does a probe, and part B does not get part A's module."""
+    from maceff_agentcad import probe
+    monkeypatch.chdir(tmp_path)
+    volumes = []
+    for name, width in (("a", 4), ("b", 9)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "dims.py").write_text(f"WIDTH = {width}\n")
+        (folder / "depth.txt").write_text("2")
+        (folder / "part.py").write_text("from build123d import *\nfrom dims import WIDTH\n"
+                                        "def build(h=1):\n    return Box(WIDTH, float(open('depth.txt').read()), h)\n")
+        volumes.append(probe.load_shape(Path(name) / "part.py").volume)
+    assert volumes == pytest.approx([8.0, 18.0])

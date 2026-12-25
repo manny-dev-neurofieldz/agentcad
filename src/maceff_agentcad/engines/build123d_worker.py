@@ -24,6 +24,7 @@ output_path, facet_count and metadata (measured facts about the shape).
 """
 
 import ast
+import contextlib
 import json
 import math
 import os
@@ -155,6 +156,35 @@ def _ended(e: SystemExit) -> RuntimeError:
     return RuntimeError(f"the program ended itself: sys.exit({'' if e.code is None else repr(e.code)})")
 
 
+_RUNNING_IN: List[str] = []
+
+
+@contextlib.contextmanager
+def in_source_folder(source_path: str):
+    """Run in the source's folder, as the worker process does, whoever runs the program: a file it opens and a
+    module it imports are the ones beside it. Those modules are forgotten afterwards, so that a second program
+    in this process (the other part of a fit) imports its own ``dims.py`` and not the first one's."""
+    folder = os.path.dirname(os.path.realpath(source_path))
+    if folder in _RUNNING_IN:                     # already there: build() keeps the modules the program imported
+        yield
+        return
+    cwd, known = os.getcwd(), set(sys.modules)
+    os.chdir(folder)
+    sys.path.insert(0, folder)
+    _RUNNING_IN.append(folder)
+    try:
+        yield
+    finally:
+        os.chdir(cwd)
+        _RUNNING_IN.remove(folder)
+        if folder in sys.path:
+            sys.path.remove(folder)
+        for name in set(sys.modules) - known:
+            path = getattr(sys.modules[name], "__file__", None)
+            if path and os.path.realpath(path).startswith(folder + os.sep) and "site-packages" not in path:
+                del sys.modules[name]
+
+
 def _execute(source_path: str) -> Dict[str, Any]:
     """Run a program's module code. Every build starts here, in the worker or in-process (probes, knob
     sweeps, fit), so this is where the annotation registry is cleared: a build declares its own
@@ -163,14 +193,11 @@ def _execute(source_path: str) -> Dict[str, Any]:
     annotate.reset()
     code = open(source_path).read()
     namespace: Dict[str, Any] = {"__name__": "__maceff_agentcad_source__", "__file__": os.path.abspath(source_path)}
-    cwd = os.getcwd()
-    os.chdir(os.path.dirname(os.path.abspath(source_path)) or ".")
-    try:
-        exec(compile(code, source_path, "exec"), namespace)
-    except SystemExit as e:
-        raise _ended(e) from e
-    finally:
-        os.chdir(cwd)
+    with in_source_folder(source_path):
+        try:
+            exec(compile(code, source_path, "exec"), namespace)
+        except SystemExit as e:
+            raise _ended(e) from e
     return namespace
 
 
@@ -519,8 +546,9 @@ def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
     t0 = time.monotonic()
     b3d = _bootstrap()
     from maceff_agentcad import annotate
-    namespace = _execute(job["source_path"])
-    shape = _harvest(b3d, namespace, job.get("defines") or {}, out["warnings"])
+    with in_source_folder(job["source_path"]):
+        namespace = _execute(job["source_path"])
+        shape = _harvest(b3d, namespace, job.get("defines") or {}, out["warnings"])
     out["metadata"] = _measure(b3d, shape, float(job.get("short_edge_mm") or 0.25))
     notes = annotate.records()
     if notes:

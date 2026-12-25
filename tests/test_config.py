@@ -162,3 +162,12 @@ def test_a_broken_user_config_falls_back_with_a_warning(tmp_path, monkeypatch, c
     (tmp_path / "maceff-agentcad" / "config.toml").write_text("designs_dir = [\n")
     assert default_designs_dir() == OutputConfig().designs_dir
     assert "config.toml" in capsys.readouterr().err
+
+
+def test_the_project_above_the_working_folder_is_found_from_a_relative_path(tmp_path, monkeypatch):
+    """`cd project/source; maceff_agentcad render part.py` reads the project's engine and settings."""
+    (tmp_path / "source").mkdir()
+    (tmp_path / "maceff-agentcad.toml").write_text('[project]\nname = "p"\nengine = "build123d"\n')
+    monkeypatch.chdir(tmp_path / "source")
+    found = ProjectConfig.discover(Path("part.py").parent)
+    assert found is not None and found.engine == "build123d"
