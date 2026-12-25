@@ -333,3 +333,53 @@ def test_a_full_circle_counts():
     model = parse("M83\nG1 Z0.2 F600\nG1 X10 Y0 E1\nG2 X10 Y0 I-5 J0 E3")
     assert sum(p.filament for p in model.paths) == pytest.approx(4)
     assert model.paths[0].length == pytest.approx(10 + 10 * math.pi, rel=0.01)
+
+
+def test_a_mesh_with_triangles_facing_both_ways_is_refused(tmp_path):
+    import struct
+    from maceff_agentcad.fit import MeshPart
+    path = _stl(tmp_path, "cube", box(10, 10, 10))
+    data = bytearray(path.read_bytes())
+    MeshPart.load(path)
+    one, two = (slice(84 + 12 + k * 12, 84 + 24 + k * 12) for k in (0, 1))          # the first facet, turned round
+    data[one], data[two] = data[two], data[one]
+    assert struct.unpack_from("<I", data, 80)[0] == 12
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="face the wrong way"):
+        MeshPart.load(path)
+
+
+def _bodies(path, *cubes):
+    """A binary STL of cubes: (centre, half size, inside out)."""
+    import struct
+    import numpy as np
+    corners = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=float)
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    rows = b""
+    for centre, half, turned in cubes:
+        v = corners * half + np.array(centre)
+        for a, b, c, d in faces:
+            for tri in ((a, b, c), (a, c, d)):
+                rows += struct.pack("<12fH", 0, 0, 0, *v[list(tri[::-1] if turned else tri)].reshape(-1), 0)
+    path.write_bytes(b"\0" * 80 + struct.pack("<I", 12 * len(cubes)) + rows)
+    return path
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["as drawn", "every triangle turned"])
+def test_a_body_that_is_inside_out_among_others_is_refused(tmp_path, turned):
+    from maceff_agentcad.fit import MeshPart, estimate_interference
+    block = MeshPart.load(_bodies(tmp_path / "block.stl", ((0, 0, 0), 20, False)))
+
+    def part(*cubes):
+        return _bodies(tmp_path / "part.stl", *((c, h, t != turned) for c, h, t in cubes))
+    for cubes, volume in (([((-8, 0, 0), 5, False), ((8, 0, 0), 5, False)], 2000),
+                          ([((0, 0, 0), 8, False), ((0, 0, 0), 4, True)], 16 ** 3 - 8 ** 3),                     # a cavity
+                          ([((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 3, False)], 18 ** 3 - 12 ** 3 + 6 ** 3)):
+        assert estimate_interference(block, MeshPart.load(part(*cubes)))["mm3"] == pytest.approx(volume, rel=0.02)
+    MeshPart.load(part(((-4, 0, 0), 5, False), ((4, 0, 0), 5, False), ((0, 0, 0), 3, True)))                      # across two
+    MeshPart.load(part(((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 4, False), ((0, 0, 0), 2, True)))  # hollow in hollow
+    for cubes in ([((-8, 0, 0), 6, False), ((8, 0, 0), 5, True)],                                                 # beside it
+                  [((0, 0, 0), 8, False), ((7, 0, 0), 3, True)],                                                  # half in it
+                  [((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 3, True)]):                           # in its hollow
+        with pytest.raises(ValueError, match="1 of its separate bodies"):
+            MeshPart.load(part(*cubes))

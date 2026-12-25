@@ -108,12 +108,15 @@ class MeshPart:
 
 def _require_closed(mesh) -> None:
     """Refuse a mesh that is not a closed surface: interference by containment is meaningless on it.
-    Names how many edges belong to one triangle (open) or to more than two (non-manifold), and where."""
+    Names how many edges belong to one triangle (open) or to more than two (non-manifold), and where. One whose
+    triangles don't all face the same way is refused too: its columns would read as empty."""
     import numpy as np
     pts, tris = mesh.welded()
     e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
     keys, counts = np.unique(e[:, 0].astype(np.int64) * len(pts) + e[:, 1], return_counts=True)
     open_, many = keys[counts == 1], keys[counts > 2]
+    way = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]).astype(np.int64)
+    same = np.unique(way[:, 0] * len(pts) + way[:, 1], return_counts=True)[1] > 1
     if len(open_) or len(many):
         bits = []
         if len(open_):
@@ -125,6 +128,76 @@ def _require_closed(mesh) -> None:
         raise ValueError(f"{mesh.path}: the mesh is not a closed surface: {'; '.join(bits)}. fit estimates interference "
                          f"by testing points for containment, which needs a closed mesh; repair the mesh or export a "
                          f"STEP from the source")
+    if same.any():
+        raise ValueError(f"{mesh.path}: some triangles face the wrong way ({int(same.sum())} edge(s) run the same way in both "
+                         f"triangles that share them), so inside and outside can't be told; repair the mesh or export a STEP "
+                         f"from the source")
+    inverted = _inside_out_bodies(pts, tris)
+    if inverted:
+        x, y, z = inverted[0]
+        raise ValueError(f"{mesh.path}: {len(inverted)} of its separate bodies face(s) the other way than the rest, the first "
+                         f"around ({x:.4g}, {y:.4g}, {z:.4g}), and would be counted as empty space; repair the mesh or export a "
+                         f"STEP from the source")
+
+
+def _winding(point, tri, lo, hi) -> int:
+    """How often the closed surfaces of ``tri`` (N, 3, 3; boxes ``lo``, ``hi``) go round a point, with their sign: the
+    triangles straight above it, facing up less facing down. A point above an edge is given to one side of it only."""
+    import numpy as np
+    x, y, z = point
+    T = tri[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y) & (hi[:, 2] > z)]
+    inside = np.zeros(len(T), dtype=bool)
+    for k in range(3):
+        (ax, ay), (bx, by) = T[:, k, :2].T, T[:, (k + 1) % 3, :2].T
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) * (bx - ax) / (by - ay))
+    T = T[inside]
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    T, n = T[n[:, 2] != 0], n[n[:, 2] != 0]
+    above = T[:, 0, 2] - ((x - T[:, 0, 0]) * n[:, 0] + (y - T[:, 0, 1]) * n[:, 1]) / n[:, 2] > z
+    return int(np.sign(n[above, 2]).sum())
+
+
+def _inside_out_bodies(pts, tris) -> List[Any]:
+    """The centres of separate bodies that face against the mesh as a whole and aren't the wall of a cavity.
+    A cavity's wall does face the other way, and lies inside bodies that face the right one."""
+    import numpy as np
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+    except ImportError as e:
+        print(f"maceff_agentcad fit: whether a separate body is inside out needs scipy ({e}); not checked", file=sys.stderr)
+        return []
+    n = len(pts)
+    ends = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]]])
+    label = connected_components(coo_matrix((np.ones(len(ends), dtype=np.int8), (ends[:, 0], ends[:, 1])), shape=(n, n)),
+                                 directed=False)[1][tris[:, 0]]
+    names, label = np.unique(label, return_inverse=True)
+    if len(names) < 2:
+        return []
+    order = np.argsort(label, kind="stable")
+    starts = np.searchsorted(label[order], np.arange(len(names) + 1))
+    tri = pts[tris[order]]
+    rel = tri - (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+    volume = np.add.reduceat(np.einsum("ij,ij->i", rel[:, 0], np.cross(rel[:, 1], rel[:, 2])), starts[:-1]) / 6.0
+    lo, hi = (f.reduceat(g(tri, axis=1), starts[:-1], axis=0) for f, g in ((np.minimum, np.min), (np.maximum, np.max)))
+    sign = -1.0 if volume.sum() < 0 else 1.0
+    small = 1e-9 * np.abs(volume).max()                      # a body without a volume faces no way
+    against = np.flatnonzero(volume * sign < -small)
+    looks = int(np.clip(3e8 / max(len(tri) * len(against), 1), 1, 24))        # points per body; fewer on a mesh with very many
+    box_lo, box_hi = tri.min(axis=1), tri.max(axis=1)
+    found = []
+    for i in against:
+        mine = slice(starts[i], starts[i + 1])
+        some = tri[mine][np.linspace(0, starts[i + 1] - starts[i] - 1, looks).astype(int)]
+        n = np.cross(some[:, 1] - some[:, 0], some[:, 2] - some[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+        # a point of each triangle, a little inside the body: a cavity may touch the wall around it
+        points = np.einsum("tij,i->tj", some, (0.23, 0.36, 0.41)) + sign * 1e-4 * np.linalg.norm(hi[i] - lo[i]) * n
+        # what the others, hollows with their sign, make of the place: material once or more, or the body isn't a cavity
+        if any(sign * (_winding(q, tri, box_lo, box_hi) - _winding(q, tri[mine], box_lo[mine], box_hi[mine])) < 1 for q in points):
+            found.append((lo[i] + hi[i]) / 2.0)
+    return found
 
 
 def load_part(source: Path, defines=None, require_closed: bool = True):
