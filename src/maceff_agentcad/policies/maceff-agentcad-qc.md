@@ -107,7 +107,7 @@ A floor is found across the layers, which the in-layer width cannot do: each lay
 
 ### 1.2 A Mesh That Is Not All of the Part
 
-QC measures the exported mesh, so a wall that is not in the mesh is a wall no other rule can find thin. VoxelCAD compares its mesh with its voxels, and each loss it reports about the export QC reads (`maceff-agentcad-engines`, section 5) is a `mesh_complete` finding with the place and the setting to change. It is a warning; `[qc] severity = { mesh_complete = "error" }` makes the gate hold such a part, and `suppress("mesh_complete", why=...)` in the program accepts it. `maceff_agentcad stage` repeats the ones not accepted. No finding is not proof: an engine that makes no such check reports nothing, and the check has limits of its own.
+QC measures the exported mesh, so a wall that is not in the mesh is a wall no other rule can find thin. VoxelCAD compares its mesh with its voxels, and each loss it reports about the export QC reads (`maceff-agentcad-engines`, section 5) is a `mesh_complete` finding with the place and the setting to change. It is a warning; `[qc] severity = { mesh_complete = "error" }` makes the gate hold such a part, and `suppress("mesh_complete", why=...)` in the program accepts it. `maceff_agentcad stage` repeats the ones not accepted. It takes no `box`, since the finding is about the whole mesh. No finding is not proof, since the check has limits of its own. Where the installed VoxelCAD makes no such check, the report lists `mesh_complete` as not measured. The other engines' meshes follow the part's own faces, not a grid, and have no such entry.
 
 ## 2 Limits and Their Layers
 

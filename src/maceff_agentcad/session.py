@@ -517,7 +517,8 @@ class DesignSession:
                                        resolution_mm=(mesh_md or {}).get("resolution_mm"),
                                        grid=qcmod.mesh_facts(mesh_md),
                                        no_mesh_reason=NOT_JUDGED if mesh_md is None else None,
-                                       build_warnings=(mesh_md or {}).get("build_warnings"))
+                                       build_warnings=(mesh_md or {}).get("build_warnings"),
+                                       mesh_checked=bool((mesh_md or {}).get("mesh_checked")))
             if self.project.variants:
                 newest = self.project.variants[0]
                 # the tray's word on the mesh gives way to QC's: the same check, on the mesh that was written

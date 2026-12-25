@@ -664,7 +664,8 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
 
 
 #: the keys of an export's metadata that say how the mesh it wrote was made and where it sits
-EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset", "resolution_mm_error", "build_warnings")
+EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset", "resolution_mm_error", "build_warnings",
+                    "mesh_checked")
 
 
 def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -952,7 +953,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
         annotations: Optional[Sequence[Dict[str, Any]]] = None, origin_of: Optional[Dict[str, str]] = None,
         resolution_mm: Optional[float] = None, grid: Optional[Mapping[str, Any]] = None,
         no_mesh_reason: Optional[str] = None,
-        build_warnings: Optional[Sequence[Mapping[str, Any]]] = None) -> Dict[str, Any]:
+        build_warnings: Optional[Sequence[Mapping[str, Any]]] = None, mesh_checked: bool = False) -> Dict[str, Any]:
     """Judge one part's mesh (an STL): the printer, every limit with its layer, the findings, what
     each measurement sampled, and the rules not measured (with why). ``annotations`` are the records
     the part's program made (``maceff_agentcad.annotate``, or an OpenSCAD program's echo lines); ``origin_of``
@@ -968,7 +969,9 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     the words, and the ``offset`` that puts a mesh written from the grid's corner back in the program's
     frame, where its feature boxes are. ``no_mesh_reason`` replaces "no mesh of the part to measure" in
     the rules not measured, when ``stl`` is None because the mesh's facts are unknown. ``build_warnings``
-    is the metadata key of that name from the export that wrote the mesh (``check_mesh_complete``)."""
+    is the metadata key of that name from the export that wrote the mesh (``check_mesh_complete``), and
+    ``mesh_checked`` says that the engine compared that mesh with the part. Where it didn't, a mesh read off
+    a grid (one with a ``resolution_mm``) has ``mesh_complete`` among the rules not measured."""
     res = None
     if resolution_mm is not None:
         try:
@@ -1009,6 +1012,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
                                              qs.severity.get("build_volume", RULES["build_volume"])), None, None))
         if qs.severity.get("mesh_complete", RULES["mesh_complete"]) == "off":
             not_measured["mesh_complete"] = "turned off in [qc] severity"
+        elif res is not None and not mesh_checked:
+            not_measured["mesh_complete"] = "the engine that made this mesh didn't compare it with the part"
         pairs += [(f, None, None) for f in check_mesh_complete(build_warnings, qs)]
         in_force = limits_in_force(lim, ann)
         rules, noise, unreadable = WALL_RULES, 0.0, {}

@@ -79,7 +79,7 @@ def cmd_qc(args):
                            origin_of={str(it.source_path): it.origin} if it.origin else None,
                            resolution_mm=mesh_md.get("resolution_mm"), grid=qcmod.mesh_facts(mesh_md),
                            no_mesh_reason=NOT_JUDGED if unjudged and stl is None else None,
-                           build_warnings=mesh_md.get("build_warnings"))
+                           build_warnings=mesh_md.get("build_warnings"), mesh_checked=bool(mesh_md.get("mesh_checked")))
     except (KeyError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2

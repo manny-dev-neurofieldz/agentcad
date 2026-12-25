@@ -132,6 +132,9 @@ def _suppress(where: Mapping[str, Any], registry: List[Dict[str, Any]], rule: st
         raise ValueError(f"suppress: unknown rule {rule!r} (rules: {', '.join(RULES)})")
     if not isinstance(why, str) or not why.strip():
         raise ValueError(f"suppress {rule!r}: a suppression needs its reason (why=...)")
+    if rule == "mesh_complete" and box is not None:
+        raise ValueError("suppress 'mesh_complete': the finding is about the whole mesh and has no place for a box to hold; "
+                         "leave box out")
     registry.append(dict(where, type="suppress", rule=rule, why=why.strip(),
                          box=_box(box, f"suppress {rule!r}") if box is not None else None))
 

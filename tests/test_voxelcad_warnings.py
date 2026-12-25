@@ -176,3 +176,32 @@ def test_a_mesh_with_nothing_missing_has_no_such_finding(tmp_path, capsys):
     assert "Warning" not in err
     _, out, _ = _run(capsys, "qc", str(proj), "--json")
     assert not [f for f in json.loads(out)["findings"] if f["rule"] == "mesh_complete"]
+
+
+def test_the_report_says_when_nobody_compared_the_mesh(tmp_path, capsys):
+    """Without the check a lost wall leaves no finding, and the report read as if the mesh had been found whole."""
+    proj, _, _ = _iterated(tmp_path, capsys, FIN)
+    not_measured = json.loads(_run(capsys, "qc", str(proj), "--json")[1])["not_measured"]
+    assert ("mesh_complete" in not_measured) is not _checks_its_mesh()
+    _run(capsys, "session", "finalize", str(proj))                    # and from the record of the finalize export
+    not_measured = json.loads(_run(capsys, "qc", str(proj), "--json")[1])["not_measured"]
+    assert ("mesh_complete" in not_measured) is not _checks_its_mesh()
+
+
+@pytest.mark.parametrize("resolution, checked, listed", [(0.2, False, True), (0.2, True, False), (None, False, False)])
+def test_an_unchecked_mesh_is_listed_only_where_it_was_read_off_a_grid(tmp_path, resolution, checked, listed):
+    from maceff_agentcad import qc
+    from maceff_agentcad.config import find_project
+    proj, _ = _project(tmp_path, FIN)
+    cfg = find_project(proj)
+    stl = tmp_path / "cube.stl"
+    build123d = pytest.importorskip("build123d")
+    build123d.export_stl(build123d.Box(10, 10, 10), str(stl))
+    report = qc.run(cfg, stl, qc.settings(cfg), resolution_mm=resolution, mesh_checked=checked)
+    assert ("mesh_complete" in report["not_measured"]) is listed
+
+
+def test_accepting_a_lost_wall_takes_no_box():
+    from maceff_agentcad import annotate
+    with pytest.raises(ValueError, match="leave box out"):
+        annotate.suppress("mesh_complete", why="a marker", box=(0, 0, 0, 1, 1, 1))

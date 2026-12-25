@@ -361,6 +361,8 @@ def _export(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["output_path"] = path
         out["facet_count"] = _stl_facets(path)
         out["metadata"]["surface"] = _surface_record(job, model, triangles=out["facet_count"], seconds=round(time.time() - t0, 3))
+        # a VoxelCAD that has the warning compares every mesh it exports with the voxels
+        out["metadata"]["mesh_checked"] = hasattr(sys.modules.get("voxelcad"), "ThinWallWarning")
     else:
         out["errors"].append("VoxelCAD produced no STL file")
 

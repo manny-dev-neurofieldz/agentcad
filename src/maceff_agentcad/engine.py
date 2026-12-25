@@ -63,12 +63,15 @@ Defines = Optional[Mapping[str, str]]
 #:                         ("mesh": the exported mesh is not all of the part; "build": anything else)
 #:                         and hint (where the project follows the advice). ``warning_text`` is a
 #:                         record's sentence. The tray lists all of them, QC those about the mesh
+#:   mesh_checked          true where the engine compared the mesh it wrote with the part, so that no record
+#:                         about the mesh means none was found missing
 METADATA_KEYS = frozenset({
     "bbox_min", "bbox_size", "bbox", "volume", "area", "center_of_mass", "counts",
     "is_valid", "face_census", "short_edges", "min_edge_mm", "expected_solids",
     "twisted_faces", "twisted_faces_detail",
     "grid_resolution", "voxel_size", "grid_target", "occupied_voxels", "surface",
     "kind", "runtime_s", "facet_count", "qc_annotations", "resolution_mm", "mesh_offset", "build_warnings",
+    "mesh_checked",
     # engine identity lines
     "build123d_version", "openscad_version", "voxelcad_version",
 })
