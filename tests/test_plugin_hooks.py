@@ -58,6 +58,20 @@ def test_after_an_iterate_the_session_is_told_the_last_iterations_warnings_findi
     assert "/x/v3_iso.png, /x/v3_top.png" in text and "before the next iterate" in text
 
 
+@pytest.mark.parametrize("command", [
+    "maceff_agentcad session iterate -D w=3 bracket part.py",
+    "maceff_agentcad session iterate --define w=-3 bracket part.py; echo done",
+    "maceff_agentcad session iterate \\\n  bracket part.py",
+    "(maceff_agentcad session iterate bracket part.py) 2>&1 | tail -5",
+    "cd designs\nmaceff_agentcad session iterate bracket part.py",
+])
+def test_an_iterate_is_recognized_however_the_line_is_written(tmp_path, command):
+    """Options before the project, a line continued with a backslash, a subshell: the session heard nothing."""
+    _session(tmp_path / ("designs" if "cd designs" in command else ".") / "bracket", warnings=["2 solids"])
+    out = plugin_hooks.run("post-tool-use", _bash(command, tmp_path))
+    assert out and "tray: 2 solids" in out["hookSpecificOutput"]["additionalContext"]
+
+
 def test_a_long_list_is_cut_with_the_count_left_and_a_clean_iteration_says_so(tmp_path):
     _session(tmp_path / "many", warnings=[f"warning {i}" for i in range(11)])
     text = plugin_hooks.run("post-tool-use", _bash("cd x && maceff_agentcad session iterate many p.py", tmp_path))[
