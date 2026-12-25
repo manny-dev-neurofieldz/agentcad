@@ -330,3 +330,17 @@ def test_a_full_circle_counts():
     model = parse("M83\nG1 Z0.2 F600\nG1 X10 Y0 E1\nG2 X10 Y0 I-5 J0 E3")
     assert sum(p.filament for p in model.paths) == pytest.approx(4)
     assert model.paths[0].length == pytest.approx(10 + 10 * math.pi, rel=0.01)
+
+
+def test_a_mesh_with_triangles_facing_both_ways_is_refused(tmp_path):
+    import struct
+    from maceff_agentcad.fit import MeshPart
+    path = _stl(tmp_path, "cube", box(10, 10, 10))
+    data = bytearray(path.read_bytes())
+    MeshPart.load(path)
+    one, two = (slice(84 + 12 + k * 12, 84 + 24 + k * 12) for k in (0, 1))          # the first facet, turned round
+    data[one], data[two] = data[two], data[one]
+    assert struct.unpack_from("<I", data, 80)[0] == 12
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="face the wrong way"):
+        MeshPart.load(path)
