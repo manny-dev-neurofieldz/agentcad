@@ -275,3 +275,25 @@ def test_an_advisory_that_fails_is_said_on_stderr_and_keeps_the_files_and_the_ex
     rc, out, err = stage(capsys, asm, base, tmp_path / "s")
     assert rc == 0 and (tmp_path / "s" / "asm.3mf").is_file()
     assert "staged asm" in out and "warning check failed: bad instances_count" in err
+
+
+def test_a_parts_own_settings_the_plate_does_not_carry_are_named(tmp_path, monkeypatch, capsys, base):
+    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None), ("lug", 0, None)])
+    toml = asm / "maceff-agentcad.toml"
+    toml.write_text(toml.read_text() + "[print]\nlayer_height = 0.2\n")
+    toml = asm / "parts" / "arm" / "maceff-agentcad.toml"
+    toml.write_text(toml.read_text() + "[print]\nlayer_height = 0.2\ninfill_percent = 60\n[slice]\nperimeters = 5\n")
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0, err
+    (note,) = [ln for ln in out.splitlines() if "settings of its own" in ln]
+    assert "arm states" in note and "[print] infill_percent = 60" in note and "[slice] perimeters" in note
+    assert "layer_height" not in note                        # the assembly says the same
+
+
+def test_gcode_of_an_earlier_project_beside_a_new_one_is_named(tmp_path, monkeypatch, capsys, base):
+    asm = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0 and "before this stage" not in out, err
+    (tmp_path / "s" / "asm.gcode").write_text("G1 X1\n")
+    rc, out, err = stage(capsys, asm, base, tmp_path / "s")
+    assert rc == 0 and "asm.gcode was there before this stage" in out, err
