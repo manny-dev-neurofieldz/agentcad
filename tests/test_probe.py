@@ -206,3 +206,13 @@ def test_probe_draft_flags_an_undercut_and_does_not_judge_faces_along_the_pull(t
     # the pocket floor and the block's top and bottom are perpendicular to the pull: counted, never given a draft
     perp = [r for r in res["faces"] if r["class"] == "perpendicular"]
     assert len(perp) == 3 and all("min_deg" not in r for r in perp)
+
+
+@pytest.mark.parametrize("program", ["from build123d import *\nimport sys\npart = Box(5, 5, 5)\nsys.exit(0)\n",
+                                     "from build123d import *\nimport sys\ndef build(w=5):\n    sys.exit()\n"])
+def test_a_program_that_exits_does_not_end_the_probe_in_silence(tmp_path, program):
+    from maceff_agentcad import probe
+    p = tmp_path / "ends.py"
+    p.write_text(program)
+    with pytest.raises(RuntimeError, match="ended itself"):
+        probe.load_shape(p)

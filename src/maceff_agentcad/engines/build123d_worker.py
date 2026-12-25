@@ -95,7 +95,10 @@ def _harvest(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: 
     build = namespace.get("build")
     if callable(build):
         params = coerce_defines(defines, build)
-        produced = build(**params)
+        try:
+            produced = build(**params)
+        except SystemExit as e:
+            raise _ended(e) from e
         shape = _unwrap(b3d, produced)
         if shape is None:
             raise TypeError(f"build() returned {type(produced).__name__}, not a build123d shape or builder")
@@ -147,6 +150,11 @@ def _rank(shape):
     return (0, 0.0)
 
 
+def _ended(e: SystemExit) -> RuntimeError:
+    """A program's own sys.exit() as an error: let through, it would end the command that runs it, in silence."""
+    return RuntimeError(f"the program ended itself: sys.exit({'' if e.code is None else repr(e.code)})")
+
+
 def _execute(source_path: str) -> Dict[str, Any]:
     """Run a program's module code. Every build starts here, in the worker or in-process (probes, knob
     sweeps, fit), so this is where the annotation registry is cleared: a build declares its own
@@ -159,6 +167,8 @@ def _execute(source_path: str) -> Dict[str, Any]:
     os.chdir(os.path.dirname(os.path.abspath(source_path)) or ".")
     try:
         exec(compile(code, source_path, "exec"), namespace)
+    except SystemExit as e:
+        raise _ended(e) from e
     finally:
         os.chdir(cwd)
     return namespace

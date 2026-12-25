@@ -460,7 +460,8 @@ def cmd_session_iterate(args):
             print(f"    {view}: {path}")
         if it.report:
             from maceff_agentcad.report import render_lines
-            print(f"  Report v{it.number}" + (f" vs v{it.number - 1}" if it.number > 1 else "") + ":")
+            before = session.compared_with(it.number)
+            print(f"  Report v{it.number}" + (f" vs v{before.number}" if before else "") + ":")
             for line in render_lines(it.report, indent="    "):
                 print(line, file=sys.stderr if line.lstrip().startswith("warning:") else sys.stdout)
     else:
@@ -622,7 +623,8 @@ def cmd_session_finalize(args):
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
     if session.exports_unwritten:
-        print(f"  {session.exports_unwritten} export(s) could not be written; any old file stays",
+        print(f"  {session.exports_unwritten} export(s) could not be written; an old file of the same program stays, "
+              "another program's is renamed *.stl.old",
               file=sys.stderr)
     if session.qc_report is not None:
         if session.qc_report.get("not_judged"):

@@ -113,7 +113,7 @@ After every iterate, before the next: read the tray and look at every render. An
 
 ### 2.1 The Tray
 
-The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration: volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time.
+The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration (the last one that was measured: an iteration that did not build is passed over, and the heading names the one compared with): volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time.
 
 Its warnings each name a defect a render does not show:
 

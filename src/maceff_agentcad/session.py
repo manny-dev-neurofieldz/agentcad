@@ -34,7 +34,7 @@ from maceff_agentcad.config import OutputConfig, ProjectConfig
 from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
-from maceff_agentcad.report import Report, feature_effect, rejudge
+from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
               "written again), so where the mesh sits is not known")
@@ -241,7 +241,7 @@ class DesignSession:
             else:
                 metadata["measure_error"] = "; ".join(measured.errors) or "STL export for measurement failed"
 
-        previous = self.current
+        previous = self.compared_with(n)
         digest = source_hash(source_code)
         report = feature_effect(
             previous.metadata if previous else None, metadata,
@@ -263,6 +263,11 @@ class DesignSession:
         )
         self.iterations.append(iteration)
         return iteration
+
+    def compared_with(self, number: int) -> Optional[Iteration]:
+        """The iteration that iteration ``number`` is compared with: the last measured one before it."""
+        rec = compared_with([{"metadata": it.metadata, "it": it} for it in self.iterations if it.number < number])
+        return rec["it"] if rec else None
 
     def reopen(self) -> None:
         """Continue a finalized session: numbering carries on, nothing is reset."""
@@ -318,8 +323,11 @@ class DesignSession:
             if Path(img).exists():
                 shutil.copy2(img, dest / "renders" / f"{stem}_{view}.png")
         exported = []
+        written = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
         for candidate in list(self.project.exports_dir.glob(f"{stem}.*")) + list(self._work_dir.glob(f"{stem}.*")):
             if candidate.suffix.lower() in (".stl", ".step", ".3mf", ".svg", ".off", ".amf"):
+                if candidate.stat().st_mtime < written:       # an earlier session's file of the same number
+                    continue
                 target = dest / "exports" / candidate.name
                 if not target.exists():
                     shutil.copy2(candidate, target)
@@ -494,6 +502,9 @@ class DesignSession:
                 self._attach_part_meshes(variant, it)
             else:
                 self.exports_unwritten += 1
+                if existing.exists() and existing.stat().st_mtime < src_mtime:
+                    # another program's mesh (an earlier session's): it must not pass for this iteration's
+                    existing.replace(existing.with_name(existing.name + ".old"))
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",
                           file=sys.stderr)

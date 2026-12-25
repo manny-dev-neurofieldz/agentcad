@@ -344,3 +344,61 @@ def test_the_tray_findings_show_on_the_variant_page(session):
     html = session.finalize().read_text()
     assert 'class="finding finding-warning"' in html and "solids 3 != expected 1" in html
     assert "Tray: no warnings" in html                  # the clean iteration says so rather than showing nothing
+
+
+# --- iterations that did not build, and files of another session ---
+
+class BreakableEngine(FakeEngine):
+    """A source that says ``broken`` renders nothing and exports nothing; an STL holds its source."""
+
+    def render(self, source_path, output_dir, views=None, image_size=1024, defines=None):
+        if "broken" in Path(source_path).read_text():
+            return RenderResult(images={}, success=False, errors=["syntax error"])
+        return super().render(source_path, output_dir, views, image_size, defines)
+
+    def export(self, source_path, output_path, fmt="stl", defines=None):
+        text = Path(source_path).read_text()
+        if "broken" in text:
+            return ExportResult(format=fmt, success=False, errors=["syntax error"])
+        Path(output_path).write_text(text)
+        return ExportResult(output_path=Path(output_path), format=fmt, metadata=self._measure(source_path))
+
+
+def test_an_iteration_after_a_failed_one_is_compared_with_the_last_that_built(config):
+    s = DesignSession("widget", BreakableEngine(), config=config)
+    s.iterate("volume = 10\n")
+    failed = s.iterate("broken\n")
+    third = s.iterate("volume = 12\n")
+    fourth = s.iterate("volume = 12\n# nothing\n")
+    s.rejudge()                                           # what a loaded session says is the same
+    assert not any("nothing measurable" in w for w in failed.report.warnings + third.report.warnings)
+    assert third.report.deltas["volume"] == 2.0 and s.compared_with(3).number == 1
+    assert any("nothing measurable" in w for w in fourth.report.warnings)
+
+
+def _second_session(config, *sources):
+    """A finished session whose export is a day old, then a new one of the same project."""
+    import os, time
+    first = DesignSession("widget", BreakableEngine(), config=config)
+    first.iterate("volume = 99\n")
+    first.finalize()
+    first.save_state()
+    old = first.project.exports_dir / "widget_v1.stl"
+    os.utime(old, (time.time() - 86400,) * 2)
+    DesignSession.archive_previous("widget", config=config)
+    s = DesignSession("widget", BreakableEngine(), config=config)
+    for text in sources:
+        s.iterate(text)
+    return s
+
+
+def test_a_tag_never_takes_an_earlier_sessions_mesh(config):
+    s = _second_session(config, "volume = 10\n")
+    assert (s.tag("r1") / "exports" / "widget_v1.stl").read_text() == "volume = 10\n"
+
+
+def test_an_export_that_fails_leaves_no_mesh_of_an_earlier_session_in_its_place(config):
+    s = _second_session(config, "broken\n")
+    s.finalize()
+    assert not (s.project.exports_dir / "widget_v1.stl").exists()
+    assert (s.project.exports_dir / "widget_v1.stl.old").read_text() == "volume = 99\n"
