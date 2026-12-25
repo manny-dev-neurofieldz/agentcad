@@ -19,6 +19,7 @@ block a plain G-code export carries, or the configuration a PrusaSlicer 3MF proj
 values, where the intent was declared, why it matters, and the usual fix.
 """
 
+import math
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -180,11 +181,34 @@ def load_intent(path: Union[str, Path]) -> Dict[str, Any]:
     return intent_for(path)[0]
 
 
-def _num(v: Any) -> Optional[float]:
-    try:
-        return float(str(v).strip().rstrip("%").split(",")[0])
-    except ValueError:
-        return None
+def _nums(v: Any) -> Optional[List[Tuple[float, bool]]]:
+    """Every number of a setting (one for each extruder, as a list or joined with commas), each with whether it
+    carries a percent sign; None when any item is no number."""
+    out = []
+    for item in v if isinstance(v, (list, tuple)) else str(v).split(","):
+        text = str(item).strip()
+        try:
+            out.append((float(text.rstrip("%")), text.endswith("%")))
+        except ValueError:
+            return None
+    return out
+
+
+#: Settings that are a share and nothing else, so the percent sign may be left out: those whose unit PrusaSlicer 2.9.6
+#: gives as ``%`` alone (``prusa-slicer --help-fff``). Every other one with a percent sign can be mm or mm/s as well.
+_ALWAYS_PERCENT = frozenset((
+    "fill_density", "filament_purge_multiplier", "filament_retract_before_wipe", "filament_shrinkage_compensation_xy",
+    "filament_shrinkage_compensation_z", "ironing_flowrate", "raft_first_layer_density", "retract_before_wipe",
+    "scarf_seam_start_height", "wipe_tower_extra_flow", "wipe_tower_extra_spacing"))
+
+
+def _same_numbers(key: str, found: List[Tuple[float, bool]], want: List[Tuple[float, bool]]) -> bool:
+    """Item by item; a single value asked for holds for every extruder. 50% isn't 50."""
+    if len(want) == 1:
+        want = want * len(found)
+    return len(found) == len(want) and all(
+        abs(a - b) <= 1e-6 * max(1.0, abs(b)) and (p == q or key in _ALWAYS_PERCENT)
+        for (a, p), (b, q) in zip(found, want))
 
 
 _unescape = slicer_strings.unescape
@@ -213,9 +237,9 @@ def _same(key: str, found: str, want: Any) -> bool:
         return slicer_strings.split_list(str(found)) == list(want)     # a list of strings, item by item
     if isinstance(want, bool):
         want = int(want)
-    a, b = _num(found), _num(want)
-    if a is not None and b is not None:
-        return abs(a - b) <= 1e-6 * max(1.0, abs(b))
+    a, b = _nums(found), _nums(want)
+    if a and b:
+        return _same_numbers(key, a, b)
     if key in slicer_strings.SINGLE_STRINGS:
         return _unescape(str(found).strip()) == str(want).strip()
     return _text(found, written=True) == _text(want)
@@ -249,8 +273,7 @@ def check(config: Dict[str, str], intent: Dict[str, Any], source: str,
             severity = "ok" if _same(key, found, want) else "error"
             fix = "" if severity == "ok" else FIX_DIFFERS
         else:
-            v = _num(found)
-            inside = v is not None and (lo is None or v >= float(lo)) and (hi is None or v <= float(hi))
+            inside = all((lo is None or v >= float(lo)) and (hi is None or v <= float(hi)) for v, _ in _nums(found) or [(math.nan, False)])
             severity, fix = ("ok", "") if inside else ("warning", FIX_DIFFERS)
         where = f"{source} {sources[key]['from']}" if sources and key in sources else source
         findings.append(Finding(key, severity, found, intended, why, where,

@@ -134,7 +134,8 @@ class BGCode:
                 packed = True
             else:
                 raise UnknownCode(f"unknown G-code encoding {enc}", b.offset, b.index)
-        text = "".join(parts)
+        # as a plain file is read; over the whole text, since a letter's bytes may lie in two blocks
+        text = "".join(parts).encode("latin-1").decode("utf-8", errors="replace")
         # spaces are restored once over the whole text: a line may be split across two blocks
         return _respace(text) if packed and decoder.used_no_spaces else text
 
@@ -253,7 +254,10 @@ def decompress(payload: bytes, compression: int, expected_size: int, block: int 
             raise BGCodeError(f"deflate stream is corrupt: {e}", offset, block) from e
     elif compression in (COMPRESSION_HEATSHRINK_11_4, COMPRESSION_HEATSHRINK_12_4):
         window = 11 if compression == COMPRESSION_HEATSHRINK_11_4 else 12
-        out = heatshrink_decompress(payload, window, 4, expected_size)
+        try:
+            out = heatshrink_decompress(payload, window, 4, expected_size)
+        except ValueError as e:
+            raise BGCodeError(f"heatshrink stream is corrupt: {e}", offset, block) from e
     else:
         raise UnknownCode(f"unknown compression {compression}", offset, block)
     if len(out) != expected_size:

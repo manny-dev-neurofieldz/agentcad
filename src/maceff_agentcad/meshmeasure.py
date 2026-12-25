@@ -43,6 +43,21 @@ def _looks_binary(data: bytes) -> bool:
     return len(data) == 84 + 50 * count
 
 
+def _cavities(V, tri, F, label, count: int) -> int:
+    """How many of the connected surfaces are walls of a hollow: wound the other way round than the mesh as a whole,
+    and inside the box of a surface that isn't."""
+    import numpy as np
+    of = label[tri[:, 0]]
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    volume = np.bincount(of, np.einsum("ij,ij->i", a, np.cross(b, c)), minlength=count)
+    corners = np.stack([a, b, c], axis=1)
+    lo, hi = np.full((count, 3), np.inf), np.full((count, 3), -np.inf)
+    np.minimum.at(lo, of, corners.min(axis=1))
+    np.maximum.at(hi, of, corners.max(axis=1))
+    inner = volume * np.sign(volume.sum()) < 0
+    return sum(bool(np.any(~inner & np.all(lo <= lo[k], axis=1) & np.all(hi >= hi[k], axis=1))) for k in np.nonzero(inner)[0])
+
+
 def measure_stl(path: Path) -> Dict[str, Any]:
     """bbox_min, bbox_size, volume, facet_count and counts.solids of an STL file."""
     md: Dict[str, Any] = {}
@@ -82,8 +97,8 @@ def measure_stl(path: Path) -> Dict[str, Any]:
         cols = np.concatenate([tri[:, 1], tri[:, 2], tri[:, 0]])
         n = int(inv.max()) + 1
         graph = coo_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n, n))
-        count, _ = connected_components(graph, directed=False)
-        md["counts"] = {"solids": int(count)}
+        count, label = connected_components(graph, directed=False)
+        md["counts"] = {"solids": int(count) - _cavities(V, tri, F, label, count)}
     except ImportError as e:
         md["counts_error"] = f"scipy unavailable for connectivity: {e}"
     except (ValueError, MemoryError) as e:

@@ -464,11 +464,13 @@ def _pairs(grid, gap):
     np = _deps()[0]
     pad = grid.select(gap["pad"], boundary_only=True)
     n, g = gap["normal"], gap["gap"]
+    if len(pad) == 0:
+        raise SpecError(f"[[gap]] {gap.get('name', '?')}.pad: its region holds no node on the section's outline")
     if gap["stop"] is None:
         return [(int(p), None, n, g) for p in pad]
     stop = grid.select(gap["stop"], boundary_only=True)
     if len(stop) == 0:
-        return []
+        raise SpecError(f"[[gap]] {gap.get('name', '?')}.stop: its region holds no node on the section's outline")
     out = []
     for p in pad:
         tu, tv = grid.X[p] + g * n[0], grid.Y[p] + g * n[1]
@@ -476,22 +478,22 @@ def _pairs(grid, gap):
         j = int(np.argmin(d))
         if d[j] <= 2.5 * grid.h:
             out.append((int(p), int(stop[j]), n, g))
-    if out:
-        # the solve uses the spec's gap: it must be the gap the section has, or a settled result is silently wrong.
-        # The section's gap is the closest approach along the normal between a pad node and a stop node in line
-        # with it, measured without the spec's value (pairing by it would pull the measure toward it).
-        dx = grid.X[stop][None, :] - grid.X[pad][:, None]
-        dy = grid.Y[stop][None, :] - grid.Y[pad][:, None]
-        along = dx * n[0] + dy * n[1]
-        across = np.abs(-dx * n[1] + dy * n[0])
-        inline = (across <= 0.5 * grid.h) & (along > -0.5 * grid.h)
-        if not inline.any():
-            raise SpecError(f"[[gap]] {gap.get('name', '?')}: no stop node lies in line with the pad along the normal")
-        measured = float(along[inline].min())
-        if abs(measured - g) > GAP_TOL * grid.h:
-            raise SpecError(f"[[gap]] {gap.get('name', '?')}.gap: the spec says {g:g} mm, but the pad and the stop are "
-                            f"{measured:.3g} mm apart along the normal in the section (grid {grid.h:g} mm); "
-                            f"give the gap the geometry has, or move the regions")
+    # the solve uses the spec's gap: it must be the gap the section has, or a settled result is silently wrong,
+    # also when it is so far off that no node of the stop was found there.
+    # The section's gap is the closest approach along the normal between a pad node and a stop node in line
+    # with it, measured without the spec's value (pairing by it would pull the measure toward it).
+    dx = grid.X[stop][None, :] - grid.X[pad][:, None]
+    dy = grid.Y[stop][None, :] - grid.Y[pad][:, None]
+    along = dx * n[0] + dy * n[1]
+    across = np.abs(-dx * n[1] + dy * n[0])
+    inline = (across <= 0.5 * grid.h) & (along > -0.5 * grid.h)
+    if not inline.any():
+        raise SpecError(f"[[gap]] {gap.get('name', '?')}: no stop node lies in line with the pad along the normal")
+    measured = float(along[inline].min())
+    if abs(measured - g) > GAP_TOL * grid.h:
+        raise SpecError(f"[[gap]] {gap.get('name', '?')}.gap: the spec says {g:g} mm, but the pad and the stop are "
+                        f"{measured:.3g} mm apart along the normal in the section (grid {grid.h:g} mm); "
+                        f"give the gap the geometry has, or move the regions")
     return out
 
 
@@ -660,9 +662,14 @@ def run(source: Path, spec: Spec, defines=None, only_case: Optional[str] = None,
     else:
         exact = None
     grid = Grid(polys, spec.grid, spec.nu)
-    held = np.unique(np.concatenate([grid.select(r) for r in spec.held]))
-    if len(held) == 0:
-        raise SpecError("[[held]]: the held regions hold no cell of the section")
+    holds = [grid.select(r) for r in spec.held]
+    for i, nodes in enumerate(holds):
+        if len(nodes) == 0:
+            raise SpecError(f"[[held]] {i + 1}: its region holds no cell of the section")
+    held = np.unique(np.concatenate(holds))
+    for name, w in spec.watches.items():
+        if len(grid.select(w["at"])) == 0:
+            raise SpecError(f"[[watch]] {name}: its region holds no cell of the section")
     out: Dict[str, Any] = {"source": str(source), "plane": spec.plane, "offset": spec.offset, "grid_mm": spec.grid,
                            "thickness_mm": spec.thickness, "cells": int(grid.mask.sum()),
                            "area_mm2": round(grid.area, 4), "section_area_mm2": None if exact is None else round(exact, 4),

@@ -102,6 +102,25 @@ def _round(v, n=4):
     return [round(float(x), n) for x in v]
 
 
+def _sweep_deg(face) -> float:
+    """The angle a cylindrical face spans about its axis."""
+    from OCP.BRepTools import BRepTools
+    u0, u1, _, _ = BRepTools.UVBounds_s(face.wrapped)
+    return math.degrees(u1 - u0)
+
+
+def _rise(faces, face, normal, wire) -> Tuple[float, float]:
+    """How far the faces that meet a planar face along a loop inside it reach below it and above it, along its
+    normal. A block on the face rises from the loop; an opening goes in. ``faces``: every (face, its edges) of the part."""
+    base = _dot(_vec(face.center()), normal)
+    heights = [0.0]
+    loop = [e.wrapped for e in wire.edges()]
+    for other, edges in faces:
+        if not other.wrapped.IsSame(face.wrapped) and any(e.IsSame(x) for e in edges for x in loop):
+            heights += [_dot(_vec(v), normal) - base for v in other.vertices()]
+    return min(heights), max(heights)
+
+
 def _cylinders(shape, said: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """Cylindrical faces grouped into features by axis line and radius: a bore (material outside) or a boss
     (material inside), with its extent along the axis."""
@@ -131,28 +150,32 @@ def _cylinders(shape, said: Optional[List[str]] = None) -> List[Dict[str, Any]]:
             ts = [_dot(_sub(p, o), d) for p in corners]
         lo, hi = min(ts), max(ts)
         try:
-            area = float(f.area)
+            sweep = _sweep_deg(f)
         except Exception as e:
-            area = _failed(said, f"a cylindrical face at {_round(c)} (its area, so the arc it sweeps)", e, 0.0)
+            sweep = _failed(said, f"a cylindrical face at {_round(c)} (the arc it sweeps)", e, 0.0)
         for g in found:
             same_dir = abs(abs(_dot(g["direction"], d)) - 1.0) < 1e-6
             off = _sub(o, g["origin"])
             perp = _sub(off, tuple(x * _dot(off, g["direction"]) for x in g["direction"]))
             if g["kind"] == kind and same_dir and abs(g["radius"] - r) < AXIS_TOL and math.sqrt(_dot(perp, perp)) < AXIS_TOL:
-                t0 = _dot(_sub(o, g["origin"]), g["direction"]) * (1 if _dot(g["direction"], d) > 0 else -1)
-                g["t"] = [min(g["t"][0], t0 + lo), max(g["t"][1], t0 + hi)]
+                t0 = _dot(off, g["direction"])
+                here = [t0 + lo, t0 + hi] if _dot(g["direction"], d) > 0 else [t0 - hi, t0 - lo]
+                g["t"] = [min(g["t"][0], here[0]), max(g["t"][1], here[1])]
                 g["faces"].append(f)
-                g["areas"].append(area)
+                g["sweeps"].append((*here, sweep))
                 break
         else:
             found.append({"kind": kind, "radius": r, "origin": o, "direction": d, "t": [lo, hi],
-                          "faces": [f], "areas": [area]})
+                          "faces": [f], "sweeps": [(lo, hi, sweep)]})
     out = []
     for g in found:
         o, d, (lo, hi) = g["origin"], g["direction"], g["t"]
         start = tuple(o[i] + d[i] * lo for i in range(3))
-        # the angle the faces sweep: their area over radius times length (stacked or side by side alike)
-        arc = min(360.0, math.degrees(sum(g["areas"]) / (g["radius"] * (hi - lo)))) if hi > lo and g["radius"] > 0 else 0.0
+        # the angle the faces sweep where most of them stand side by side: a gap between two lugs, or a hole across
+        # the wall, takes nothing from it
+        ends = sorted({t for a, b, _ in g["sweeps"] for t in (a, b)})
+        arc = max((min(360.0, sum(s for a, b, s in g["sweeps"] if a <= (u + v) / 2 <= b))
+                   for u, v in zip(ends, ends[1:]) if v - u > AXIS_TOL), default=0.0)
         rec = {"kind": g["kind"], "radius": round(g["radius"], 4), "axis_point": _round(start),
                "axis_direction": _round(d, 6), "length": round(hi - lo, 4), "arc_deg": round(arc, 1),
                "faces": g["faces"]}
@@ -169,6 +192,7 @@ def _windows(shape) -> List[Dict[str, Any]]:
     """Openings that are not round holes: the inner loops of planar faces, one per opening (the loop on the far
     face of a through opening is the same opening)."""
     out: List[Dict[str, Any]] = []
+    faces = None
     for f in shape.faces():
         if str(f.geom_type).split(".")[-1].lower() != "plane":
             continue
@@ -177,10 +201,17 @@ def _windows(shape) -> List[Dict[str, Any]]:
             kinds = {str(e.geom_type).split(".")[-1].lower() for e in w.edges()}
             if kinds <= {"circle"}:
                 continue                      # a round hole: its cylinder is the feature
+            if faces is None:                 # once for the part, and only for one that has such loops
+                faces = [(g, [e.wrapped for e in g.edges()]) for g in shape.faces()]
+            low, high = _rise(faces, f, normal, w)
+            if high > -low:
+                continue                      # a block on the face, not an opening
             bb = w.bounding_box()
             centre = ((bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2, (bb.min.Z + bb.max.Z) / 2)
             rec = {"kind": "window", "centre": _round(centre), "normal": _round(normal, 6),
                    "box": _round((bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)), "wire": w}
+            if low < 0:
+                rec["depth"] = round(-low, 4)         # a pocket's; the far loop of a through opening replaces it
             for o in out:
                 if abs(abs(_dot(o["normal"], normal)) - 1) < 1e-6:
                     a = _sub(o["centre"], centre)
@@ -231,7 +262,8 @@ def _volume(shape, said: Optional[List[str]] = None, what: str = "") -> float:
 
 def _common(a, b, said: Optional[List[str]] = None, what: str = "") -> float:
     try:
-        return _volume(a & b, said, what)
+        both = a & b
+        return 0.0 if both is None else _volume(both, said, what)        # None: they share no volume
     except Exception as e:
         return _failed(said, what, e, 0.0)
 

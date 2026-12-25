@@ -608,6 +608,17 @@ def surface_deviation(original, candidate, step: Optional[float] = None) -> Dict
     return out
 
 
+def _triangles_of(lattice, chosen):
+    """The lattice cut down to the triangles that own the ``chosen`` points, each with all of its points."""
+    import numpy as np
+    pts, owners, V, T, spacing = lattice
+    kept = np.unique(owners[chosen])
+    mine = np.isin(owners, kept)
+    own = getattr(spacing, "per_triangle", None)
+    return (pts[mine], np.searchsorted(kept, owners[mine]), V, T[kept],
+            spacing if own is None else _Spacing(float(spacing), own[kept]))
+
+
 def window_clearances(a, b, windows: Dict[str, Sequence[float]], tol: Optional[float] = None,
                       step: Optional[float] = None) -> Dict[str, Any]:
     """Minimum surface-to-surface distance inside each window box (x0,y0,z0,x1,y1,z1), both ways.
@@ -615,22 +626,22 @@ def window_clearances(a, b, windows: Dict[str, Sequence[float]], tol: Optional[f
     ``tol`` is the tessellation tolerance (default: A's diagonal / 2000) and ``step`` the lattice
     spacing (default: 20 times ``tol``)."""
     import numpy as np
-    from scipy.spatial import cKDTree
 
     bb = a.bounding_box()
     diag = math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2)
     tol = tol or diag / 2000.0
-    A, B = _points(a, tol, step), _points(b, tol, step)   # surface lattices, both bodies
+    la, lb = _lattice(a, tol, step), _lattice(b, tol, step)   # surface lattices, both bodies
+    A, B = la[0], lb[0]
     out: Dict[str, Any] = {}
     for name, box in windows.items():
         lo, hi = np.array(box[:3], dtype=float), np.array(box[3:], dtype=float)
-        ia = A[np.all((A >= lo) & (A <= hi), axis=1)]
-        ib = B[np.all((B >= lo) & (B <= hi), axis=1)]
+        in_a, in_b = np.all((A >= lo) & (A <= hi), axis=1), np.all((B >= lo) & (B <= hi), axis=1)
+        ia, ib = A[in_a], B[in_b]
         if len(ia) == 0 or len(ib) == 0:
             out[name] = {"note": "one side has no surface in this window", "n_a": int(len(ia)), "n_b": int(len(ib))}
             continue
-        d_ab = cKDTree(ib).query(ia)[0]
-        d_ba = cKDTree(ia).query(ib)[0]
+        # to the other side's triangles that reach into the window, not to their sample points
+        d_ab, d_ba = _surface_distances(ia, _triangles_of(lb, in_b)), _surface_distances(ib, _triangles_of(la, in_a))
         out[name] = {"min_mm": float(min(d_ab.min(), d_ba.min())), "p05_mm": float(np.percentile(np.concatenate([d_ab, d_ba]), 5)),
                      "n_a": int(len(ia)), "n_b": int(len(ib))}
     return out

@@ -43,9 +43,9 @@ class M862:
 
 
 def _flag(text: str) -> Optional[bool]:
-    """A flag value: 0 or 1 (also ``0.0``); None when it is not a number."""
+    """A flag value: 0 or 1 (also ``0.0``); None when it is neither."""
     try:
-        return float(text.strip().strip('"')) != 0
+        return {0.0: False, 1.0: True}.get(float(text.strip().strip('"')))
     except ValueError:
         return None
 

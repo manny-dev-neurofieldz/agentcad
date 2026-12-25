@@ -17,7 +17,7 @@ $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=
 Exported:
 $ maceff_agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -D pitch=14 -D hole_d=4.8 -o cmp_guess
 z=0: loops 4 vs 4 ok
-window outer_hole: p95 1.099, max 1.1
+window outer_hole: p95 1.091, max 1.1
 window middle_hole: p95 0.1, max 0.1
 # image: cmp_guess/overlay_z_0_outer_hole.png -> v1_outer_hole.png
 ```

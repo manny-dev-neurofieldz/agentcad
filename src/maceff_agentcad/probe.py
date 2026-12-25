@@ -118,6 +118,8 @@ def _edge_record(b3d, e) -> Dict[str, Any]:
             rec["via"] = [q.X, q.Y, q.Z]
         except Exception:  # an arc that refuses its centre stays a plain edge
             pass
+    if kind not in ("line", "circle"):
+        rec["points"] = [[v.X, v.Y, v.Z] for v in (e.position_at(i / 24) for i in range(25))]
     return rec
 
 
@@ -511,9 +513,36 @@ def _loop_points_2d(loops, spec: str, n_per_edge: int = 24):
                 for a in _arc_angles(e, keep, n_per_edge):
                     pts.append((c[keep[0]] + e["radius"] * math.cos(a), c[keep[1]] + e["radius"] * math.sin(a)))
             else:
-                pts.append((e["start"][keep[0]], e["start"][keep[1]]))
-                pts.append((e["end"][keep[0]], e["end"][keep[1]]))
+                pts += [(q[keep[0]], q[keep[1]]) for q in e.get("points") or (e["start"], e["end"])]
     return pts
+
+
+def _pieces_in(loops, spec: str, window, step: float):
+    """The straight pieces, at most ``step`` long, of every edge that lie in ``window``: an array (n, 2 ends, 2)."""
+    import numpy as np
+    x0, y0, x1, y1 = window
+    out = []
+    for L in loops:
+        for e in L["edges"]:
+            n = 24
+            if e["type"] == "circle" and e["radius"]:                       # chords that stay within step^2 / 8r of the arc
+                n = min(20000, max(24, math.ceil(e["length"] / step)))
+            line = np.array(_loop_points_2d([{"edges": [e]}], spec, n), dtype=float)
+            for a, b in zip(line, line[1:]):
+                d = b - a                                                   # the part of a to b inside the window
+                t0, t1 = 0.0, 1.0
+                for o, v, lo, hi in ((a[0], d[0], x0, x1), (a[1], d[1], y0, y1)):
+                    if abs(v) < 1e-12:
+                        if not lo <= o <= hi:
+                            t0, t1 = 1.0, 0.0
+                        continue
+                    u, w = sorted(((lo - o) / v, (hi - o) / v))
+                    t0, t1 = max(t0, u), min(t1, w)
+                if t1 < t0:
+                    continue
+                cuts = a + np.linspace(t0, t1, max(2, math.ceil((t1 - t0) * math.hypot(*d) / step) + 1))[:, None] * d
+                out.append(np.stack([cuts[:-1], cuts[1:]], axis=1))
+    return np.concatenate(out) if out else np.zeros((0, 2, 2))
 
 
 def _window_distance(lo, lc, spec, window) -> Dict[str, Any]:
@@ -521,12 +550,15 @@ def _window_distance(lo, lc, spec, window) -> Dict[str, Any]:
     from scipy.spatial import cKDTree
 
     x0, y0, x1, y1 = window
-    def inside(pts):
-        return np.array([p for p in pts if x0 <= p[0] <= x1 and y0 <= p[1] <= y1])
-    a, b = inside(_loop_points_2d(lo, spec)), inside(_loop_points_2d(lc, spec))
+    step = max(math.hypot(x1 - x0, y1 - y0) / 1000.0, 1e-6)
+    a, b = _pieces_in(lo, spec, window, step), _pieces_in(lc, spec, window, step)
     if len(a) == 0 or len(b) == 0:
         return {"note": "no geometry of one side inside the window", "n_original": int(len(a)), "n_candidate": int(len(b))}
-    d = cKDTree(b).query(a)[0]
+    at = np.unique(a.reshape(-1, 2), axis=0)
+    near = cKDTree(b.mean(axis=1)).query(at, k=min(8, len(b)))[1].reshape(len(at), -1)     # the pieces, none longer than step
+    start, along = b[near, 0], b[near, 1] - b[near, 0]
+    t = ((at[:, None] - start) * along).sum(axis=2) / np.maximum((along ** 2).sum(axis=2), 1e-300)
+    d = np.linalg.norm(start + np.clip(t, 0, 1)[..., None] * along - at[:, None], axis=2).min(axis=1)
     return {"p95": float(np.percentile(d, 95)), "max": float(d.max()), "n_original": int(len(a)), "n_candidate": int(len(b))}
 
 
