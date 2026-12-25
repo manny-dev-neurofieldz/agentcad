@@ -132,6 +132,63 @@ def _require_closed(mesh) -> None:
         raise ValueError(f"{mesh.path}: some triangles face the wrong way ({int(same.sum())} edge(s) run the same way in both "
                          f"triangles that share them), so inside and outside can't be told; repair the mesh or export a STEP "
                          f"from the source")
+    inverted = _inside_out_bodies(pts, tris)
+    if inverted:
+        x, y, z = inverted[0]
+        raise ValueError(f"{mesh.path}: {len(inverted)} of its separate bodies face(s) the other way than the rest, the first "
+                         f"around ({x:.4g}, {y:.4g}, {z:.4g}), and would be counted as empty space; repair the mesh or export a "
+                         f"STEP from the source")
+
+
+def _winding(points, tri):
+    """How often the closed surface ``tri`` (N, 3, 3) goes round each point: 1 (or -1) inside, 0 outside."""
+    import numpy as np
+    out = np.empty(len(points))
+    for i, p in enumerate(points):
+        a, b, c = tri[:, 0] - p, tri[:, 1] - p, tri[:, 2] - p
+        la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
+        det = np.einsum("ij,ij->i", a, np.cross(b, c))
+        dot = la * lb * lc + np.einsum("ij,ij->i", a, b) * lc + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb
+        out[i] = np.arctan2(det, dot).sum() / (2.0 * np.pi)
+    return out
+
+
+def _inside_out_bodies(pts, tris) -> List[Any]:
+    """The centres of separate bodies that face against the mesh as a whole and aren't the wall of a cavity.
+    A cavity's wall does face the other way, and lies inside a body that faces the right one."""
+    import numpy as np
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+    except ImportError as e:
+        print(f"maceff_agentcad fit: whether a separate body is inside out needs scipy ({e}); not checked", file=sys.stderr)
+        return []
+    n = len(pts)
+    ends = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]]])
+    label = connected_components(coo_matrix((np.ones(len(ends), dtype=np.int8), (ends[:, 0], ends[:, 1])), shape=(n, n)),
+                                 directed=False)[1][tris[:, 0]]
+    names, label = np.unique(label, return_inverse=True)
+    if len(names) < 2:
+        return []
+    order = np.argsort(label, kind="stable")
+    starts = np.searchsorted(label[order], np.arange(len(names) + 1))
+    tri = pts[tris[order]]
+    rel = tri - (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+    volume = np.add.reduceat(np.einsum("ij,ij->i", rel[:, 0], np.cross(rel[:, 1], rel[:, 2])), starts[:-1]) / 6.0
+    lo, hi = (f.reduceat(g(tri, axis=1), starts[:-1], axis=0) for f, g in ((np.minimum, np.min), (np.maximum, np.max)))
+    facing = volume * (-1.0 if volume.sum() < 0 else 1.0)
+    small = 1e-9 * np.abs(volume).max()                      # a body without a volume faces no way
+    right = np.flatnonzero(facing > small)
+    found = []
+    against = np.flatnonzero(facing < -small)
+    looks = int(np.clip(2e8 / max(len(tri) * len(against), 1), 1, 24))        # points per body; fewer where there are many pores
+    for i in against:
+        own = tri[starts[i]:starts[i + 1]].reshape(-1, 3)
+        own = own[np.linspace(0, len(own) - 1, min(len(own), looks)).astype(int)]
+        around = right[np.all(lo[right] <= lo[i], axis=1) & np.all(hi[right] >= hi[i], axis=1)]
+        if not any(np.abs(_winding(own, tri[starts[k]:starts[k + 1]])).min() > 0.1 for k in around):
+            found.append((lo[i] + hi[i]) / 2.0)
+    return found
 
 
 def load_part(source: Path, defines=None, require_closed: bool = True):
