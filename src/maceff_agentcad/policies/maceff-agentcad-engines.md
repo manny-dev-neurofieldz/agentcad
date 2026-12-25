@@ -160,6 +160,8 @@ What VoxelCAD warns about while it builds the last pass is printed by the comman
 - Shapes whose voxel sizes are far apart: one has a `voxel_size` in the program and another has none, and the finer one is used for the whole part. Give the program's shapes no `voxel_size`; `voxel_size` or `grid` in the project's `[engine.voxelcad]` then holds for all of them.
 - A part whose voxels would take more than half of the free memory is refused with a `MemoryError` that names a `voxel_size` that fits; the iteration fails with it.
 
+A changed setting reaches the next iteration. An export that is already there is kept as it was, with its warnings: `maceff_agentcad session finalize PROJECT --export-all` makes it again with the settings of now.
+
 The check does not see everything: a thin wall that comes out full of holes can pass it. Look at the render, and declare the wall as a feature so that QC reads its width.
 
 ## 6 Camera Presets

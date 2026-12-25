@@ -205,3 +205,76 @@ def test_accepting_a_lost_wall_takes_no_box():
     from maceff_agentcad import annotate
     with pytest.raises(ValueError, match="leave box out"):
         annotate.suppress("mesh_complete", why="a marker", box=(0, 0, 0, 1, 1, 1))
+
+
+# --- the record and the output of a session ---------------------------------------------------------------------
+
+@checked
+def test_finalize_prints_a_lost_wall_once(tmp_path, capsys):
+    proj, _, _ = _iterated(tmp_path, capsys, FIN)
+    _, out, err = _run(capsys, "session", "finalize", str(proj))
+    assert (out + err).count("missing from the mesh") == 1 and "QC warning: ThinWallWarning" in out
+
+
+@checked
+def test_finalize_without_the_rule_still_prints_a_lost_wall(tmp_path, capsys):
+    proj, _, _ = _iterated(tmp_path, capsys, FIN, 'severity = { mesh_complete = "off" }\n')
+    _, out, err = _run(capsys, "session", "finalize", str(proj))
+    assert (out + err).count("missing from the mesh") == 1 and "v1 export: ThinWallWarning" in err
+
+
+def test_a_tag_prints_what_its_export_warned_about(tmp_path, capsys):
+    proj, _, _ = _iterated(tmp_path, capsys, SAYS)
+    _, _, err = _run(capsys, "session", "tag", str(proj), "round1")
+    assert err.count("the lid is a guess") == 1
+
+
+@checked
+def test_the_viewer_keeps_the_trays_word_when_there_is_no_export_to_judge(tmp_path, capsys):
+    proj, _, _ = _iterated(tmp_path, capsys, FIN)
+    config = proj / "maceff-agentcad.toml"
+    config.write_text(config.read_text().replace("voxel_size = 0.2\n", "voxel_size = 0.2\nexport_timeout = 0.01\n"))
+    _, _, err = _run(capsys, "session", "finalize", str(proj))
+    assert "STL export failed" in err and "missing from the mesh" in (proj / "index.html").read_text()
+
+
+def test_a_render_that_fails_after_the_measurement_is_on_record(tmp_path, capsys, monkeypatch):
+    from maceff_agentcad.engine import RenderResult
+    from maceff_agentcad.engines.voxelcad import VoxelCADEngine
+    proj, source = _project(tmp_path, SAYS)
+    _run(capsys, "session", "start", str(proj))
+    monkeypatch.setattr(VoxelCADEngine, "render", lambda *a, **k: RenderResult(
+        images={}, success=False, errors=["ValueError: no exact faces here"], warnings=[], render_time_ms=1.0,
+        metadata={"volume": 8.0}))
+    code, _, _ = _run(capsys, "session", "iterate", str(proj), str(source))
+    it = json.loads((proj / "_work" / "session.json").read_text())["iterations"][0]
+    assert code == 1 and any("no exact faces here" in w for w in it["report"]["warnings"])
+
+
+def test_a_part_of_an_assembly_prints_the_warnings_its_tray_lacks(tmp_path, capsys, monkeypatch):
+    from maceff_agentcad.engine import RenderResult
+    from maceff_agentcad.engines.voxelcad import VoxelCADEngine
+    proj, source = _project(tmp_path, SAYS)
+    config = proj / "maceff-agentcad.toml"
+    part = proj / "parts" / "lid"
+    part.mkdir(parents=True)
+    (part / "maceff-agentcad.toml").write_text(config.read_text().replace('name = "part"', 'name = "lid"')
+                                               .replace(f'base_dir = "{tmp_path}"', f'base_dir = "{proj}"')
+                                               .replace('sub_dir = "designs"', 'sub_dir = "parts"'))
+    config.write_text(config.read_text().replace('name = "part"', 'name = "part"\nparts = ["parts/*"]'))
+    for folder in (proj, part):
+        _run(capsys, "session", "start", str(folder))
+    monkeypatch.setattr(VoxelCADEngine, "render", lambda *a, **k: RenderResult(
+        images={}, success=True, errors=[], warnings=["300 voxels, not 256"], render_time_ms=1.0, metadata={"volume": 8.0}))
+    _, _, err = _run(capsys, "session", "iterate", str(proj), str(source), "--all")
+    assert err.count("300 voxels, not 256") == 2                        # the part's and the project's
+
+
+def test_the_box_of_an_older_record_is_not_compared():
+    """An older agentcad recorded the box of the grid, so the step to the part's box is no change of the part."""
+    from maceff_agentcad.report import feature_effect
+    new = {"volume": 8.0, "bbox_size": [2.0, 2.0, 2.0], "surface": {"mc_stride": 2, "exact": False}}
+    old = dict(new, bbox_size=[2.4, 2.4, 2.4], surface={"mc_stride": 2})
+    rep = feature_effect(old, new, source_changed=True)
+    assert "bbox_size" not in rep.deltas and rep.changed is False
+    assert feature_effect(dict(new, bbox_size=[3.0, 2.0, 2.0]), new).deltas["bbox_size"] == [-1.0, 0.0, 0.0]

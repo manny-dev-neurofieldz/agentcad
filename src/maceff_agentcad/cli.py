@@ -523,6 +523,10 @@ def _iterate_parts(cfg, source, code, args):
             counts = it.metadata.get("counts") or {}
             line += f"; volume {it.metadata.get('volume', 'n/a')}, solids {counts.get('solids', 'n/a')}"
         print(line)
+        shown = it.report.warnings if it.report else []
+        for w in it.render_result.warnings if it.render_result else []:
+            if w not in shown:
+                print(f"    warning: {w}", file=sys.stderr)
         if it.report:
             for w in it.report.warnings:
                 print(f"    warning: {w}", file=sys.stderr)
@@ -625,7 +629,7 @@ def cmd_session_finalize(args):
             print(f"  assembly viewer: {len(gathered)} part mesh(es) gathered")
 
     already = session._finalized
-    html_path = session.finalize(export_all=getattr(args, "export_all", False))
+    html_path = session.finalize(export_all=getattr(args, "export_all", False), findings_shown=True)
     session.save_state()
     if session.qc_failed:
         print("Session held by the QC gate: viewer written, no print manifest, not marked finalized.")

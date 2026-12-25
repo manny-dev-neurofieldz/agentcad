@@ -100,6 +100,12 @@ def census_hides_analytic(census: Optional[Mapping[str, int]], threshold: float 
             f"the representation hides analytic types, so {reading}")
 
 
+def _box_of_grid(md: Mapping[str, Any]) -> bool:
+    """Whether a voxel iteration's box is its grid's, as an agentcad before ``surface.exact`` recorded it."""
+    surface = md.get("surface")
+    return isinstance(surface, dict) and "exact" not in surface
+
+
 def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                    source_changed: Optional[bool] = None,
                    expected_solids: Optional[int] = None,
@@ -129,6 +135,8 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
 
     size = cur.get("bbox_size")
     psize = prev.get("bbox_size")
+    if psize is not None and _box_of_grid(prev) and not _box_of_grid(cur):
+        psize = None                    # an older agentcad's record: the difference is the grid's room, not the part's
     if size is not None:
         line = f"{'bbox':<10} {_fmt(size)}"
         if psize is not None:
