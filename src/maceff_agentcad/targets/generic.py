@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from xml.etree import ElementTree as ET
 
-from maceff_agentcad.targets import Job, OutputTarget
+from maceff_agentcad.targets import Job, OutputTarget, TargetError
 
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 CONVENTION = ("transform: row-major 4x4 acting on column vectors (p_bed = T p_model), translation in the last "
@@ -140,6 +140,10 @@ class GenericTarget(OutputTarget):
     capabilities = frozenset({"write_job", "read_output"})
 
     def write_job(self, job: Job, out_dir: Path) -> List[Path]:
+        names = [part.name for part in job.parts]
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise TargetError(f"two parts are named {', '.join(twice)}: a plate names its objects apart")
         out_dir = Path(out_dir)
         plate = write_plate(job, out_dir / f"{job.name}.3mf")
         sidecar = out_dir / f"{job.name}.placement.json"

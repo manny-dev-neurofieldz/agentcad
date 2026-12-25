@@ -48,8 +48,8 @@ def _filament_preset(base_config, target):
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets import prusaslicer_config as pconfig
     from maceff_agentcad.targets import prusaslicer_presets as presets
-    from maceff_agentcad.targets.prusaslicer import slicer_program
-    if not base_config or target.name != "prusaslicer":
+    from maceff_agentcad.targets.prusaslicer import base_config_path, slicer_program
+    if target.name != "prusaslicer":
         return [], []
     program = slicer_program()
     if not program and not os.environ.get(presets.PROFILES_ENV):
@@ -72,7 +72,7 @@ def _filament_preset(base_config, target):
                          f"the default are judged against the PrusaSlicer {shipped['version']} defaults shipped "
                          f"with maceff-agentcad")
     percent = frozenset(presets.shipped_percent_keys()["keys"])
-    warnings, more = stagecheck.filament_preset_drift(pconfig.load(base_config), bundle, percent, defaults=defaults,
+    warnings, more = stagecheck.filament_preset_drift(pconfig.load(base_config_path({"base_config": base_config})), bundle, percent, defaults=defaults,
                                                       default_source=source)
     return warnings, notes + more
 
