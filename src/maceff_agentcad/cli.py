@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import functools
 import json
 import pkgutil
 import re
@@ -358,6 +359,28 @@ def _resolve_project(project_arg):
     return cfg, project_path, project_path.name
 
 
+SESSION_WAIT = 600.0        # seconds a session command waits for another one on the same project
+
+
+def _one_at_a_time(command):
+    """Session commands on one project take turns, from reading the record to writing it: two iterations at once
+    took the same number, and the record kept the measurements of one beside the source of the other."""
+    @functools.wraps(command)
+    def turn(args):
+        from maceff_agentcad.targets.stamp import Busy, locked
+
+        cfg, _, name = _resolve_project(args.project)
+        try:
+            with locked(cfg.output.designs_dir / name / "_work", wait=SESSION_WAIT, say=lambda _: print(
+                    f"maceff_agentcad: another session command is running on {name}; waiting for it", file=sys.stderr)):
+                return command(args)
+        except Busy:
+            print(f"Error: another session command has been running on {name} for {SESSION_WAIT:g} s", file=sys.stderr)
+            sys.exit(1)
+    return turn
+
+
+@_one_at_a_time
 def cmd_session_start(args):
     """Start a new design session."""
     from maceff_agentcad.session import DesignSession
@@ -416,6 +439,7 @@ def cmd_session_start(args):
     print(f"  Max iter:    {session.max_iterations}")
 
 
+@_one_at_a_time
 def cmd_session_iterate(args):
     """Add an iteration to the active session."""
     from maceff_agentcad.session import DesignSession
@@ -508,6 +532,7 @@ def _iterate_parts(cfg, source, code, args):
                 print(f"    warning: {w}", file=sys.stderr)
 
 
+@_one_at_a_time
 def cmd_session_reopen(args):
     """Continue a finalized session."""
     from maceff_agentcad.session import DesignSession
@@ -527,6 +552,7 @@ def cmd_session_reopen(args):
     print(f"Session reopened for '{project_name}'; the next iteration is v{session.iteration_count + 1}.")
 
 
+@_one_at_a_time
 def cmd_session_tag(args):
     """Freeze the latest iteration under tags/<name>/ for a review round."""
     from maceff_agentcad.session import DesignSession
@@ -547,6 +573,7 @@ def cmd_session_tag(args):
     print(f"Tagged v{session.current.number} as '{args.tag}': {dest}")
 
 
+@_one_at_a_time
 def cmd_session_note(args):
     """Add an analysis note to the current iteration."""
     from maceff_agentcad.session import DesignSession
@@ -567,6 +594,7 @@ def cmd_session_note(args):
     print(f"Note added to v{session.current.number}: {args.text}")
 
 
+@_one_at_a_time
 def cmd_session_finalize(args):
     """Finalize the session: STL exports, HTML viewer, print manifest."""
     from maceff_agentcad.session import DesignSession

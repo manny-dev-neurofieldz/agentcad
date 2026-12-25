@@ -655,7 +655,9 @@ class DesignSession:
         """Persist session state to {project_dir}/_work/session.json."""
         self._work_dir.mkdir(parents=True, exist_ok=True)
         path = self.state_file
-        path.write_text(json.dumps(self.to_dict(), indent=2))
+        part = path.with_name(path.name + ".part")
+        part.write_text(json.dumps(self.to_dict(), indent=2))
+        part.replace(path)                       # the whole old record or the whole new one, never half of one
         return path
 
     @classmethod

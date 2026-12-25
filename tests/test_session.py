@@ -402,3 +402,37 @@ def test_an_export_that_fails_leaves_no_mesh_of_an_earlier_session_in_its_place(
     s.finalize()
     assert not (s.project.exports_dir / "widget_v1.stl").exists()
     assert (s.project.exports_dir / "widget_v1.stl.old").read_text() == "volume = 99\n"
+
+
+def test_two_session_commands_on_one_project_take_turns(tmp_path, monkeypatch, capsys):
+    """Two iterations at once both became v2: the record held one's volume, the file the other's source."""
+    import threading, time
+    from maceff_agentcad import cli
+    from maceff_agentcad import engines
+    monkeypatch.setitem(engines._REGISTRY, "fake", SlowEngine)
+    proj = tmp_path / "widget"
+    proj.mkdir()
+    (proj / "maceff-agentcad.toml").write_text('[project]\nname = "widget"\nengine = "fake"\n'
+                                               '[output]\nbase_dir = ".."\nsub_dir = "."\ndefault_views = ["iso"]\n')
+    for v in (10, 20):
+        (tmp_path / f"{v}.fake").write_text(f"volume = {v}\n")
+    cli.main(["session", "start", str(proj)])
+    both = [threading.Thread(target=cli.main, args=(["session", "iterate", str(proj), str(tmp_path / f"{v}.fake")],))
+            for v in (10, 20)]
+    for t in both:
+        t.start()
+        time.sleep(0.05)
+    for t in both:
+        t.join()
+    its = json.loads((proj / "_work" / "session.json").read_text())["iterations"]
+    assert [i["number"] for i in its] == [1, 2]
+    for i in its:
+        assert Path(i["source_path"]).read_text() == f"volume = {i['metadata']['volume']:.0f}\n"
+    assert "waiting for it" in capsys.readouterr().err
+
+
+class SlowEngine(FakeEngine):
+    def render(self, *args, **kwargs):
+        import time
+        time.sleep(0.3)
+        return super().render(*args, **kwargs)
