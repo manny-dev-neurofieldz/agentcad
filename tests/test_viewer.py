@@ -212,3 +212,47 @@ def test_a_regenerated_viewer_judges_the_stored_measurements_by_the_project_rule
     assert "stale words from an older rule" not in html
     assert ("solids 3 != expected 1" in html) is expect_warning
     assert ("Tray: no warnings" in html) is not expect_warning
+
+
+# --- the gallery's folders ---
+
+def test_gallery_never_replaces_a_project_folder(tmp_path):
+    from maceff_agentcad.gallery import build
+
+    p = _gallery_project(tmp_path, "alpha")
+    with pytest.raises(ValueError, match="folder of its own"):
+        build([p], tmp_path)                      # the copy of "alpha" would land on the project itself
+    assert (p / "maceff-agentcad.toml").exists() and (p / "index.html").exists()
+
+
+def test_gallery_gives_two_names_with_one_slug_a_folder_each(tmp_path):
+    from maceff_agentcad.gallery import build
+
+    a, b = _gallery_project(tmp_path, "a", name="a b"), _gallery_project(tmp_path, "b", name="a_b")
+    build([a, b], tmp_path / "site")
+    assert sorted(p.read_text() for p in (tmp_path / "site").glob("*/index.html")) == ["a", "b"]
+
+
+def test_gallery_thumbnail_is_the_latest_of_a_project_named_like_a_version(tmp_path):
+    from maceff_agentcad.gallery import collect
+
+    p = _gallery_project(tmp_path, "arm_v2", versions=(9, 10, 11, 1, 2))
+    assert collect([p])[0].thumbnail.name == "arm_v2_v11_iso.png"
+
+
+def _gallery_project(root, folder, name=None, versions=(1,)):
+    d = root / folder
+    (d / "renders").mkdir(parents=True)
+    (d / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name or folder}"\n')
+    (d / "index.html").write_text(folder)
+    for v in versions:
+        (d / "renders" / f"{folder}_v{v}_iso.png").write_bytes(b"png")
+    return d
+
+
+def test_a_note_with_angle_brackets_keeps_its_text(tmp_path):
+    from maceff_agentcad.templating import Page
+
+    page = Page("p")
+    page.variant("v1").notes("hole <d> under </div> 3")
+    assert "hole &lt;d&gt; under &lt;/div&gt; 3" in page.build()

@@ -1607,7 +1607,11 @@ def cmd_gallery_build(args):
     if not folders:
         print("Error: no projects found", file=sys.stderr)
         sys.exit(1)
-    page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
+    try:
+        page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
     print(f"Gallery: {page} ({len(folders)} project(s))")
 
 

@@ -250,7 +250,7 @@ class VariantBuilder:
         notes_html = ""
         if self._notes:
             notes_content = "\n".join(self._notes)
-            notes_html = f'<div class="notes-raw">{notes_content}</div>'
+            notes_html = f'<div class="notes-raw">{_esc(notes_content)}</div>'
 
         # Print manifest table
         print_html = "<p>No print settings available</p>"

@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from maceff_agentcad.config import CONFIG_FILENAME
+
 
 @dataclass
 class Card:
@@ -68,8 +70,8 @@ def collect(folders: List[Path]) -> List[Card]:
         if cfg is None:
             continue
         renders = folder / "renders"
-        thumbs = sorted(renders.glob("*_iso.png"), key=lambda p: int(re.search(r"_v(\d+)_", p.name).group(1))
-                        if re.search(r"_v(\d+)_", p.name) else 0)
+        # the version is the last _vN of the name: a project may itself be called arm_v2
+        thumbs = sorted(renders.glob("*_iso.png"), key=lambda p: int((re.search(r"_v(\d+)_iso\.png$", p.name) or [0, 0])[1]))
         record = _read_session(folder)
         iterations = record.get("iterations") or []
         last = iterations[-1] if iterations else {}
@@ -168,8 +170,15 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
     budget = int(max_mb * 1024 * 1024)
     used = 0
     rendered = []
+    taken: set = set()
     for card in cards:
-        slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", card.name)
+        # one folder per card: two names can reduce to the same slug, and "." names no folder
+        base = slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", card.name).strip(".") or "project"
+        n = 1
+        while slug.lower() in taken:
+            n += 1
+            slug = f"{base}_{n}"
+        taken.add(slug.lower())
         target = out_dir / slug
         link_href = None
         thumb_href = None
@@ -179,6 +188,9 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
                 card.skipped_reason = f"{size / 1048576:.1f} MB would exceed the {max_mb:g} MB budget; not copied"
                 print(f"maceff_agentcad gallery: {card.name}: {card.skipped_reason}", file=sys.stderr)
             else:
+                if target.exists() and ((target / CONFIG_FILENAME).exists() or not (target / "index.html").exists()):
+                    raise ValueError(f"{target} is not a copy an earlier gallery build made, so it is not replaced: "
+                                     "build the gallery in a folder of its own")
                 if target.exists():
                     shutil.rmtree(target)
                 target.mkdir(parents=True)
