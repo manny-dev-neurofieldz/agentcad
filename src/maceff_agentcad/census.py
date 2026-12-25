@@ -109,21 +109,15 @@ def _sweep_deg(face) -> float:
     return math.degrees(u1 - u0)
 
 
-def _rise(shape, face, normal, wire) -> Tuple[float, float]:
+def _rise(faces, face, normal, wire) -> Tuple[float, float]:
     """How far the faces that meet a planar face along a loop inside it reach below it and above it, along its
-    normal. A block on the face rises from the loop; an opening goes in."""
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-    from OCP.TopExp import TopExp
-    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
-    from build123d import Face
-    faces_of = TopTools_IndexedDataMapOfShapeListOfShape()
-    TopExp.MapShapesAndAncestors_s(shape.wrapped, TopAbs_EDGE, TopAbs_FACE, faces_of)
+    normal. A block on the face rises from the loop; an opening goes in. ``faces``: every (face, its edges) of the part."""
     base = _dot(_vec(face.center()), normal)
     heights = [0.0]
-    for e in wire.edges():
-        for other in faces_of.FindFromKey(e.wrapped):
-            if not other.IsSame(face.wrapped):
-                heights += [_dot(_vec(v), normal) - base for v in Face(other).vertices()]
+    loop = [e.wrapped for e in wire.edges()]
+    for other, edges in faces:
+        if not other.wrapped.IsSame(face.wrapped) and any(e.IsSame(x) for e in edges for x in loop):
+            heights += [_dot(_vec(v), normal) - base for v in other.vertices()]
     return min(heights), max(heights)
 
 
@@ -198,6 +192,7 @@ def _windows(shape) -> List[Dict[str, Any]]:
     """Openings that are not round holes: the inner loops of planar faces, one per opening (the loop on the far
     face of a through opening is the same opening)."""
     out: List[Dict[str, Any]] = []
+    faces = None
     for f in shape.faces():
         if str(f.geom_type).split(".")[-1].lower() != "plane":
             continue
@@ -206,7 +201,9 @@ def _windows(shape) -> List[Dict[str, Any]]:
             kinds = {str(e.geom_type).split(".")[-1].lower() for e in w.edges()}
             if kinds <= {"circle"}:
                 continue                      # a round hole: its cylinder is the feature
-            low, high = _rise(shape, f, normal, w)
+            if faces is None:                 # once for the part, and only for one that has such loops
+                faces = [(g, [e.wrapped for e in g.edges()]) for g in shape.faces()]
+            low, high = _rise(faces, f, normal, w)
             if high > -low:
                 continue                      # a block on the face, not an opening
             bb = w.bounding_box()

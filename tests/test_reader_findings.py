@@ -140,8 +140,10 @@ def test_a_wall_beside_a_declared_flexure_is_still_judged(tmp_path):
     part = box(30, 20, 2, (0, 0, 1)) + box(10, 0.5, 10, (-5, 0, 7)) + box(10, 0.7, 10, (5, 0, 7))
     flexure = {"type": "feature", "kind": "flexure", "name": "hinge", "box": [-10, -1, 2, -0.2, 1, 12],
                "limits": {"min_wall_mm": 0.45, "min_feature_mm": 0.4}, "file": "part.py", "line": 3}
-    rules, _ = judged(tmp_path, part, [flexure])
+    rules, report = judged(tmp_path, part, [flexure])
     assert [r for r in rules if r in qc.WALL_RULES] == ["min_wall"]
+    (wall,) = [f for f in report["findings"] if f["rule"] == "min_wall"]
+    assert "joins 'hinge' and lies outside the box" in str(wall)
 
 
 def test_a_features_stricter_wall_holds_beside_a_thinner_wall(tmp_path):
@@ -220,7 +222,8 @@ def test_supports_are_found_with_and_without_object_labels(label):
     ("215,300", 215, False), ("50", "50%", False), ("50%", 50, False), ("0.2", 0.2, True)])
 def test_every_extruders_value_and_the_percent_sign_count(found, want, same):
     assert check._same("temperature", found, want) is same
-    assert check._same("fill_density", "15%", 15)
+    for share in ("fill_density", "raft_first_layer_density", "ironing_flowrate", "wipe_tower_extra_spacing"):
+        assert check._same(share, "15%", 15) and not check._same(share, "15%", 16)
 
 
 def test_a_range_holds_for_every_extruder():

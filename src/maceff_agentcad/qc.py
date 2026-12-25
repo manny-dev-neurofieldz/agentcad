@@ -784,11 +784,13 @@ def _by_place(region: Dict[str, Any], ann: Annotated, pose, tol: float) -> List[
     kinds, which = np.unique(within, axis=0, return_inverse=True)
     if len(kinds) == 1:
         return [region]
+    names = [f["name"] for f in ann.features]
     pieces = []
     for k in range(len(kinds)):
         S = R[which.reshape(-1) == k]
         at = S[np.argmin(S[:, 3])]
-        pieces.append({**region, "width_mm": float(at[3]), "at": [float(v) for v in at[:3]],
+        beside = sorted({n for n, here, any_ in zip(names, kinds[k], within.any(axis=0)) if any_ and not here})
+        pieces.append({**region, "beside": beside, "width_mm": float(at[3]), "at": [float(v) for v in at[:3]],
                        "normal": [float(at[4]), float(at[5]), 0.0], "z_range": [float(S[:, 2].min()), float(S[:, 2].max())],
                        "layers": int(len(np.unique(S[:, 2]))), "samples": int(len(S))})
     return sorted(pieces, key=lambda r: r["width_mm"])
@@ -803,7 +805,8 @@ def check_walls(walls: Dict[str, Any], lim, qs: QCSettings, ann: Optional[Annota
         z0, z1 = r["z_range"]
         hit = _thin("wall", r["width_mm"], r, lim, qs, frame, ann, tol,
                     f"it runs over {r['layers']} layer(s), z {z0:.2f} to {z1:.2f} in the print pose, "
-                    f"{r['depth_min_mm']:.3f} mm of material through the part at its thinnest (median {r['depth_mm']:.3f})",
+                    f"{r['depth_min_mm']:.3f} mm of material through the part at its thinnest (median {r['depth_mm']:.3f})"
+                    + (f"; it joins {', '.join(map(repr, r['beside']))} and lies outside the box declared for it" if r.get("beside") else ""),
                     rules, uncertainty)
         if hit:
             out.append(hit)

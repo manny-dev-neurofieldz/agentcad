@@ -194,8 +194,12 @@ def _nums(v: Any) -> Optional[List[Tuple[float, bool]]]:
     return out
 
 
-#: Settings that are a share whether or not the percent sign is written.
-_ALWAYS_PERCENT = ("fill_density",)
+#: Settings that are a share and nothing else, so the percent sign may be left out: those whose unit PrusaSlicer 2.9.6
+#: gives as ``%`` alone (``prusa-slicer --help-fff``). Every other one with a percent sign can be mm or mm/s as well.
+_ALWAYS_PERCENT = frozenset((
+    "fill_density", "filament_purge_multiplier", "filament_retract_before_wipe", "filament_shrinkage_compensation_xy",
+    "filament_shrinkage_compensation_z", "ironing_flowrate", "raft_first_layer_density", "retract_before_wipe",
+    "scarf_seam_start_height", "wipe_tower_extra_flow", "wipe_tower_extra_spacing"))
 
 
 def _same_numbers(key: str, found: List[Tuple[float, bool]], want: List[Tuple[float, bool]]) -> bool:
