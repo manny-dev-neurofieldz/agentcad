@@ -7,8 +7,8 @@ for iteration 1 and a local run (numpy 2.2, scipy 1.15, vtk 9.6) gave 521. Every
 so the clustering split it differently).
 
 It also varies with VoxelCAD, and so does the number of thin places: one that puts each surface where the program
-drew it gives 480 warnings, or 330 with a smoother mesh, and cuts the lattice into fewer thin fragments. What the
-part has in every version is a lattice whose sheets are too thin: one ``min_feature`` wall over nearly all of the
+drew it gives 480 warnings, or 330 with a smoother mesh, and cuts the lattice into fewer thin fragments. (Since
+slivers under 0.01 mm2 are left out it's 238, and 297 with an older one.) What the part has in every version is a lattice whose sheets are too thin: one ``min_feature`` wall over nearly all of the
 lattice's layers, and one ``min_feature`` floor of 20 to 40 mm2. Those are pinned, with the error count; the
 fragments and the overhangs are bounded, so a regression that loses the part's real findings, or doubles the
 others, still fails.
@@ -50,5 +50,5 @@ def test_the_gyroid_examples_first_iteration_qc_is_stable_where_it_should_be(tmp
     thin = rules.count("min_feature") + rules.count("min_wall")
     assert thin <= 8, f"{thin} thin places, more than the 2 to 8 seen across versions"
     overhangs = rules.count("max_overhang")
-    assert 300 <= overhangs <= 560, f"{overhangs} max_overhang warnings, outside the 330 to 525 seen across versions"
+    assert 150 <= overhangs <= 450, f"{overhangs} max_overhang warnings, outside the 238 and 297 seen in two versions"
     assert warnings == len(rules)

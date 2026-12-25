@@ -273,9 +273,9 @@ def test_a_pocket_is_a_cavity_however_the_part_lies():
 FORK = [np.array([(-2, 0), (20, 0), (20, 1), (0, 1), (0, 1.5), (20, 1.5), (20, 3), (-2, 3)], dtype=float)]     # 0.5 between
 
 
-def bend(gap=0.5, pad=(9, 0.9, 11, 1.1), watch=(19, -0.1, 21, 1.1)):
+def bend(gap=0.5, pad=(9, 0.9, 11, 1.1), watch=(19, -0.1, 21, 1.1), also_held=()):
     from maceff_agentcad import flex
-    spec = {"section": {"plane": "XY", "grid": 0.1, "thickness": 5}, "held": [{"box": [-3, -1, -0.5, 4]}],
+    spec = {"section": {"plane": "XY", "grid": 0.1, "thickness": 5}, "held": [{"box": [-3, -1, -0.5, 4]}, *also_held],
             "load": [{"name": "tip", "at": {"box": [19, -0.1, 21, 0.5]}, "force": [0, 1]}],
             "gap": [{"name": "stop", "pad": {"box": list(pad)}, "stop": {"box": [9, 1.4, 11, 1.6]}, "gap": gap, "normal": [0, 1]}],
             "watch": [{"name": "end", "at": {"box": list(watch)}, "direction": [0, 1]}],
@@ -285,7 +285,7 @@ def bend(gap=0.5, pad=(9, 0.9, 11, 1.1), watch=(19, -0.1, 21, 1.1)):
 
 @pytest.mark.parametrize("wrong, says", [
     ({"gap": 0.8}, "the spec says 0.8 mm"), ({"gap": 0.1}, "the spec says 0.1 mm"), ({"gap": 5.0}, "the spec says 5 mm"),
-    ({"pad": (50, 50, 51, 51)}, "stop.pad"), ({"watch": (50, 50, 51, 51)}, "watch.* end")])
+    ({"pad": (50, 50, 51, 51)}, "stop.pad"), ({"watch": (50, 50, 51, 51)}, "watch.* end"), ({"also_held": [{"box": [50, 50, 51, 51]}]}, "held.* 2")])
 def test_a_stop_that_isnt_where_the_spec_says_is_refused(wrong, says):
     from maceff_agentcad.flex import SpecError
     pytest.importorskip("scipy")

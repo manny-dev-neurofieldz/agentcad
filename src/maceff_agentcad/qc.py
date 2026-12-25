@@ -375,6 +375,10 @@ def _face_angles(mesh):
     return area2, angle, tri[:, :, 2].mean(axis=1)
 
 
+#: An overhang smaller than this (mm2) is a flaw of the mesh, no ledge: a tenth of a millimetre square.
+LEAST_OVERHANG = 0.01
+
+
 def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None) -> List[Dict[str, Any]]:
     """Regions of faces turned down further than ``limit_deg`` from vertical (the face on the bed,
     and any face ``exclude`` marks, excepted), joined where they share a vertex: area, worst angle
@@ -393,6 +397,8 @@ def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=N
     regions = []
     for k in np.unique(labels):
         idx = flagged[labels == k]
+        if area2[idx].sum() / 2.0 < LEAST_OVERHANG:
+            continue
         c = tri[idx].reshape(-1, 3)
         regions.append({"area_mm2": float(area2[idx].sum() / 2.0), "worst_deg": float(angle[idx].max()),
                         "at": [float(v) for v in c.mean(axis=0)], "min": [float(v) for v in c.min(axis=0)],
@@ -463,6 +469,7 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
         idx = flagged[labels == k]
         P = tri[idx].reshape(-1, 3)
         xy, z = P[:, :2], float(P[:, 2].mean())
+        over = float(P[:, 2].max()) + 1e-3                  # just above all of it, also where it slopes a little
         # principal axes from the footprint's exact second moments (a triangle's integral of x x^T is
         # A/12 (sum p p^T + (sum p)(sum p)^T)): vertex statistics would tilt with the triangulation
         T2 = tri[idx][:, :, :2]
@@ -488,7 +495,7 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
             def holds(edge, sign):              # and joined to the ceiling: a post across a gap holds nothing
                 for d in offsets:
                     p = c + (edge + sign * d) * axis
-                    if not _inside(target, mesh, float(p[0]), float(p[1]), z + 1e-3):
+                    if not _inside(target, mesh, float(p[0]), float(p[1]), over):
                         return False
                     if _inside(target, mesh, float(p[0]), float(p[1]), z - step):
                         return True

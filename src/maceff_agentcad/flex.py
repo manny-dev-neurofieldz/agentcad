@@ -662,9 +662,11 @@ def run(source: Path, spec: Spec, defines=None, only_case: Optional[str] = None,
     else:
         exact = None
     grid = Grid(polys, spec.grid, spec.nu)
-    held = np.unique(np.concatenate([grid.select(r) for r in spec.held]))
-    if len(held) == 0:
-        raise SpecError("[[held]]: the held regions hold no cell of the section")
+    holds = [grid.select(r) for r in spec.held]
+    for i, nodes in enumerate(holds):
+        if len(nodes) == 0:
+            raise SpecError(f"[[held]] {i + 1}: its region holds no cell of the section")
+    held = np.unique(np.concatenate(holds))
     for name, w in spec.watches.items():
         if len(grid.select(w["at"])) == 0:
             raise SpecError(f"[[watch]] {name}: its region holds no cell of the section")
