@@ -155,7 +155,7 @@ def _winding(points, tri):
 
 def _inside_out_bodies(pts, tris) -> List[Any]:
     """The centres of separate bodies that face against the mesh as a whole and aren't the wall of a cavity.
-    A cavity's wall does face the other way, and lies inside a body that faces the right one."""
+    A cavity's wall does face the other way, and lies inside bodies that face the right one."""
     import numpy as np
     try:
         from scipy.sparse import coo_matrix
@@ -185,8 +185,9 @@ def _inside_out_bodies(pts, tris) -> List[Any]:
     for i in against:
         own = tri[starts[i]:starts[i + 1]].reshape(-1, 3)
         own = own[np.linspace(0, len(own) - 1, min(len(own), looks)).astype(int)]
-        around = right[np.all(lo[right] <= lo[i], axis=1) & np.all(hi[right] >= hi[i], axis=1)]
-        if not any(np.abs(_winding(own, tri[starts[k]:starts[k + 1]])).min() > 0.1 for k in around):
+        around = right[np.all(lo[right] <= hi[i], axis=1) & np.all(hi[right] >= lo[i], axis=1)]
+        # all of them together: a cavity may reach across bodies that overlap
+        if sum((np.abs(_winding(own, tri[starts[k]:starts[k + 1]])) for k in around), np.zeros(len(own))).min() < 0.1:
             found.append((lo[i] + hi[i]) / 2.0)
     return found
 
