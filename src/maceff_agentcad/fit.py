@@ -140,17 +140,22 @@ def _require_closed(mesh) -> None:
                          f"STEP from the source")
 
 
-def _winding(points, tri):
-    """How often the closed surface ``tri`` (N, 3, 3) goes round each point: 1 (or -1) inside, 0 outside."""
+def _winding(point, tri, lo, hi) -> int:
+    """How often the closed surfaces of ``tri`` (N, 3, 3; boxes ``lo``, ``hi``) go round a point, with their sign: the
+    triangles straight above it, facing up less facing down. A point above an edge is given to one side of it only."""
     import numpy as np
-    out = np.empty(len(points))
-    for i, p in enumerate(points):
-        a, b, c = tri[:, 0] - p, tri[:, 1] - p, tri[:, 2] - p
-        la, lb, lc = (np.linalg.norm(v, axis=1) for v in (a, b, c))
-        det = np.einsum("ij,ij->i", a, np.cross(b, c))
-        dot = la * lb * lc + np.einsum("ij,ij->i", a, b) * lc + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb
-        out[i] = np.arctan2(det, dot).sum() / (2.0 * np.pi)
-    return out
+    x, y, z = point
+    T = tri[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y) & (hi[:, 2] > z)]
+    inside = np.zeros(len(T), dtype=bool)
+    for k in range(3):
+        (ax, ay), (bx, by) = T[:, k, :2].T, T[:, (k + 1) % 3, :2].T
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) * (bx - ax) / (by - ay))
+    T = T[inside]
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    T, n = T[n[:, 2] != 0], n[n[:, 2] != 0]
+    above = T[:, 0, 2] - ((x - T[:, 0, 0]) * n[:, 0] + (y - T[:, 0, 1]) * n[:, 1]) / n[:, 2] > z
+    return int(np.sign(n[above, 2]).sum())
 
 
 def _inside_out_bodies(pts, tris) -> List[Any]:
@@ -176,18 +181,21 @@ def _inside_out_bodies(pts, tris) -> List[Any]:
     rel = tri - (pts.min(axis=0) + pts.max(axis=0)) / 2.0
     volume = np.add.reduceat(np.einsum("ij,ij->i", rel[:, 0], np.cross(rel[:, 1], rel[:, 2])), starts[:-1]) / 6.0
     lo, hi = (f.reduceat(g(tri, axis=1), starts[:-1], axis=0) for f, g in ((np.minimum, np.min), (np.maximum, np.max)))
-    facing = volume * (-1.0 if volume.sum() < 0 else 1.0)
+    sign = -1.0 if volume.sum() < 0 else 1.0
     small = 1e-9 * np.abs(volume).max()                      # a body without a volume faces no way
-    right = np.flatnonzero(facing > small)
+    against = np.flatnonzero(volume * sign < -small)
+    looks = int(np.clip(3e8 / max(len(tri) * len(against), 1), 1, 24))        # points per body; fewer on a mesh with very many
+    box_lo, box_hi = tri.min(axis=1), tri.max(axis=1)
     found = []
-    against = np.flatnonzero(facing < -small)
-    looks = int(np.clip(2e8 / max(len(tri) * len(against), 1), 1, 24))        # points per body; fewer where there are many pores
     for i in against:
-        own = tri[starts[i]:starts[i + 1]].reshape(-1, 3)
-        own = own[np.linspace(0, len(own) - 1, min(len(own), looks)).astype(int)]
-        around = right[np.all(lo[right] <= hi[i], axis=1) & np.all(hi[right] >= lo[i], axis=1)]
-        # all of them together: a cavity may reach across bodies that overlap
-        if sum((np.abs(_winding(own, tri[starts[k]:starts[k + 1]])) for k in around), np.zeros(len(own))).min() < 0.1:
+        mine = slice(starts[i], starts[i + 1])
+        some = tri[mine][np.linspace(0, starts[i + 1] - starts[i] - 1, looks).astype(int)]
+        n = np.cross(some[:, 1] - some[:, 0], some[:, 2] - some[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+        # a point of each triangle, a little inside the body: a cavity may touch the wall around it
+        points = np.einsum("tij,i->tj", some, (0.23, 0.36, 0.41)) + sign * 1e-4 * np.linalg.norm(hi[i] - lo[i]) * n
+        # what the others, hollows with their sign, make of the place: material once or more, or the body isn't a cavity
+        if any(sign * (_winding(q, tri, box_lo, box_hi) - _winding(q, tri[mine], box_lo[mine], box_hi[mine])) < 1 for q in points):
             found.append((lo[i] + hi[i]) / 2.0)
     return found
 

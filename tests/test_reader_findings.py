@@ -377,7 +377,9 @@ def test_a_body_that_is_inside_out_among_others_is_refused(tmp_path, turned):
                           ([((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 3, False)], 18 ** 3 - 12 ** 3 + 6 ** 3)):
         assert estimate_interference(block, MeshPart.load(part(*cubes)))["mm3"] == pytest.approx(volume, rel=0.02)
     MeshPart.load(part(((-4, 0, 0), 5, False), ((4, 0, 0), 5, False), ((0, 0, 0), 3, True)))                      # across two
+    MeshPart.load(part(((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 4, False), ((0, 0, 0), 2, True)))  # hollow in hollow
     for cubes in ([((-8, 0, 0), 6, False), ((8, 0, 0), 5, True)],                                                 # beside it
-                  [((0, 0, 0), 8, False), ((7, 0, 0), 3, True)]):                                                 # half in it
+                  [((0, 0, 0), 8, False), ((7, 0, 0), 3, True)],                                                  # half in it
+                  [((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 3, True)]):                           # in its hollow
         with pytest.raises(ValueError, match="1 of its separate bodies"):
             MeshPart.load(part(*cubes))
