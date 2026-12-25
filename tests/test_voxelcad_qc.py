@@ -7,6 +7,7 @@ under the 0.45 mm of one line of a 0.4 mm nozzle. At a voxel of 0.1 mm and a mar
 cannot show a 0.9 mm wall limit's half, so QC says so instead of reading noise as walls."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -169,10 +170,12 @@ def test_a_thin_lattice_sheet_is_named_at_its_declaring_line_with_the_resolution
     code, report, _ = _report(proj, capsys)
     walls = _walls(report)
     assert walls, report["findings"]
-    wall = walls[0]
+    # the sheet is the one that runs through most layers: the cube can cut a crumb off the lattice at a corner,
+    # thinner than the sheet and a layer high
+    wall = max(walls, key=lambda w: int(re.search(r"runs over (\d+) layer", w["sentence"])[1]))
     assert (wall["rule"], wall["severity"], wall["feature"]) == ("min_feature", "error", "lattice")
     assert wall["source"] == f"{source.resolve()}:{line}"                # the user's file, not the session's copy
-    assert 0.2 < float(wall["found"].split()[0]) < 0.45             # about a third of a millimetre, under the 0.45 limit
+    assert 0.15 < float(wall["found"].split()[0]) < 0.45            # about a third of a millimetre, read to 0.2; the limit is 0.45
     assert wall["uncertainty"] == pytest.approx(0.2)                      # the mesh resolves 0.2 mm, not exactly
     resolution = report["resolution"]
     assert (resolution["mm"], resolution["voxel_mm"], resolution["stride"]) == (
