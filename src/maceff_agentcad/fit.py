@@ -108,12 +108,15 @@ class MeshPart:
 
 def _require_closed(mesh) -> None:
     """Refuse a mesh that is not a closed surface: interference by containment is meaningless on it.
-    Names how many edges belong to one triangle (open) or to more than two (non-manifold), and where."""
+    Names how many edges belong to one triangle (open) or to more than two (non-manifold), and where. One whose
+    triangles don't all face the same way is refused too: its columns would read as empty."""
     import numpy as np
     pts, tris = mesh.welded()
     e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
     keys, counts = np.unique(e[:, 0].astype(np.int64) * len(pts) + e[:, 1], return_counts=True)
     open_, many = keys[counts == 1], keys[counts > 2]
+    way = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]).astype(np.int64)
+    same = np.unique(way[:, 0] * len(pts) + way[:, 1], return_counts=True)[1] > 1
     if len(open_) or len(many):
         bits = []
         if len(open_):
@@ -125,6 +128,10 @@ def _require_closed(mesh) -> None:
         raise ValueError(f"{mesh.path}: the mesh is not a closed surface: {'; '.join(bits)}. fit estimates interference "
                          f"by testing points for containment, which needs a closed mesh; repair the mesh or export a "
                          f"STEP from the source")
+    if same.any():
+        raise ValueError(f"{mesh.path}: some triangles face the wrong way ({int(same.sum())} edge(s) run the same way in both "
+                         f"triangles that share them), so inside and outside can't be told; repair the mesh or export a STEP "
+                         f"from the source")
 
 
 def load_part(source: Path, defines=None, require_closed: bool = True):
