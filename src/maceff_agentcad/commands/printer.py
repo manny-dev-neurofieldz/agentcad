@@ -55,7 +55,10 @@ def _emit(args, schema, host, record, lines):
 
 
 def _clock(epoch):
-    return time.strftime("%Y-%m-%d %H:%M", time.gmtime(epoch)) if epoch else "-"
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.gmtime(epoch)) if epoch else "-"
+    except (OverflowError, ValueError, OSError):        # a time no calendar has
+        return "-"
 
 
 def _size(n):
@@ -130,7 +133,11 @@ def cmd_printer_get(args):
         else:
             dest = Path(asked)
         dest = dest.absolute()
-        if dest.exists() and not args.force:
+        try:
+            there = dest.exists()
+        except OSError as e:                          # a name longer than the file system takes
+            raise _Refused(f"cannot write {dest}: {e.strerror or e}; name the file with -o") from None
+        if there and not args.force:
             raise _Refused(f"{dest} exists; use --force to replace it")
         part = dest.with_name(dest.name + ".part")
         try:

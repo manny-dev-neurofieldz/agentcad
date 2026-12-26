@@ -48,8 +48,8 @@ def _filament_preset(base_config, target):
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets import prusaslicer_config as pconfig
     from maceff_agentcad.targets import prusaslicer_presets as presets
-    from maceff_agentcad.targets.prusaslicer import slicer_program
-    if not base_config or target.name != "prusaslicer":
+    from maceff_agentcad.targets.prusaslicer import base_config_path, slicer_program
+    if target.name != "prusaslicer":
         return [], []
     program = slicer_program()
     if not program and not os.environ.get(presets.PROFILES_ENV):
@@ -72,7 +72,7 @@ def _filament_preset(base_config, target):
                          f"the default are judged against the PrusaSlicer {shipped['version']} defaults shipped "
                          f"with maceff-agentcad")
     percent = frozenset(presets.shipped_percent_keys()["keys"])
-    warnings, more = stagecheck.filament_preset_drift(pconfig.load(base_config), bundle, percent, defaults=defaults,
+    warnings, more = stagecheck.filament_preset_drift(pconfig.load(base_config_path({"base_config": base_config})), bundle, percent, defaults=defaults,
                                                       default_source=source)
     return warnings, notes + more
 
@@ -99,6 +99,24 @@ def _advisories(job, written, target, intent, parts, needs, grid_parts, qc_print
         if qcmod.limits(qc_printer, qcmod.QCSettings()).get("max_overhang_deg") is None:
             print(f"  note: {stagecheck.skipped_note(qc_printer.label)}")
     return warnings + stagecheck.support_conflicts(needs, exempt)
+
+
+def _own_settings(finalized, cfg, target_name):
+    """One note per part of an assembly whose own [print] or slice tables state what the plate does not carry: a
+    plate has one set of settings, the assembly's."""
+    from maceff_agentcad import targets
+    said = ("notes", "print_orientation", "target")     # no setting of the slicer
+    plate, plate_native = cfg.print_intent, targets.native_tables(cfg, target_name)
+    notes = []
+    for name, _, part_cfg in finalized:
+        if part_cfg is cfg:
+            continue
+        own = [f"[print] {k} = {v!r}" for k, v in part_cfg.print_intent.items() if k not in said and plate.get(k) != v]
+        own += [f"[slice] {k}" for k, v in targets.native_tables(part_cfg, target_name).items() if plate_native.get(k) != v]
+        if own:
+            notes.append(f"{name} states settings of its own that this plate does not carry ({', '.join(own)}): the "
+                         f"plate takes {cfg.name or 'the assembly'}'s; state them there, or stage {name} alone")
+    return notes
 
 
 def _refuse(message):
@@ -223,6 +241,13 @@ def _cmd_stage(args):
     from maceff_agentcad.targets import stamp
     names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
     names_scanned = names + [f"{job.name}.gcode", f"{job.name}.bgcode"]     # a slice's G-code is made under a hidden name
+    earlier = {}
+    for path in (out_dir / n for n in names_scanned[-2:]):
+        try:
+            if path.is_file():
+                earlier[path] = path.stat().st_mtime_ns
+        except OSError:                             # a folder that can't be entered: write_job says so
+            pass
     try:
         written = target.write_job(job, out_dir)
     except BaseException as e:                      # everything was put back inside write_job
@@ -244,6 +269,8 @@ def _cmd_stage(args):
     if printer is not qc_printer and _size(printer) != _size(qc_printer):
         print(f"  note: QC judged the parts against {qc_printer.label} ({_size(qc_printer)}); they are placed on "
               f"{printer.label} ({_size(printer)}), {_differs(printer, qc_printer)}")
+    for note in _own_settings(finalized, cfg, target.name):
+        print(f"  note: {note}")
     for c in conflicts:
         print(f"  conflict: {c}")
     for u in unmapped:
@@ -256,9 +283,12 @@ def _cmd_stage(args):
         warnings = []
     for w in incomplete + warnings:
         print(f"  warning: {w}")
-    if args.slice:
-        return _slice_and_read(target, written, out_dir, cfg)
-    return 0
+    status = _slice_and_read(target, written, out_dir, cfg) if args.slice else 0
+    for path, mtime in earlier.items():
+        if path.is_file() and path.stat().st_mtime_ns == mtime:
+            print(f"  note: {path.name} was there before this stage, sliced from an earlier project: it does not show "
+                  f"what was staged now; slice the new project before printing")
+    return status
 
 
 def _report_leftovers(stamp, out_dir, names, file):

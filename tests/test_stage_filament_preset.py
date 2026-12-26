@@ -124,6 +124,22 @@ def test_stage_names_a_drifted_filament_through_the_command(tmp_path, monkeypatc
     assert "filament settings differ" in out and "temperature = 240" in out and "Test PLA" in out
 
 
+def test_the_default_base_of_the_user_file_is_compared_too(tmp_path, monkeypatch, capsys, base):
+    from maceff_agentcad.printers import user_config_dir
+    from tests.gcode_fixtures import run_cli
+    from tests.test_stage_warnings import tilted_plate
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv(presets.PROFILES_ENV, str(DATA / "TestVendor.ini"))
+    monkeypatch.setattr("maceff_agentcad.targets.prusaslicer.slicer_program", lambda: None)
+    Path(base).write_text(Path(base).read_text() + '\nfilament_settings_id = "Test PLA"\ntemperature = 240\n')
+    user_config_dir().mkdir(parents=True)
+    (user_config_dir() / "targets.toml").write_text(f'[prusaslicer]\nbase_config = "{base}"\n')
+    project = tilted_plate(tmp_path, monkeypatch, capsys, [("arm", 0, None)])
+    rc, out, err = run_cli(capsys, "stage", project, "--target", "prusaslicer", "-o", tmp_path / "s")
+    assert rc == 0, err
+    assert "filament settings differ" in out and "temperature = 240" in out
+
+
 def test_no_bundle_and_no_slicer_is_quiet(tmp_path, monkeypatch, capsys, base):
     from tests.test_stage_warnings import stage, tilted_plate
     monkeypatch.delenv(presets.PROFILES_ENV, raising=False)

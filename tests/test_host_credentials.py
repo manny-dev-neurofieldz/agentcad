@@ -139,3 +139,11 @@ def test_an_unreadable_file_a_missing_toml_reader_and_a_missing_file_are_named(h
         path.chmod(0o600)
     with pytest.raises(HostConfigError, match="cannot read"):
         credentials.check_private(home / "absent.toml")
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "1e12"])
+def test_a_timeout_no_socket_takes_is_refused_by_name(tmp_path, value):
+    env = {"MACEFF_AGENTCAD_PRUSALINK_URL": "192.0.2.10", "MACEFF_AGENTCAD_PRUSALINK_USER": "u",
+           "MACEFF_AGENTCAD_PRUSALINK_PASSWORD": "p", "MACEFF_AGENTCAD_PRUSALINK_TIMEOUT": value}
+    with pytest.raises(HostConfigError, match="timeout must be a positive number .*at most a day"):
+        load_settings("prusalink", environ=env, path=tmp_path / "none.toml")
