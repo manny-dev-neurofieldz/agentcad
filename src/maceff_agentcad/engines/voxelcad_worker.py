@@ -14,7 +14,7 @@ The job is a dict with:
     defines:      {name: str} overrides
     result_path:  where to write the result JSON
     resolution:   {voxel_size: float|None, grid: int, warn_voxels: int}
-    surface:      {method, lowpass_cutoff, lowpass_order, mc_stride, only_largest_component}
+    surface:      {method, lowpass_cutoff, lowpass_order, mc_stride, only_largest_component, exact}
                   the surface pipeline for renders and export alike
                   voxel_size None means "size the grid from the model's extent
                   so its longest side spans `grid` voxels"
@@ -41,8 +41,14 @@ runs the source, so what is left when the build is done is the final pass's decl
 they are reported as ``metadata["qc_annotations"]``. The mesh's resolution, the voxel edge times
 the marching-cubes stride of the pipeline that ran, is reported as ``metadata["resolution_mm"]``
 for QC to leave unmeasured the walls the mesh is too coarse to show.
+
+What the program and VoxelCAD warn about (``warnings.warn``) is kept from the last pass alone, for the
+same reason, and because the probe's voxels are coarse on purpose. It goes into the result's
+``warnings`` as text and into ``metadata["build_warnings"]`` as records; a record whose ``about`` is
+"mesh" says that the mesh is not all of the part (a wall that vanished, a gap that closed).
 """
 
+import inspect
 import json
 import math
 import os
@@ -50,6 +56,7 @@ import struct
 import sys
 import time
 import traceback
+import warnings
 from typing import Any, Dict, List, Optional
 
 _PROBE_VOXEL = 1.0          # coarse first pass: only the grid limits are read
@@ -107,9 +114,18 @@ def _extent(model) -> List[float]:
     return [float(g.xlim[1] - g.xlim[0]), float(g.ylim[1] - g.ylim[0]), float(g.zlim[1] - g.zlim[0])]
 
 
-def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
-    """Execute the source at the resolved voxel size; returns (model, resolved_voxel_size)."""
+def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any], caught: Optional[List[Any]] = None):
+    """Execute the source at the resolved voxel size; returns (model, resolved_voxel_size).
+    ``caught`` collects the warnings raised; each pass drops those of the pass before it."""
     import voxelcad.environment as ENV
+
+    caught = [] if caught is None else caught
+    before = len(caught)
+
+    def build(voxel_size: float, *, report: bool):
+        del caught[before:]
+        ENV.voxel_size = voxel_size
+        return _harvest(_execute(source), defines, out["warnings"], report=report)
 
     spec = job.get("resolution") or {}
     explicit = spec.get("voxel_size")
@@ -118,8 +134,7 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     source = job["source_path"]
 
     if explicit:
-        ENV.voxel_size = float(explicit)
-        model = _harvest(_execute(source), defines, out["warnings"], report=True)
+        model = build(float(explicit), report=True)
         model.render_volume()
         return model, float(explicit)
 
@@ -128,9 +143,8 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     # is smaller than the probe voxel handed to it, which newer VoxelCADs refuse.
     probe = _PROBE_VOXEL
     for last in (False, False, True):
-        ENV.voxel_size = probe
         try:
-            probe_model = _harvest(_execute(source), defines, out["warnings"], report=True)
+            probe_model = build(probe, report=True)
         except ValueError as e:
             if last or "voxel_size" not in str(e):
                 raise
@@ -147,8 +161,7 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
         raise ValueError("model has zero extent; cannot size a grid from it")
     voxel = longest / grid_target
     # Pass 2: the real build at the derived size.
-    ENV.voxel_size = voxel
-    model = _harvest(_execute(source), defines, out["warnings"], report=False)
+    model = build(voxel, report=False)
     model.render_volume()
     # A boolean's grid before rendering reports one operand's extent while the
     # rendered volume lands on the operands' union grid, so only the rendered
@@ -159,10 +172,14 @@ def _build_at_resolution(job: Dict[str, Any], out: Dict[str, Any]):
     if longest_cells > 1.25 * grid_target:
         actual = max(_extent(model)) - 2.0 * voxel
         voxel = actual / grid_target
-        ENV.voxel_size = voxel
-        model = _harvest(_execute(source), defines, out["warnings"], report=False)
+        model = build(voxel, report=False)
         model.render_volume()
-        out["warnings"].append("grid sized twice: the boolean's rendered extent differed from its probe extent")
+        again = max(int(v) for v in model.grid.res_vector)
+        if again > 1.25 * grid_target:
+            out["warnings"].append(f"the program's own voxel_size sets the grid: {again} voxels along the longest "
+                                   f"side, not the grid = {grid_target} asked for")
+        else:
+            out["warnings"].append("grid sized twice: the boolean's rendered extent differed from its probe extent")
     return model, voxel
 
 
@@ -201,10 +218,21 @@ def _measure(model, voxel: float, spec: Dict[str, Any]) -> Dict[str, Any]:
         md["volume_error"] = _last_line(e)
         return md
 
+    # Packed bits are stored Fortran-ordered so Z-slices are contiguous.
+    vol = bits.reshape(tuple(res), order="F")
+    if occupied:
+        # The box of the part: the grid has room around it, and may hold all that a cutter reaches.
+        box = []
+        for axis, (low, extent) in enumerate(zip(md["bbox_min"], md["bbox_size"])):
+            filled = np.flatnonzero(vol.any(axis=tuple(a for a in range(3) if a != axis)))
+            edge = extent / res[axis]
+            box.append([round(low + n * edge, 9) for n in (int(filled[0]), int(filled[-1]) + 1)])
+        md["bbox"] = box
+        md["bbox_min"] = [low for low, _ in box]
+        md["bbox_size"] = [round(high - low, 9) for low, high in box]
+
     try:
         from scipy import ndimage
-        # Packed bits are stored Fortran-ordered so Z-slices are contiguous.
-        vol = bits.reshape(tuple(res), order="F")
         _, count = ndimage.label(vol)
         md["counts"] = {"solids": int(count)}
     except ImportError as e:
@@ -226,7 +254,7 @@ def _render(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     size = int(spec.get("image_size", 1024))
 
     t0 = time.time()
-    mesh = model.render_surface_mesh(**_surface_kwargs(job))
+    mesh = model.render_surface_mesh(**_surface_kwargs(job, model))
     out["metadata"]["surface"] = _surface_record(job, model, triangles=int(mesh.n_cells), seconds=round(time.time() - t0, 3))
     xmin, xmax, ymin, ymax, zmin, zmax = mesh.bounds
     center = ((xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2)
@@ -256,9 +284,15 @@ def _render(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
 
 # --- the surface pipeline -------------------------------------------------------
 
-def _surface_kwargs(job: Dict[str, Any]) -> Dict[str, Any]:
+def _has_exact(model) -> bool:
+    """Whether the installed VoxelCAD can move a mesh onto the part's shapes: asked of it, not of its version."""
+    return "exact" in inspect.signature(model.render_surface_mesh).parameters
+
+
+def _surface_kwargs(job: Dict[str, Any], model) -> Dict[str, Any]:
     """Keyword arguments for render_surface_mesh() and export() from the job's surface settings,
-    so the picture and the file come from the same pipeline."""
+    so the picture and the file come from the same pipeline. ``exact`` is passed on only when it is asked
+    for; a VoxelCAD without it makes the usual mesh, with a warning."""
     spec = job.get("surface") or {}
     kw: Dict[str, Any] = {}
     if spec.get("method"):
@@ -266,13 +300,19 @@ def _surface_kwargs(job: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("lowpass_cutoff", "lowpass_order", "mc_stride", "only_largest_component"):
         if key in spec:
             kw[key] = spec[key]
+    if spec.get("exact"):
+        if _has_exact(model):
+            kw["exact"] = True
+        else:
+            warnings.warn("exact (--exact) is ignored: the installed VoxelCAD has no exact faces, so this is the "
+                          "usual mesh, with edges a little round")
     return kw
 
 
 def _surface_record(job: Dict[str, Any], model, **extra) -> Dict[str, Any]:
     """Which pipeline actually ran. VoxelCAD's export() takes the fused streaming path (packed bits
     to STL, no intermediate volumes) when the Cython kernel exists, the method is auto or
-    fast_smooth, the isovalue is zero and only_largest_component is off; otherwise it builds the
+    fast_smooth, the isovalue is zero, and only_largest_component and exact are off; otherwise it builds the
     surface mesh (fast_smooth or cdt) and saves it. The decision is reproduced here so the record
     says what happened rather than what was asked for."""
     spec = job.get("surface") or {}
@@ -284,10 +324,12 @@ def _surface_record(job: Dict[str, Any], model, **extra) -> Dict[str, Any]:
         fused = False
     if method == "auto":
         method = "fast_smooth" if fused else "cdt"
-    streaming = fused and method == "fast_smooth" and not spec.get("only_largest_component", False)
+    exact = bool(spec.get("exact")) and _has_exact(model)
+    streaming = fused and method == "fast_smooth" and not spec.get("only_largest_component", False) and not exact
     rec = {"method": method, "streaming": streaming, "kernels": fused,
            "lowpass_cutoff": spec.get("lowpass_cutoff", 0.25), "lowpass_order": spec.get("lowpass_order", 4),
-           "mc_stride": spec.get("mc_stride", 2), "only_largest_component": bool(spec.get("only_largest_component", False))}
+           "mc_stride": spec.get("mc_stride", 2), "only_largest_component": bool(spec.get("only_largest_component", False)),
+           "exact": exact}
     rec.update(extra)
     return rec
 
@@ -314,11 +356,13 @@ def _export(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
         raise ValueError(f"unsupported format {fmt!r}")
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
     t0 = time.time()
-    model.export(path, **_surface_kwargs(job))
+    model.export(path, **_surface_kwargs(job, model))
     if os.path.exists(path) and os.path.getsize(path) > 0:
         out["output_path"] = path
         out["facet_count"] = _stl_facets(path)
         out["metadata"]["surface"] = _surface_record(job, model, triangles=out["facet_count"], seconds=round(time.time() - t0, 3))
+        # a VoxelCAD that has the warning compares every mesh it exports with the voxels
+        out["metadata"]["mesh_checked"] = hasattr(sys.modules.get("voxelcad"), "ThinWallWarning")
     else:
         out["errors"].append("VoxelCAD produced no STL file")
 
@@ -365,11 +409,54 @@ def _require_world_frame() -> None:
 
 # --- entry --------------------------------------------------------------------
 
+#: Warnings for whoever writes a library, not for whoever builds a part with it.
+_FOR_DEVELOPERS = (DeprecationWarning, PendingDeprecationWarning, FutureWarning, ImportWarning, ResourceWarning)
+
+
+#: Where agentcad's user sets what VoxelCAD's texts ask to change.
+_MESH_HINT = "Set it in [engine.voxelcad] of maceff-agentcad.toml: mc_stride, and voxel_size or a larger grid."
+_SIZE_HINT = ("Set the voxels in one place, voxel_size or grid in [engine.voxelcad] of maceff-agentcad.toml, and give "
+              "the program's shapes none: they all take it from there.")
+
+
+def _warning_records(caught: List[Any], source_path: str) -> List[Dict[str, Any]]:
+    """The warnings of a build as records, each once: category, message, the line of the program it points
+    at (None elsewhere), what it is ``about`` ("mesh" when VoxelCAD found that the mesh is not all of the
+    part, else "build"), and a ``hint``: where in the project the advice is followed."""
+    lib = sys.modules.get("voxelcad")               # absent when its import is what failed
+    on_mesh = tuple(c for c in (getattr(lib, name, None) for name in ("ThinWallWarning", "ClosedGapWarning")) if c)
+    records: List[Dict[str, Any]] = []
+    for w in caught:
+        if issubclass(w.category, _FOR_DEVELOPERS) or "Deprecat" in w.category.__name__:
+            continue
+        text, about = str(w.message), "mesh" if issubclass(w.category, on_mesh) else "build"
+        rec = {"category": w.category.__name__, "message": text,
+               "line": int(w.lineno) if w.filename == source_path else None, "about": about,
+               "hint": _MESH_HINT if about == "mesh" else _SIZE_HINT if "voxel_size=" in text else ""}
+        if rec not in records:
+            records.append(rec)
+    return records
+
+
 def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Build the part and render or export it, and report what was warned about on the way, also when it fails."""
+    from maceff_agentcad.engine import warning_text
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")            # a warning of an earlier pass must not silence the last one's
+        try:
+            _run(job, out, caught)
+        finally:
+            records = _warning_records(caught, job["source_path"])
+            if records:
+                out["warnings"] += [warning_text(r) for r in records]
+                out["metadata"]["build_warnings"] = records
+
+
+def _run(job: Dict[str, Any], out: Dict[str, Any], caught: List[Any]) -> None:
     mode = job["mode"]
     t0 = time.monotonic()
     _require_world_frame()
-    model, voxel = _build_at_resolution(job, out)
+    model, voxel = _build_at_resolution(job, out, caught)
 
     spec = job.get("resolution") or {}
     try:
@@ -410,7 +497,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         run(job, out)
     except Exception as e:  # the worker's whole job is to turn any failure into a result record
-        out["errors"].append(_last_line(e))
+        hint = f" {_SIZE_HINT}" if isinstance(e, MemoryError) and "voxel_size" in str(e) else ""
+        out["errors"].append(_last_line(e) + hint)
         out["traceback"] = traceback.format_exc()
     with open(job["result_path"], "w") as f:
         json.dump(out, f, indent=1, default=str)

@@ -28,6 +28,10 @@ and which export formats it supports.
   `lowpass_order`, `mc_stride` and `only_largest_component` tune it for the
   renders and the export alike, and the metadata's `surface` block records
   which pipeline ran with its triangle count and time
+- `exact = true` there, or `--exact` on `render` and `export`, moves the mesh onto
+  the part's shapes (flat faces, sharp edges) where the installed VoxelCAD can
+- VoxelCAD's own warnings (a wall the mesh lost, a gap it closed, one shape with
+  another voxel size) are printed, kept in the record and judged by `qc`
 - Source contract: `def build(**params)` returning the model (overrides are
   coerced to the types of the defaults), or a module-level `model`
 - The grid is sized from the model: by default the longest side spans

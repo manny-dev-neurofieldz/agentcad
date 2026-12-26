@@ -38,7 +38,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 #: The limits a feature may set, by the name QC reads them under.
 LIMIT_KEYS = ("min_wall_mm", "min_feature_mm", "max_overhang_deg", "max_bridge_mm")
 #: The rules a suppression may name.
-RULES = ("build_volume", "min_feature", "min_wall", "max_overhang", "max_bridge")
+RULES = ("build_volume", "min_feature", "min_wall", "max_overhang", "max_bridge", "mesh_complete")
 #: The feature kinds QC knows how to describe; any other kind is kept as written.
 KINDS = ("feature", "wall", "floor", "bridge", "overhang", "hole", "boss", "rib", "pin")
 #: The arguments each declaration takes, under the type an echo line names it with, and the ones it
@@ -132,6 +132,9 @@ def _suppress(where: Mapping[str, Any], registry: List[Dict[str, Any]], rule: st
         raise ValueError(f"suppress: unknown rule {rule!r} (rules: {', '.join(RULES)})")
     if not isinstance(why, str) or not why.strip():
         raise ValueError(f"suppress {rule!r}: a suppression needs its reason (why=...)")
+    if rule == "mesh_complete" and box is not None:
+        raise ValueError("suppress 'mesh_complete': the finding is about the whole mesh and has no place for a box to hold; "
+                         "leave box out")
     registry.append(dict(where, type="suppress", rule=rule, why=why.strip(),
                          box=_box(box, f"suppress {rule!r}") if box is not None else None))
 

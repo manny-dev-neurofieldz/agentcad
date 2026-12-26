@@ -134,6 +134,30 @@ def test_override_changes_the_measured_volume(engine, cube_source, tmp_path):
     assert base.metadata["bbox_size"] == pytest.approx([10.0, 10.0, 10.0], abs=0.2)
 
 
+def test_the_box_is_the_parts_and_not_the_grids(tmp_path):
+    """A tool that reaches out of the part makes the grid of some VoxelCADs larger, and others round it up; the box
+    in the report is that of the part either way."""
+    src = tmp_path / "plate.py"
+    src.write_text("from voxelcad import Cube, Cylinder\n"
+                   "def build():\n"
+                   "    return Cube([20, 10, 3]) - Cylinder(h=30, r=2, center=True).translate([10, 5, 0])\n")
+    result = get_engine("voxelcad", settings={"voxel_size": 0.25}).export(src, tmp_path / "plate.stl")
+    assert result.success, result.errors
+    assert result.metadata["bbox_size"] == pytest.approx([20, 10, 3], abs=0.26)
+    assert result.metadata["bbox_min"] == pytest.approx([0, 0, 0], abs=0.13)
+    low, high = zip(*result.metadata["bbox"])
+    assert [b - a for a, b in zip(low, high)] == pytest.approx(result.metadata["bbox_size"])
+
+
+def test_a_program_that_sets_its_own_voxels_is_said_to_set_the_grid(tmp_path):
+    src = tmp_path / "own.py"
+    src.write_text("from voxelcad import Cube\ndef build():\n    return Cube(10.0, voxel_size=0.1)\n")
+    result = get_engine("voxelcad", settings={"grid": 40}).export(src, tmp_path / "own.stl")
+    assert result.success, result.errors
+    said = [w for w in result.warnings if "grid" in w]
+    assert len(said) == 1 and "the program's own voxel_size" in said[0] and "grid = 40" in said[0], result.warnings
+
+
 def test_two_separated_bodies_count_as_two_solids(engine, tmp_path):
     src = tmp_path / "two.py"
     src.write_text(TWO_CUBES)
