@@ -148,7 +148,10 @@ def _winding(point, tri, lo, hi) -> int:
     T = tri[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y) & (hi[:, 2] > z)]
     inside = np.zeros(len(T), dtype=bool)
     for k in range(3):
-        (ax, ay), (bx, by) = T[:, k, :2].T, T[:, (k + 1) % 3, :2].T
+        a, b = T[:, k, :2], T[:, (k + 1) % 3, :2]
+        # from its smaller end, so that the two triangles that share an edge round it alike
+        turn = ((a[:, 0] > b[:, 0]) | ((a[:, 0] == b[:, 0]) & (a[:, 1] > b[:, 1])))[:, None]
+        (ax, ay), (bx, by) = np.where(turn, b, a).T, np.where(turn, a, b).T
         with np.errstate(divide="ignore", invalid="ignore"):
             inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) * (bx - ax) / (by - ay))
     T = T[inside]

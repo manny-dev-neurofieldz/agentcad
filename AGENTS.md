@@ -293,6 +293,8 @@ Commands: `maceff_agentcad info`
 - What is VoxelCAD for, and how is its grid sized?
 - Which surface pipeline does it render and export with?
 - What does it measure, and what can it not?
+- What does VoxelCAD warn about, and where is that seen?
+- How are flat faces and sharp edges made, and what does it cost?
 
 **6 Camera Presets**
 - Which views can be rendered, and which are rendered by default?
@@ -1041,6 +1043,10 @@ Commands: `maceff_agentcad qc`
 **1.1 Bridges and Floors**
 - When is a ceiling a bridge, and how is its span measured?
 - How is a floor too thin across the layers found?
+
+**1.2 A Mesh That Is Not All of the Part**
+- What says that a wall is missing from the mesh QC measures?
+- How is such a loss made an error, or accepted?
 
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?

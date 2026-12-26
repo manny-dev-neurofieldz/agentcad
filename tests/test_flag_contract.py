@@ -26,6 +26,7 @@ shrink.
 import argparse
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -50,6 +51,16 @@ B3D = "build123d" in list_engines() and get_engine("build123d").available()
 ENGINE_UP = {name: name in list_engines() and get_engine(name).available() for name in ("build123d", "openscad", "voxelcad")}
 
 CHANGES, REFUSES, SAYS = "changes", "refuses", "says"
+
+
+def _voxelcad_has_exact():
+    if not ENGINE_UP["voxelcad"]:
+        return False
+    from voxelcad.voxel_model import VoxelModel
+    return "exact" in inspect.signature(VoxelModel.render_surface_mesh).parameters
+
+
+EXACT_FACES = {"build123d": REFUSES, "openscad": REFUSES, "voxelcad": CHANGES if _voxelcad_has_exact() else SAYS}
 
 
 @dataclass(frozen=True)
@@ -755,6 +766,7 @@ COMMANDS = (
         Cell("--views", ("--views", "top"), CHANGES),
         Cell("--size", ("--size", "32"), CHANGES),
         Cell("--report", ("--report",), CHANGES),
+        Cell("--exact", ("--exact",), EXACT_FACES),
         Cell("--define", ("--define", "size=8"), CHANGES),
         Cell("--define", ("--define", "nosuch=1"), REFUSES),
         Cell("--define", ("--define", "size"), REFUSES),
@@ -763,6 +775,7 @@ COMMANDS = (
     )),
     Command(("export",), {"build123d": ("{D}/rx/build123d/box.py",), "openscad": ("{D}/rx/openscad/box.scad",), "voxelcad": ("{D}/rx/voxelcad/box.py",)}, engine_kinds=True, base=("-o", "{D}/out/part.stl"), cells=(
         Cell("--output", ("--output", "{D}/elsewhere/part.stl"), CHANGES),
+        Cell("--exact", ("--exact",), EXACT_FACES),
         Cell("--format", ("--format", "step"), {"build123d": CHANGES, "openscad": REFUSES, "voxelcad": REFUSES}),
         Cell("--variants", ("--variants", "size=6,8"), CHANGES),
         Cell("--variants", ("--variants", "nosuch=1,2"), REFUSES),

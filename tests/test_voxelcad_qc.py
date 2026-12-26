@@ -134,7 +134,7 @@ def test_a_resolution_of_exactly_half_a_limit_reads_as_that_and_both_wall_rules_
     assert result.success, result.errors
     assert result.metadata["resolution_mm"] == 0.225
     report = qc.run(None, result.output_path, qc.QCSettings(), printer_override="mk4",
-                    resolution_mm=result.metadata["resolution_mm"], grid=qc.mesh_facts(result.metadata))
+                    resolution_mm=result.metadata["resolution_mm"], grid=qc.mesh_facts(result.metadata), mesh_checked=True)
     assert report["not_measured"] == {} and report["sampled"]["walls"]["sections"] > 0
 
 

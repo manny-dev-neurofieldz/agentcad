@@ -49,11 +49,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from maceff_agentcad import printers
+from maceff_agentcad.engine import warning_text
 from maceff_agentcad.findings import Finding
 
 #: Rules QC measures, with their default severity.
 RULES = {"build_volume": "error", "min_feature": "error", "min_wall": "warning", "max_overhang": "warning",
-         "max_bridge": "warning"}
+         "max_bridge": "warning", "mesh_complete": "warning"}
 #: The limit each measured rule reads.
 LIMIT_OF = {"min_feature": "min_feature_mm", "min_wall": "min_wall_mm", "max_overhang": "max_overhang_deg",
             "max_bridge": "max_bridge_mm"}
@@ -637,7 +638,7 @@ def mm_text(value: float) -> str:
 
 def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """What an iteration's metadata says about how a grid engine made its mesh: ``voxel_mm`` (the cell
-    edge) and ``stride`` (of the marching cubes), for the report's words, and ``offset`` (the engine's
+    edge), ``stride`` (of the marching cubes) and ``exact`` (its points moved onto the shapes), for the report's words, and ``offset`` (the engine's
     ``mesh_offset``: where the mesh's origin lies in the program's frame). None when it says none of them."""
     md = metadata or {}
     out: Dict[str, Any] = {}
@@ -651,6 +652,8 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
     stride = surface.get("mc_stride") if isinstance(surface, dict) else None
     if isinstance(stride, int) and not isinstance(stride, bool):
         out["stride"] = max(1, stride)
+    if isinstance(surface, dict) and surface.get("exact"):
+        out["exact"] = True
     try:
         offset = [float(v) for v in md.get("mesh_offset") or ()]
     except (TypeError, ValueError):
@@ -661,7 +664,8 @@ def mesh_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]
 
 
 #: the keys of an export's metadata that say how the mesh it wrote was made and where it sits
-EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset", "resolution_mm_error")
+EXPORT_FACT_KEYS = ("voxel_size", "surface", "resolution_mm", "mesh_offset", "resolution_mm_error", "build_warnings",
+                    "mesh_checked")
 
 
 def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -670,6 +674,28 @@ def export_facts(metadata: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     another VoxelCAD frame or other settings."""
     md = metadata or {}
     return {k: md[k] for k in EXPORT_FACT_KEYS if k in md}
+
+
+def check_mesh_complete(records: Optional[Sequence[Mapping[str, Any]]], qs: QCSettings) -> List[Finding]:
+    """What the engine found missing from the mesh it wrote, a finding each. QC measures that mesh, so a wall
+    that is not in it is a wall no other rule can see. ``records`` is the export's ``build_warnings``."""
+    severity = qs.severity.get("mesh_complete", RULES["mesh_complete"])
+    if severity == "off":
+        return []
+    return [Finding("mesh", severity, None, "all of the part", "a wall the mesh lost is not printed, and no other rule "
+                    "sees it", source="the engine", rule="mesh_complete", layer="the engine's check of its own mesh",
+                    message=warning_text(rec))
+            for rec in records or [] if rec.get("about") == "mesh"]
+
+
+def lost_from_mesh(metadata: Optional[Mapping[str, Any]], qs: QCSettings) -> List[str]:
+    """For a finalized iteration, the sentences of ``mesh_complete`` its export earned and its program did not
+    accept: what a reader of the exported file must hear wherever it goes next."""
+    md = metadata or {}
+    if any(s["rule"] == "mesh_complete" and s.get("box") is None
+           for s in Annotated.from_records(md.get("qc_annotations")).suppressions):
+        return []
+    return [f.sentence() for f in check_mesh_complete((recorded_facts(md) or {}).get("build_warnings"), qs)]
 
 
 def recorded_facts(metadata: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -926,7 +952,8 @@ def _apply_suppressions(pairs, ann: Annotated, tol: float) -> Tuple[List[Tuple[A
 def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str] = None,
         annotations: Optional[Sequence[Dict[str, Any]]] = None, origin_of: Optional[Dict[str, str]] = None,
         resolution_mm: Optional[float] = None, grid: Optional[Mapping[str, Any]] = None,
-        no_mesh_reason: Optional[str] = None) -> Dict[str, Any]:
+        no_mesh_reason: Optional[str] = None,
+        build_warnings: Optional[Sequence[Mapping[str, Any]]] = None, mesh_checked: bool = False) -> Dict[str, Any]:
     """Judge one part's mesh (an STL): the printer, every limit with its layer, the findings, what
     each measurement sampled, and the rules not measured (with why). ``annotations`` are the records
     the part's program made (``maceff_agentcad.annotate``, or an OpenSCAD program's echo lines); ``origin_of``
@@ -941,7 +968,10 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     ``grid`` (``mesh_facts(metadata)``) is how a grid engine made the mesh: the voxel edge and stride, for
     the words, and the ``offset`` that puts a mesh written from the grid's corner back in the program's
     frame, where its feature boxes are. ``no_mesh_reason`` replaces "no mesh of the part to measure" in
-    the rules not measured, when ``stl`` is None because the mesh's facts are unknown."""
+    the rules not measured, when ``stl`` is None because the mesh's facts are unknown. ``build_warnings``
+    is the metadata key of that name from the export that wrote the mesh (``check_mesh_complete``), and
+    ``mesh_checked`` says that the engine compared that mesh with the part. Where it didn't, a mesh read off
+    a grid (one with a ``resolution_mm``) has ``mesh_complete`` among the rules not measured."""
     res = None
     if resolution_mm is not None:
         try:
@@ -980,6 +1010,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
         if "build_volume" not in not_measured:
             pairs.append((check_build_volume(mesh.tri.reshape(-1, 3), printer, pose,
                                              qs.severity.get("build_volume", RULES["build_volume"])), None, None))
+        pairs += [(f, None, None) for f in check_mesh_complete(build_warnings, qs)]
         in_force = limits_in_force(lim, ann)
         rules, noise, unreadable = WALL_RULES, 0.0, {}
         if res is not None:             # a coarse mesh is read for the rules it can show, with its resolution as the doubt
@@ -1028,6 +1059,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     for key in lim:
         if key not in measured_limits:
             not_measured.setdefault(key, "no measurement for this rule yet")
+    if mesh is not None and res is not None and not mesh_checked:   # last: the part's own rules are read first
+        not_measured.setdefault("mesh_complete", "the engine that made this mesh didn't compare it with the part")
     report = {"printer": printer.to_dict(), "pose": pose or {"up": [0, 0, 1], "spin_deg": 0}, "pose_from": pose_from,
               "gate": qs.gate, "limits": {k: {"value": v, "layer": layer_name} for k, (v, layer_name) in lim.items()},
               "sampled": sampled, "findings": [f.to_dict() for f in found + loose_findings],

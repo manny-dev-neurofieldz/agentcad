@@ -30,6 +30,7 @@ def _thin(report):
 
 def _run(stl, **kw):
     settings = kw.pop("settings", qc.QCSettings())
+    kw.setdefault("mesh_checked", True)              # these tests are about the resolution alone
     return qc.run(None, stl, settings, printer_override=MK4, **kw)
 
 

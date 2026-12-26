@@ -54,6 +54,8 @@ Choose the engine by what the part must be. Each row is what an engine gives you
 - What is VoxelCAD for, and how is its grid sized?
 - Which surface pipeline does it render and export with?
 - What does it measure, and what can it not?
+- What does VoxelCAD warn about, and where is that seen?
+- How are flat faces and sharp edges made, and what does it cost?
 
 **6 Camera Presets**
 - Which views can be rendered, and which are rendered by default?
@@ -102,11 +104,13 @@ The keys an engine may report are fixed so that the tray and every later check r
 
 A session needs geometry from every iteration. When a render carries no volume and the engine exports STL, the session exports a mesh and measures it, so an OpenSCAD iteration still reports its box, volume and solid count; a lone `maceff_agentcad render` does not (`maceff-agentcad-render-export`).
 
+What the program and its CAD library warned about while the part was built is reported as `build_warnings`, a record each: `category`, `message`, `line` (of the program), `about` (`mesh` when the exported mesh is not all of the part, else `build`) and `hint` (where in the project the advice is followed). VoxelCAD supplies them (section 5). The tray lists every one, the iteration's record keeps them, and QC judges those about the mesh (`maceff-agentcad-qc`, section 1.2).
+
 Three more keys are for QC and not for the tray (`maceff-agentcad-qc`); the iteration keeps them with the rest:
 
 - `qc_annotations`: the features, suppressions and print pose a program declared, as records that each carry the `file` and `line` it was declared at. build123d and VoxelCAD supply them from the program's `maceff_agentcad.annotate` calls, one build's worth (VoxelCAD executes a source more than once to size its grid, and keeps the last pass's). OpenSCAD supplies them from the `echo("MACEFF_AGENTCAD_QC", ...)` lines in its output, each distinct line once, with a line of None because an echo carries none. An engine whose program declares nothing leaves the key out.
 - `resolution_mm`: the finest feature the part's mesh can show, in model units. VoxelCAD sets it to its largest voxel edge times the marching-cubes stride of the pipeline that ran. A B-rep or CSG engine, whose mesh is exact to its tessellation, leaves it unset; QC reads a missing value as an exact mesh.
-- `mesh_offset`: where the origin of the exported mesh lies in the frame the program builds in. The VoxelCAD engine requires a release that declares `EXPORT_FRAME = "world"`, which writes the mesh where the program built the part, so it reports `[0, 0, 0]` (the key stays, so a record says it measured the frame). A VoxelCAD without that name, or with any other value, is refused before anything is built: the run fails and the error names the value found, says the mesh's position could not be trusted, and says to install VoxelCAD from https://github.com/cversek/voxelcad and rebuild its kernels with `python setup.py build_ext --inplace`. Sessions saved by an older release hold a non-zero `mesh_offset` (the grid's corner, the same point as `bbox_min`); QC still reads that record and puts the saved mesh back, but nothing new is written that way. The offset is read from the export that wrote the mesh QC reads, so a saved session's iterations are still judged by the finalize export's; an engine that writes the mesh where the program built it leaves the key out.
+- `mesh_offset`: where the origin of the exported mesh lies in the frame the program builds in. The VoxelCAD engine requires a release that declares `EXPORT_FRAME = "world"`, which writes the mesh where the program built the part, so it reports `[0, 0, 0]` (the key stays, so a record says it measured the frame). A VoxelCAD without that name, or with any other value, is refused before anything is built: the run fails and the error names the value found, says the mesh's position could not be trusted, and says to install VoxelCAD from https://github.com/cversek/voxelcad and rebuild its kernels with `python setup.py build_ext --inplace`. Sessions saved by an older release hold a non-zero `mesh_offset` (the grid's corner); QC still reads that record and puts the saved mesh back, but nothing new is written that way. The offset is read from the export that wrote the mesh QC reads, so a saved session's iterations are still judged by the finalize export's; an engine that writes the mesh where the program built it leaves the key out.
 
 ## 2 Python Sources: the Program Contract
 
@@ -136,11 +140,29 @@ A `.scad` file declares its features for QC with `echo("MACEFF_AGENTCAD_QC", ...
 
 VoxelCAD models on a voxel grid: implicit shapes, lattices and gyroids, booleans of anything with an inside, and parts whose geometry is easier to state as a field than as faces. Every build runs in a worker process with a time limit, so an oversized grid or a process killed for memory is reported as an error.
 
-The grid is sized from the model: `grid` voxels along its longest side (default 256), so a small and a large part build at the same cell count, unless `voxel_size` sets the cell edge directly; `warn_voxels` warns above a cell count (default 64 million). The surface used for renders and for the exported STL is the same: `surface_method` `auto` (the default; the fused streaming pipeline when its compiled kernels are present), `fast_smooth` or `cdt`; the staircase of the voxels is removed by a low-pass filter of `lowpass_cutoff` cycles per voxel (default 0.25; raise it towards 0.35 on a coarse grid whose thin walls are only a few voxels thick) and `lowpass_order` (default 4), then contoured with marching cubes at `mc_stride` (default 2, which loses nothing under the default cutoff). `only_largest_component` keeps the largest connected piece. Also `timeout`, `export_timeout`, `color` and `background`. Exports: STL.
+The grid is sized from the model: `grid` voxels along its longest side (default 256), so a small and a large part build at the same cell count, unless `voxel_size` sets the cell edge directly; `warn_voxels` warns above a cell count (default 64 million). The surface used for renders and for the exported STL is the same: `surface_method` `auto` (the default; the fused streaming pipeline when its compiled kernels are present), `fast_smooth` or `cdt`; the staircase of the voxels is removed by a low-pass filter of `lowpass_cutoff` cycles per voxel (default 0.25; raise it towards 0.35 on a coarse grid whose thin walls are only a few voxels thick) and `lowpass_order` (default 4), then contoured with marching cubes at `mc_stride` (default 2, which loses nothing under the default cutoff). `only_largest_component` keeps the largest connected piece. `exact` is below. Also `timeout`, `export_timeout`, `color` and `background`. Exports: STL.
 
-It reports the grid (resolution, voxel size, target), the surface pipeline that ran, the box, the occupied voxels, the volume (occupied cells times the cell volume) and the solid count (connected components on the grid). Area, validity and a face census have no meaning on a grid and are not reported.
+It reports the grid (resolution, voxel size, target), the surface pipeline that ran, the box of the filled cells, the occupied voxels, the volume (occupied cells times the cell volume) and the solid count (connected components on the grid). Area, validity and a face census have no meaning on a grid and are not reported.
 
 For QC it also reports `resolution_mm` (the voxel edge times the marching-cubes stride of the pipeline that ran, so `voxel_size = 0.1` at the default `mc_stride = 2` is 0.2 mm), `mesh_offset` (zero: the engine refuses a VoxelCAD that does not declare `EXPORT_FRAME = "world"`) and the program's `qc_annotations`. The worker executes a source twice or three times when the grid is sized from the model, and the annotation registry is cleared before each pass, so the declarations reported are the last pass's, one of each. A wall thinner than about the resolution does not survive the contouring, so QC reads a width off the mesh only where the resolution is at most half the limit (`maceff-agentcad-qc`, section 4); pick `voxel_size` and `mc_stride` for the walls the part must be checked for.
+
+`exact = true` moves the finished mesh onto the shapes the part is made of: faces come out flat, edges sharp and rims round, where the usual mesh has edges rounded over about a voxel. Set it in `[engine.voxelcad]` for a project, or pass `--exact` to `maceff_agentcad render` or `export` for one run. Three things to know:
+
+- The record's `surface` block has `exact` true or false for the mesh that was made, and QC names it beside the resolution. A VoxelCAD that has no exact faces makes the usual mesh and says so in a warning.
+- It brings nothing back: a wall or slot the grid lost stays lost, so `resolution_mm` and the rules QC can read are the same as without.
+- It takes longer: under a second for a 60 mm plate, 15 to 20 s for a 20 mm block of gyroid, more where the shapes are finer than the grid. Raise `timeout` and `export_timeout` for those. A part made only from an array or an imported mesh has no shapes and is refused.
+
+Use it for a part with flat faces, bores and countersinks: along the rounded edges of the usual mesh QC finds slivers of overhang that are not in the part. A lattice gains little.
+
+What VoxelCAD warns about while it builds the last pass is printed by the command and kept as `build_warnings`:
+
+- `ThinWallWarning`: a wall, post or fin of the part is not in the mesh, or is there in part. `ClosedGapWarning`: a slot, hole or channel closed in the mesh. Both name the place and what to change; `mc_stride = 1` first, then a smaller `voxel_size`. A VoxelCAD without these names does not check its mesh, and then nothing is said.
+- Shapes whose voxel sizes are far apart: one has a `voxel_size` in the program and another has none, and the finer one is used for the whole part. Give the program's shapes no `voxel_size`; `voxel_size` or `grid` in the project's `[engine.voxelcad]` then holds for all of them.
+- A part whose voxels would take more than half of the free memory is refused with a `MemoryError` that names a `voxel_size` that fits; the iteration fails with it.
+
+A changed setting reaches the next iteration. An export that is already there is kept as it was, with its warnings: `maceff_agentcad session finalize PROJECT --export-all` makes it again with the settings of now.
+
+The check does not see everything: a thin wall that comes out full of holes can pass it. Look at the render, and declare the wall as a feature so that QC reads its width.
 
 ## 6 Camera Presets
 
@@ -159,7 +181,7 @@ An engine subclasses the engine base class, declares its source extension, its e
 | Good at | fillets, chamfers, lofts, sweeps; STEP; parts that are measured, mated or rebuilt from an original | parametric families; OpenSCAD libraries such as BOSL2; fast plain CSG | lattices, gyroids, implicit shapes, booleans of fields |
 | Exports | STL, STEP, 3MF, SVG | STL, 3MF, OFF, AMF | STL |
 | Measures | box, volume, area, counts, validity, face census, short edges, twisted faces | facet count on render; box, volume and solids from its STL in a session | grid, volume by cells, solids by connected components, resolution |
-| Cannot | lattices at any useful density | report faces or a census; write STEP | exact edges, a face census, STEP; walls under about its resolution |
+| Cannot | lattices at any useful density | report faces or a census; write STEP | exact edges (but see `exact`, section 5), a face census, STEP; walls under about its resolution |
 | QC declarations | `maceff_agentcad.annotate` calls | `echo("MACEFF_AGENTCAD_QC", ...)` lines | `maceff_agentcad.annotate` calls |
 
 When two engines could build a part, prefer the one that can also check it: a part that will be mated or measured belongs in build123d even when OpenSCAD would draw it faster, because only a B-rep carries the faces the fit and the probes read (`maceff-agentcad-fit`, `maceff-agentcad-probe-inspect`).

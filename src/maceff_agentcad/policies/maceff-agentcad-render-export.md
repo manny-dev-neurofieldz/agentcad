@@ -58,6 +58,8 @@ Most design work runs in a session, which keeps every iteration and compares eac
 
 `--report` prints the measured report instead of the raw metadata: the tray an iteration prints, with values but no changes (there is no previous iteration), and its warnings on stderr.
 
+`--exact`, on `render` and on `export`, gives a VoxelCAD part flat faces and sharp edges for this one run (`maceff-agentcad-engines`, section 5); an engine without the setting refuses it with exit 2.
+
 ### 1.1 When a Session Is the Better Tool
 
 A lone render keeps no history: nothing compares it with the previous attempt, so the tray's change lines are absent and a source edit that changed nothing measurable goes unnoticed. It also takes neither the project's `[output] default_views` nor its `image_size`. For an OpenSCAD source the render measures only the facet count, because OpenSCAD's geometry is measured from an exported mesh, which an iteration makes and a lone render does not. Use `render` for one look; use a session (`maceff-agentcad-session`) for anything that will be iterated.

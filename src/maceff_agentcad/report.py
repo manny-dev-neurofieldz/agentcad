@@ -22,6 +22,7 @@ engine did not report prints as "n/a"; nothing is guessed.
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from maceff_agentcad.engine import warning_text
 from maceff_agentcad.findings import Finding
 
 _CENSUS_ORDER = ("plane", "cylinder", "cone", "sphere", "torus", "bspline", "other")
@@ -115,6 +116,12 @@ def compared_with(records: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str,
     return None
 
 
+def _box_of_grid(md: Mapping[str, Any]) -> bool:
+    """Whether a voxel iteration's box is its grid's, as an agentcad before ``surface.exact`` recorded it."""
+    surface = md.get("surface")
+    return isinstance(surface, dict) and "exact" not in surface
+
+
 def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                    source_changed: Optional[bool] = None,
                    expected_solids: Optional[int] = None,
@@ -144,6 +151,8 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
 
     size = cur.get("bbox_size")
     psize = prev.get("bbox_size")
+    if psize is not None and _box_of_grid(prev) and not _box_of_grid(cur):
+        psize = None                    # an older agentcad's record: the difference is the grid's room, not the part's
     if size is not None:
         line = f"{'bbox':<10} {_fmt(size)}"
         if psize is not None:
@@ -205,6 +214,10 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
         rep.lines.append(f"{'runtime':<10} {_fmt(cur['runtime_s'])} s")
 
     # --- warnings -----------------------------------------------------------
+    for rec in cur.get("build_warnings") or []:
+        on_mesh = rec.get("about") == "mesh"
+        rep.warn("mesh_complete" if on_mesh else "build_warning", "mesh" if on_mesh else "build", None, "no warning",
+                 warning_text(rec), layer="the engine")
     solids = counts.get("solids")
     expect = expected_solids if expected_solids is not None else cur.get("expected_solids")
     if solids is not None and expect is not None and int(solids) != int(expect):
