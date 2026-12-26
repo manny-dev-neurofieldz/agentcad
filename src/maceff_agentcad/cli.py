@@ -63,6 +63,17 @@ def _check_source(engine, source, args, defines=None, flag="-D"):
         sys.exit(2)
 
 
+def _apply_exact(engine, args):
+    """``--exact`` for this one run, over the project's setting; an engine without the setting refuses it."""
+    if not getattr(args, "exact", False):
+        return
+    if "exact" not in engine.known_settings:
+        print(f"Error: --exact: {engine.name} has no such setting; it is for a grid engine's mesh (voxelcad)",
+              file=sys.stderr)
+        sys.exit(2)
+    engine.override_setting("exact", True)
+
+
 def _engine_for(engine_name, cfg):
     """Resolve the engine: explicit flag, else the project config, else openscad.
 
@@ -91,6 +102,7 @@ def cmd_render(args):
         print(f"Error: {engine.name} is not available.", file=sys.stderr)
         sys.exit(1)
 
+    _apply_exact(engine, args)
     output_dir = Path(args.output_dir) if args.output_dir else source.parent / "output"
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -99,24 +111,28 @@ def cmd_render(args):
     _check_source(engine, source, args, defines)
     result = engine.render(source, output_dir, views=views, image_size=args.size, defines=defines)
 
-    for warn in result.warnings:
-        print(f"Warning: {warn}", file=sys.stderr)
-    for err in result.errors:
-        print(f"Error: {err}", file=sys.stderr)
-
-    for view_name, img_path in result.images.items():
-        print(f"  {view_name}: {img_path}")
+    rep = None
     if getattr(args, "report", False):
         from maceff_agentcad.report import feature_effect, render_lines
         rep = feature_effect(None, result.metadata,
                              expected_solids=int(engine.setting("expected_solids")),
                              short_edge_mm=float(engine.setting("short_edge_mm")))
+    for warn in result.warnings:
+        if rep is None or warn not in rep.warnings:          # the report says it below
+            print(f"Warning: {warn}", file=sys.stderr)
+    for err in result.errors:
+        print(f"Error: {err}", file=sys.stderr)
+
+    for view_name, img_path in result.images.items():
+        print(f"  {view_name}: {img_path}")
+    if rep is not None:
         print("Report:")
         for line in render_lines(rep):
             print(line, file=sys.stderr if line.lstrip().startswith("warning:") else sys.stdout)
     else:
         for key, value in result.metadata.items():
-            print(f"  {key}: {value}")
+            if key != "build_warnings":                      # printed above, as warnings
+                print(f"  {key}: {value}")
 
     if result.success:
         print(f"\nRendered {len(result.images)} view(s) in {result.render_time_ms:.0f}ms")
@@ -146,6 +162,7 @@ def cmd_export(args):
               file=sys.stderr)
         sys.exit(2)
     _check_source(engine, source, args, defines)
+    _apply_exact(engine, args)
     knob = (getattr(args, "variants", None) or "").partition("=")[0].strip()
     if knob:
         _check_source(engine, source, args, {knob: ""}, flag="--variants")
@@ -179,6 +196,8 @@ def cmd_export(args):
         print(f"Warning: {warn}", file=sys.stderr)
     if result.success:
         facets = f", {result.facet_count} facets" if result.facet_count else ""
+        if (result.metadata.get("surface") or {}).get("exact"):
+            facets += ", exact faces"
         print(f"Exported: {result.output_path} ({fmt}{facets}, {result.render_time_ms:.0f}ms)")
     else:
         for err in result.errors:
@@ -452,8 +471,10 @@ def cmd_session_iterate(args):
     session.save_state()
     print(f"Iteration v{it.number} recorded")
     if it.render_result:
+        shown = it.report.warnings if it.report and it.render_result.success else []
         for warn in it.render_result.warnings:
-            print(f"  Warning: {warn}", file=sys.stderr)
+            if warn not in shown:                            # the report says it below
+                print(f"  Warning: {warn}", file=sys.stderr)
     if it.render_result and it.render_result.success:
         print(f"  Rendered {len(it.image_paths)} view(s) in {it.render_result.render_time_ms:.0f}ms")
         for view, path in it.image_paths.items():
@@ -502,6 +523,10 @@ def _iterate_parts(cfg, source, code, args):
             counts = it.metadata.get("counts") or {}
             line += f"; volume {it.metadata.get('volume', 'n/a')}, solids {counts.get('solids', 'n/a')}"
         print(line)
+        shown = it.report.warnings if it.report else []
+        for w in it.render_result.warnings if it.render_result else []:
+            if w not in shown:
+                print(f"    warning: {w}", file=sys.stderr)
         if it.report:
             for w in it.report.warnings:
                 print(f"    warning: {w}", file=sys.stderr)
@@ -604,7 +629,7 @@ def cmd_session_finalize(args):
             print(f"  assembly viewer: {len(gathered)} part mesh(es) gathered")
 
     already = session._finalized
-    html_path = session.finalize(export_all=getattr(args, "export_all", False))
+    html_path = session.finalize(export_all=getattr(args, "export_all", False), findings_shown=True)
     session.save_state()
     if session.qc_failed:
         print("Session held by the QC gate: viewer written, no print manifest, not marked finalized.")
@@ -1652,6 +1677,8 @@ def cmd_check(args):
 # policy contract, exporters) can walk it.
 
 DEFINE_HELP = "Override a model parameter (repeatable)"
+EXACT_HELP = ("Move the mesh onto the shapes the part is made of: flat faces, sharp edges (VoxelCAD; slower; "
+              "exact in the project's [engine.voxelcad] does the same for every command)")
 SLICED_FILE_HELP = "Sliced file: Prusa binary G-code (.bgcode) or plain G-code"
 
 
@@ -1666,6 +1693,7 @@ def _register_render_export(sub, groups):
                           help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
     p_render.add_argument("--report", action="store_true",
                           help="Print the measured report (the tray) instead of raw metadata")
+    p_render.add_argument("--exact", action="store_true", help=EXACT_HELP)
     p_render.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help=DEFINE_HELP)
     p_render.set_defaults(func=cmd_render)
 
@@ -1678,6 +1706,7 @@ def _register_render_export(sub, groups):
                           help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
     p_export.add_argument("--variants", metavar="KNOB=v1,v2,...", default=None,
                           help="Export one file per value of KNOB, the value in each filename (a clearance plate)")
+    p_export.add_argument("--exact", action="store_true", help=EXACT_HELP)
     p_export.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help=DEFINE_HELP)
     p_export.set_defaults(func=cmd_export)
 
