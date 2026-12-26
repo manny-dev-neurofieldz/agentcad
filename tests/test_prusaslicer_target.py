@@ -869,3 +869,41 @@ def test_stage_slice_with_the_real_slicer_writes_a_file_the_check_and_the_suppor
     made = [p for p in (tmp_path / "staged").iterdir() if p.suffix in (".gcode", ".bgcode")]
     assert len(made) == 1 and check.embedded_config(made[0])["layer_height"] == "0.25"
     assert "0 error(s)" in out
+
+
+# --- values that would reach the slicer as something else -------------------------------------------------
+
+def _settings(stl, base, **fields):
+    return ps.resolve(job_for(stl, base, **fields), pconfig.load(base))
+
+
+def test_a_native_range_does_not_displace_the_value_print_states(stl, base):
+    r = _settings(stl, base, intent={"layer_height": 0.1}, native={"layer_height": {"min": 0.05, "max": 0.3}})
+    assert r.settings["layer_height"] == "0.1", "not the base's 0.25"
+    assert any("layer_height" in n and "0.1, is written" in n for n in r.notes)
+
+
+@pytest.mark.parametrize("word", ["true", "Yes", "off"])
+def test_a_switch_given_as_a_word_is_refused_since_the_slicer_reads_it_as_off(stl, base, word):
+    with pytest.raises(TargetError, match="support_material .*without quotes"):
+        _settings(stl, base, native={"support_material": word})
+    assert _settings(stl, base, native={"support_material": True}).settings["support_material"] == "1"
+
+
+def test_a_bare_infill_density_gets_its_percent_sign_and_a_share_is_refused(stl, base):
+    for given, written in ((25, "25%"), ("40%", "40%"), (0, "0%"), (12.5, "12.5%")):
+        assert _settings(stl, base, native={"fill_density": given}).settings["fill_density"] == written
+    with pytest.raises(TargetError, match="0.25% or 25%"):
+        _settings(stl, base, native={"fill_density": 0.25})
+
+
+@pytest.mark.parametrize("key", ["walls", "layer_height"])
+def test_an_infinite_intent_is_refused(key):
+    with pytest.raises(TargetError, match=f"{key} must be a number"):
+        ps.map_intent({key: float("inf")})
+
+
+def test_the_generic_plate_refuses_two_parts_of_one_name(tmp_path, stl):
+    big = _box_stl(tmp_path / "big.stl", (20.0, 20.0, 20.0))
+    with pytest.raises(TargetError, match="two parts are named x"):
+        targets.get_target("generic").write_job(Job("dup", [JobPart("x", stl), JobPart("x", big)]), tmp_path / "g")

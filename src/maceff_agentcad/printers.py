@@ -16,6 +16,7 @@ the slicer writes into its ``M862.3`` line, such as ``MK4``; a file's model may 
 matches ``MK4``).
 """
 
+import math
 import os
 import sys
 from dataclasses import dataclass
@@ -111,9 +112,14 @@ def from_table(name: str, table: Mapping[str, Any], source: str) -> Printer:
         raise ValueError(f"printer {name} ({source}): process must be one of {', '.join(PROCESSES)}, not {process!r}")
     try:
         x, y, z = (float(v) for v in table["build_volume"])
+        if isinstance(table["build_volume"], str) or not all(math.isfinite(v) and v > 0 for v in (x, y, z)):
+            raise ValueError
     except (KeyError, TypeError, ValueError):
-        raise ValueError(f"printer {name} ({source}): build_volume must be three numbers [x, y, z]")
+        raise ValueError(f"printer {name} ({source}): build_volume must be three numbers [x, y, z], each over 0") from None
     nozzle = table.get("nozzle_mm")
+    if nozzle is not None and (isinstance(nozzle, bool) or not isinstance(nozzle, (int, float))
+                               or not (math.isfinite(nozzle) and nozzle > 0)):
+        raise ValueError(f"printer {name} ({source}): nozzle_mm must be a number over 0, not {nozzle!r}")
     flags = {}
     for key in ("nozzle_hardened", "nozzle_high_flow"):
         if table.get(key) is not None and not isinstance(table[key], bool):

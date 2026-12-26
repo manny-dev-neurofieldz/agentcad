@@ -144,7 +144,9 @@ A mapped or native key that the base configuration does not carry is refused by 
 
 A string value is written the way PrusaSlicer spells it. A list of strings (`filament_notes`, `filament_settings_id`, ...) gets one item per element of a TOML list, each quoted only where the slicer quotes. A value with real line breaks (a multi-line `start_gcode` given as a TOML multi-line string) is plain text: its breaks and backslashes are escaped, its quotes and tabs stay as they are. A value on one line is written as given, so one copied from a configuration, where a break is already the two characters `\n`, is not escaped twice; there, `\\` is a backslash and any other backslash escapes the character after it (`\t` is the letter t, not a tab). A value that ends in a lone backslash is refused, as the slicer refuses it.
 
-A native entry that states a range or a reason but no value (`temperature = { min = 270, max = 285 }`) is a check for `maceff_agentcad gcode check`, not a setting. It is not written, and the target says so.
+A switch given as a word in quotes (`support_material = "true"`) is refused, since PrusaSlicer reads every such word as 0. A bare number for `fill_density` gets its percent sign (`25` is written `25%`); a bare number over 0 and up to 1 could be a share or a percentage and is refused.
+
+A native entry that states a range or a reason but no value (`temperature = { min = 270, max = 285 }`) is a check for `maceff_agentcad gcode check`, not a setting. It is not written, and the target says so. Where `[print]` states a value for the same setting, that value is written.
 
 ### 2.3 What Is Never Written
 
