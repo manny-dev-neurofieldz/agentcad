@@ -72,6 +72,15 @@ def test_an_iterate_is_recognized_however_the_line_is_written(tmp_path, command)
     assert out and "tray: 2 solids" in out["hookSpecificOutput"]["additionalContext"]
 
 
+def test_a_cd_to_the_home_of_no_user_is_no_error(tmp_path):
+    """The hook sees every shell line; this one ended it with a traceback."""
+    _session(tmp_path / "bracket", warnings=["2 solids"])
+    line = "cd ~nosuchuser_here && ls"
+    assert not plugin_hooks.run("post-tool-use", _bash(line, tmp_path))
+    out = plugin_hooks.run("post-tool-use", _bash(line + "; maceff_agentcad session iterate bracket p.py", tmp_path))
+    assert "tray: 2 solids" in out["hookSpecificOutput"]["additionalContext"]
+
+
 def test_a_long_list_is_cut_with_the_count_left_and_a_clean_iteration_says_so(tmp_path):
     _session(tmp_path / "many", warnings=[f"warning {i}" for i in range(11)])
     text = plugin_hooks.run("post-tool-use", _bash("cd x && maceff_agentcad session iterate many p.py", tmp_path))[

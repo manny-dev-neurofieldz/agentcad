@@ -81,7 +81,8 @@ def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, s
     found, folder = [], Path(cwd or ".")
     for call in calls:
         if call[:1] == ["cd"] and len(call) > 1:
-            folder = folder / Path(call[1]).expanduser()
+            with contextlib.suppress(RuntimeError):      # ~name of no user here: the shell stays where it is
+                folder = folder / Path(call[1]).expanduser()
         for i, w in enumerate(call):
             if Path(w).name != "maceff_agentcad" or call[i + 1:i + 3] != ["session", "iterate"]:
                 continue
