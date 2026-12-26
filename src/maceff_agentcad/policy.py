@@ -152,6 +152,8 @@ def line_range(text: str, spec: str) -> Tuple[int, List[str]]:
         end = int(end_s) if end_s else len(lines)
     except ValueError:
         raise PolicyError(f"bad line range {spec!r}: expected START:END, for example 50:100")
+    if not 0 <= start < min(end, len(lines)):
+        raise PolicyError(f"line range {spec!r} holds no line: lines count from 1, and this policy has {len(lines)}")
     return start + 1, lines[start:end]
 
 
