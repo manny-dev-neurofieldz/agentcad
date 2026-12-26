@@ -132,7 +132,7 @@ def plugin_readme(b: Bundle) -> str:
 
 This plugin carries {b.name}'s skills, its design-reviewer agent and three hooks. The skills ask questions; the
 answers are in {b.name}'s policies, which they read from the installed package when they run
-(`{b.name} policy list`), so the plugin never goes stale against the version installed.
+(`{CMD} policy list`), so the plugin never goes stale against the version installed.
 
 ## Skills
 
@@ -140,9 +140,9 @@ answers are in {b.name}'s policies, which they read from the installed package w
 
 ## What it needs
 
-The `{b.name}` command, version {b.version}, installed where the plugin is used (`pip install {b.name}`). Without
+The `{CMD}` command, version {b.version}, installed where the plugin is used (`pip install {b.name}`). Without
 it the plugin says so once at session start and its skills fail at their first step. Export the plugin again
-after upgrading: `{b.name} plugin export --target claude-code -o DIR`.
+after upgrading: `{CMD} plugin export --target claude-code -o DIR`.
 
 ## Using it
 

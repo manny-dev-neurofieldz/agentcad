@@ -36,6 +36,7 @@ def test_an_export_holds_the_manifest_the_skills_the_reviewer_and_the_hooks(tmp_
                           "hooks/run.sh", "agents/design-reviewer.md"]
                          + [f"skills/{s}/SKILL.md" for s in _shipped_skills()])
     readme = (out / "README.md").read_text()
+    assert "`maceff-agentcad " not in readme, "the command is maceff_agentcad"
     assert all(f"/maceff-agentcad:{s}" in readme for s in _shipped_skills()) and len(readme.split()) >= 40
     icon = (out / ".claude-plugin/icon.png").read_bytes()
     assert icon[:8] == b"\x89PNG\r\n\x1a\n"

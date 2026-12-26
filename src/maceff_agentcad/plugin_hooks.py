@@ -13,13 +13,15 @@ or says how to install it), so the plugin holds no maceff-agentcad code:
 
 The guard sees the edits the harness makes through those tools, not what a program it runs writes.
 """
+import contextlib
 import fnmatch
+import io
 import json
 import os
 import shlex
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import maceff_agentcad
 from maceff_agentcad.config import tomllib
@@ -55,18 +57,40 @@ def session_start(payload: Dict[str, Any], plugin_version: Optional[str]) -> Opt
 
 # --- after maceff_agentcad session iterate ---------------------------------------------------------------
 
-def _iterate_projects(command: str) -> List[str]:
-    """The project of each ``maceff_agentcad session iterate PROJECT SOURCE`` in a shell command line."""
+#: What ends one command of a shell line and starts the next.
+_ENDS = ";&|()\n"
+
+
+def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, str]]:
+    """(project, the folder the shell is in) of each ``maceff_agentcad session iterate`` in a shell command line. The
+    command's own parser finds the project, since options may stand before it; a ``cd`` before it on the line counts."""
+    from maceff_agentcad.cli import build_parser
+
+    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=_ENDS)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     try:
-        words = shlex.split(command, comments=False, posix=True)
+        words = list(lexer)
     except ValueError:
         return []
-    found = []
-    for i, w in enumerate(words):
-        if Path(w).name == "maceff_agentcad" and words[i + 1:i + 3] == ["session", "iterate"]:
-            rest = [a for a in words[i + 3:] if a not in ("&&", "||", ";", "|")]
-            if rest and not rest[0].startswith("-"):
-                found.append(rest[0])
+    calls: List[List[str]] = [[]]
+    for w in words:
+        if w.strip(_ENDS):
+            calls[-1].append(w)
+        else:
+            calls.append([])
+    found, folder = [], Path(cwd or ".")
+    for call in calls:
+        if call[:1] == ["cd"] and len(call) > 1:
+            folder = folder / Path(call[1]).expanduser()
+        for i, w in enumerate(call):
+            if Path(w).name != "maceff_agentcad" or call[i + 1:i + 3] != ["session", "iterate"]:
+                continue
+            try:
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    args, _ = build_parser().parse_known_args(call[i + 1:])
+            except SystemExit:            # a call the command itself refuses, or --help
+                continue
+            found.append((args.project, str(folder)))
     return found
 
 
@@ -152,8 +176,9 @@ def post_tool_use(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     command = str((payload.get("tool_input") or {}).get("command") or "")
     texts = []
     failed = _call_failed(payload)
-    for project in _iterate_projects(command):
-        folder = _project_dir(project, payload.get("cwd"))
+    for project, cwd in _iterate_calls(command, payload.get("cwd")):
+        # the harness may name the folder the shell was in before the line, or the one it ended in
+        folder = _project_dir(project, cwd) or _project_dir(project, payload.get("cwd"))
         text = _iteration_context(project, folder, failed) if folder else None
         if text:
             texts.append(text)

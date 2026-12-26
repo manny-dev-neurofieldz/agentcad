@@ -70,6 +70,13 @@ def test_a_missing_section_is_a_named_error():
         pol.section(_text("policy_fixture.md"), "7")
 
 
+@pytest.mark.parametrize("spec", ["0:5", "-3:2", "9:3", "100000:"])
+def test_a_line_range_that_holds_no_line_is_refused(spec):
+    """It printed nothing and ended well, which reads as an empty policy."""
+    with pytest.raises(pol.PolicyError, match="holds no line"):
+        pol.line_range(_text("policy_fixture.md"), spec)
+
+
 # --- the contract ------------------------------------------------------------------
 
 def _leaves(parser):
