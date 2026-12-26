@@ -197,7 +197,7 @@ def test_a_coarse_voxel_leaves_the_walls_unmeasured_and_says_why(coarse, capsys)
     assert "walls" not in report["sampled"] and "floors" not in report["sampled"]
     assert report["pose_from"] == "as modelled"
     _, text, _ = _qc(proj, capsys)
-    assert "not measured: " in text and "min_feature (the mesh resolves 0.50 mm" in text
+    assert "not measured: min_feature (the mesh resolves 0.50 mm" in text
     assert "mesh resolution: 0.50 mm (voxel 0.25 mm x stride 2)" in text
 
 

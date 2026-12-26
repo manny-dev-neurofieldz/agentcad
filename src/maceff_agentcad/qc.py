@@ -1010,10 +1010,6 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
         if "build_volume" not in not_measured:
             pairs.append((check_build_volume(mesh.tri.reshape(-1, 3), printer, pose,
                                              qs.severity.get("build_volume", RULES["build_volume"])), None, None))
-        if qs.severity.get("mesh_complete", RULES["mesh_complete"]) == "off":
-            not_measured["mesh_complete"] = "turned off in [qc] severity"
-        elif res is not None and not mesh_checked:
-            not_measured["mesh_complete"] = "the engine that made this mesh didn't compare it with the part"
         pairs += [(f, None, None) for f in check_mesh_complete(build_warnings, qs)]
         in_force = limits_in_force(lim, ann)
         rules, noise, unreadable = WALL_RULES, 0.0, {}
@@ -1063,6 +1059,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     for key in lim:
         if key not in measured_limits:
             not_measured.setdefault(key, "no measurement for this rule yet")
+    if mesh is not None and res is not None and not mesh_checked:   # last: the part's own rules are read first
+        not_measured.setdefault("mesh_complete", "the engine that made this mesh didn't compare it with the part")
     report = {"printer": printer.to_dict(), "pose": pose or {"up": [0, 0, 1], "spin_deg": 0}, "pose_from": pose_from,
               "gate": qs.gate, "limits": {k: {"value": v, "layer": layer_name} for k, (v, layer_name) in lim.items()},
               "sampled": sampled, "findings": [f.to_dict() for f in found + loose_findings],
