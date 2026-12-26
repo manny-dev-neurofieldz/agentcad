@@ -241,7 +241,13 @@ def _cmd_stage(args):
     from maceff_agentcad.targets import stamp
     names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
     names_scanned = names + [f"{job.name}.gcode", f"{job.name}.bgcode"]     # a slice's G-code is made under a hidden name
-    earlier = {p: p.stat().st_mtime_ns for p in (out_dir / n for n in names_scanned[-2:]) if p.is_file()}
+    earlier = {}
+    for path in (out_dir / n for n in names_scanned[-2:]):
+        try:
+            if path.is_file():
+                earlier[path] = path.stat().st_mtime_ns
+        except OSError:                             # a folder that can't be entered: write_job says so
+            pass
     try:
         written = target.write_job(job, out_dir)
     except BaseException as e:                      # everything was put back inside write_job
