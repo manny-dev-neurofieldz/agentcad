@@ -393,9 +393,12 @@ def test_a_point_above_an_edge_lies_in_one_of_the_bodies_that_share_it():
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     one = np.array([corners[list(t)] for a, b, c, d in faces for t in ((a, b, c), (a, c, d))])
     where = [(i + di, j + dj, 0.5) for i in range(1, 3) for j in range(1, 3) for di, dj in ((0, .5), (.5, 0), (.5, .5), (.3, .3))]
+    flat = np.concatenate([one + (i, j, 0) for i in range(4) for j in range(4)])
+    # each corner is turned once: turned per triangle, some processors give a shared corner two values
+    once, back = np.unique(flat.reshape(-1, 3), axis=0, return_inverse=True)
     for deg in np.linspace(3, 357, 60):
         c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
         turn = np.array([(c, -s, 0), (s, c, 0), (0, 0, 1)])
-        tri = np.concatenate([one + (i, j, 0) for i in range(4) for j in range(4)]) @ turn.T
+        tri = (once @ turn.T)[back.ravel()].reshape(flat.shape)
         lo, hi = tri.min(axis=1), tri.max(axis=1)
         assert {abs(_winding(turn @ np.array(q), tri, lo, hi)) for q in where} == {1}, deg

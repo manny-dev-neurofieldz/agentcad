@@ -22,6 +22,7 @@ written. A job whose placement leaves the bed or the build height is refused bef
 import difflib
 import errno
 import json
+import math
 import os
 import shutil
 import struct
@@ -80,7 +81,7 @@ NAMED_IN_REFUSAL = 4
 # --- the neutral intent, mapped ---------------------------------------------------------------------------
 
 def _number(key: str, value: Any, low: float, high: Optional[float] = None, above: bool = False) -> float:
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     if ok and ((value > low) if above else (value >= low)) and (high is None or value <= high):
         return float(value)
     bounds = (f"over {low:g}" if above else f"at least {low:g}") + (f" and at most {high:g}" if high is not None else "")
@@ -140,6 +141,23 @@ def _text(key: str, spec: Any, base: Dict[str, str], notes: List[str]) -> Option
     return _spelled_like(key, value, base[key])
 
 
+#: Words a switch may be given as text; PrusaSlicer reads every one of them as 0.
+_WORDS_FOR_SWITCHES = frozenset({"true", "false", "yes", "no", "on", "off"})
+
+
+def _share(text: str) -> str:
+    """An infill density with its percent sign: PrusaSlicer takes a bare 25 for 2500 % and a bare 0.25 for 25 %.
+    TargetError for a bare number over 0 and up to 1, which could mean either."""
+    try:
+        value = float(text)
+    except ValueError:
+        return text                                    # it has its sign, or is not a number
+    if 0 < value <= 1:
+        raise TargetError(f"fill_density {text} could mean {value:g}% or {100 * value:g}%; write it with its percent "
+                          f"sign, in quotes")
+    return text.strip() + "%"
+
+
 def _spelled_like(key: str, value: Any, base_value: str) -> str:
     """``value`` as PrusaSlicer spells this setting. A list of strings (filament_notes, filament_settings_id, ...;
     maceff_agentcad.gcode.slicer_strings) is written as its items, one per element of a TOML list or the one value, each
@@ -156,7 +174,10 @@ def _spelled_like(key: str, value: Any, base_value: str) -> str:
         if slicer_strings.ends_in_lone_backslash(text):
             raise TargetError(f"{key} ends in a lone backslash, which PrusaSlicer refuses to load; write \\\\ for "
                               f"a backslash, or give the text with real line breaks to have it escaped")
-        return text
+        if text.strip().lower() in _WORDS_FOR_SWITCHES and set(base_value.split(",")) <= {"0", "1"}:
+            raise TargetError(f"{key} is {text!r}, which PrusaSlicer reads as off; write true or false without quotes, "
+                              f"or 1 or 0")
+        return _share(text) if key == "fill_density" else text
     if isinstance(value, (list, tuple)):
         return slicer_strings.join_list([canonical(v) for v in value])
     text = canonical(value)
@@ -174,6 +195,9 @@ def resolve(job: Job, base: Dict[str, str]) -> Resolved:
     settings = dict(base)
     for key, spec in layered.items():
         text = _text(key, spec, base, notes)
+        if text is None and key in mapped:              # a range beside the intent: the intent's value stands
+            text = _text(key, mapped[key], base, notes)
+            notes[-1] = f"{key}: the native table states a range or a reason only; [print]'s value, {text}, is written"
         if text is not None:
             settings[key] = text
     withheld = pconfig.left_out(base)
