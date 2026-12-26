@@ -27,7 +27,7 @@ def _print_report(name, report):
         r = report["resolution"]
         made = [f"voxel {r['voxel_mm']:g} mm"] if r.get("voxel_mm") is not None else []
         made += [f"stride {r['stride']}"] if r.get("stride") is not None else []
-        print(f"  mesh resolution: {mm_text(r['mm'])}" + (f" ({' x '.join(made)})" if made else "") +
+        print(f"  mesh resolution: {mm_text(r['mm'])}" + (f" ({' x '.join(made)}{', exact faces' if r.get('exact') else ''})" if made else "") +
               "; a width is read only where the mesh resolves at most half its limit")
     if report.get("not_judged"):
         print(f"  QC {report['not_judged']}")
@@ -60,7 +60,11 @@ def cmd_qc(args):
         # export the latest iteration for QC alone
         stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
         result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
+        from maceff_agentcad.engine import warning_text
+        judged = [warning_text(r) for r in result.metadata.get("build_warnings") or [] if r.get("about") == "mesh"]
         for warning in result.warnings:
+            if result.success and warning in judged:
+                continue                              # the report has it, as a finding of mesh_complete
             print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
         if not result.success:
             print(f"maceff_agentcad qc: no mesh of v{it.number} ({'; '.join(result.errors)}); nothing measured", file=sys.stderr)
@@ -74,7 +78,8 @@ def cmd_qc(args):
         report = qcmod.run(cfg, stl, qs, printer_override=args.printer, annotations=it.metadata.get("qc_annotations"),
                            origin_of={str(it.source_path): it.origin} if it.origin else None,
                            resolution_mm=mesh_md.get("resolution_mm"), grid=qcmod.mesh_facts(mesh_md),
-                           no_mesh_reason=NOT_JUDGED if unjudged and stl is None else None)
+                           no_mesh_reason=NOT_JUDGED if unjudged and stl is None else None,
+                           build_warnings=mesh_md.get("build_warnings"), mesh_checked=bool(mesh_md.get("mesh_checked")))
     except (KeyError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2

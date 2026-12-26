@@ -383,3 +383,19 @@ def test_a_body_that_is_inside_out_among_others_is_refused(tmp_path, turned):
                   [((0, 0, 0), 9, False), ((0, 0, 0), 6, True), ((0, 0, 0), 3, True)]):                           # in its hollow
         with pytest.raises(ValueError, match="1 of its separate bodies"):
             MeshPart.load(part(*cubes))
+
+
+def test_a_point_above_an_edge_lies_in_one_of_the_bodies_that_share_it():
+    """Sixteen cubes side by side, turned: a point under the middle of an edge or a diagonal is in exactly one of them."""
+    import numpy as np
+    from maceff_agentcad.fit import _winding
+    corners = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], dtype=float)
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    one = np.array([corners[list(t)] for a, b, c, d in faces for t in ((a, b, c), (a, c, d))])
+    where = [(i + di, j + dj, 0.5) for i in range(1, 3) for j in range(1, 3) for di, dj in ((0, .5), (.5, 0), (.5, .5), (.3, .3))]
+    for deg in np.linspace(3, 357, 60):
+        c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+        turn = np.array([(c, -s, 0), (s, c, 0), (0, 0, 1)])
+        tri = np.concatenate([one + (i, j, 0) for i in range(4) for j in range(4)]) @ turn.T
+        lo, hi = tri.min(axis=1), tri.max(axis=1)
+        assert {abs(_winding(turn @ np.array(q), tri, lo, hi)) for q in where} == {1}, deg

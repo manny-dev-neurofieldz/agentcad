@@ -25,14 +25,16 @@ Settings (``[engine.voxelcad]``):
     mc_stride       marching-cubes stride (2: no information lost under the
                     default cutoff, a quarter of the triangles)
     only_largest_component  keep only the largest connected component
+    exact           move the mesh onto the shapes the part is made of: flat
+                    faces, sharp edges, round rims (false; ignored with a
+                    warning when the installed VoxelCAD cannot)
     timeout         seconds allowed for a render (default 120)
     export_timeout  seconds allowed for an export (default 300)
     color, background   render colours
 
 Measured metadata: grid_resolution, voxel_size, grid_target, surface
-(the pipeline that actually ran: method, cutoff, order, stride, triangles,
-seconds), bbox_min,
-bbox_size, occupied_voxels, volume (occupied cells times the cell volume),
+(the pipeline that actually ran: method, cutoff, order, stride, exact, triangles,
+seconds), bbox_min, bbox_size (the box of the filled cells), occupied_voxels, volume (occupied cells times the cell volume),
 counts.solids (connected components on the grid), runtime_s. Area, validity
 and a face census have no meaning on a voxel grid and are not reported.
 
@@ -75,6 +77,7 @@ _DEFAULTS: Dict[str, Any] = {
     "lowpass_order": 4,
     "mc_stride": 2,
     "only_largest_component": False,
+    "exact": False,
 }
 
 
@@ -135,6 +138,7 @@ class VoxelCADEngine(CADEngine):
                 "lowpass_order": int(self.setting("lowpass_order", _DEFAULTS["lowpass_order"])),
                 "mc_stride": int(self.setting("mc_stride", _DEFAULTS["mc_stride"])),
                 "only_largest_component": bool(self.setting("only_largest_component", _DEFAULTS["only_largest_component"])),
+                "exact": bool(self.setting("exact", _DEFAULTS["exact"])),
             },
         }
 

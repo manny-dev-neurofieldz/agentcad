@@ -240,6 +240,9 @@ class DesignSession:
                     metadata.setdefault(key, value)
             else:
                 metadata["measure_error"] = "; ".join(measured.errors) or "STL export for measurement failed"
+        if not render_result.success and "measure_error" not in metadata:
+            # measured, then refused by the render: without this the record reads as a sound iteration
+            metadata["render_error"] = "; ".join(render_result.errors) or "the render failed"
 
         previous = self.current
         digest = source_hash(source_code)
@@ -327,6 +330,8 @@ class DesignSession:
         if not exported and "stl" in self.engine.supported_export_formats and it.source_path:
             result = self.engine.export(it.source_path, dest / "exports" / f"{stem}.stl", fmt="stl",
                                         defines=it.defines or None)
+            for warning in result.warnings:
+                print(f"maceff_agentcad warning: tag {name!r} export: {warning}", file=sys.stderr)
             if result.success:
                 exported.append(f"{stem}.stl")
             else:
@@ -410,13 +415,15 @@ class DesignSession:
             out.append({"file": f.name, "toolpaths": page.name, "layers": len(m.layers)})
         return out
 
-    def finalize(self, export_all: bool = False) -> Path:
+    def finalize(self, export_all: bool = False, findings_shown: bool = False) -> Path:
         """Export all iterations as variants, generate HTML viewer with version history.
 
         Idempotent: a second call rebuilds the variant list from the
         iterations rather than duplicating it, and exports only iterations
-        that have no export yet unless ``export_all``. Returns the path to
-        the generated index.html.
+        that have no export yet unless ``export_all``. ``findings_shown`` says
+        that the caller prints the QC findings, so an export's warning that is
+        one of them is not printed here too. Returns the path to the generated
+        index.html.
         """
         self.exports_unwritten = 0
         self.exports_rewritten = 0
@@ -428,6 +435,10 @@ class DesignSession:
 
         self._finalized = True
         self.project.variants.clear()
+
+        from maceff_agentcad.engine import warning_text
+        from maceff_agentcad import qc as qcmod
+        held_back: List[str] = []         # the latest export's words on its mesh, until QC has had its say
 
         # Register EVERY iteration as a variant (latest first)
         for it in reversed(self.iterations):
@@ -468,7 +479,6 @@ class DesignSession:
                 self.exports_made_again += 1
             rewrite = False
             fresh = existing.exists() and not export_all and existing.stat().st_mtime >= src_mtime
-            from maceff_agentcad import qc as qcmod
             if fresh and qcmod.judged_facts(it.metadata, self.engine.MESH_FRAME) is None:
                 # a grid engine's export no record ties to the facts it was written with (where its mesh
                 # sits, how fine it is) is written again: QC must not judge it by the iteration's facts
@@ -482,7 +492,11 @@ class DesignSession:
             stl_result = self.engine.export(
                 it.source_path, stl_path, fmt="stl", defines=it.defines or self.defines or None,
             )
+            on_mesh = [warning_text(r) for r in stl_result.metadata.get("build_warnings") or [] if r.get("about") == "mesh"]
             for warning in stl_result.warnings:
+                if findings_shown and it is self.iterations[-1] and warning in on_mesh:
+                    held_back.append(f"maceff_agentcad warning: v{it.number} export: {warning}")
+                    continue
                 print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
             if stl_result.success:
                 self.exports_rewritten += rewrite
@@ -504,7 +518,6 @@ class DesignSession:
         self.project.banner = None
         for key in ("held_by_qc", "qc_banner"):           # a finalize the gate does not hold clears an earlier hold
             self.project.metadata.pop(key, None)
-        from maceff_agentcad import qc as qcmod
         qs = qcmod.settings(self.config)
         if qs is not None:
             latest = self.iterations[-1]
@@ -516,10 +529,16 @@ class DesignSession:
                                        origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
                                        resolution_mm=(mesh_md or {}).get("resolution_mm"),
                                        grid=qcmod.mesh_facts(mesh_md),
-                                       no_mesh_reason=NOT_JUDGED if mesh_md is None else None)
+                                       no_mesh_reason=NOT_JUDGED if mesh_md is None else None,
+                                       build_warnings=(mesh_md or {}).get("build_warnings"),
+                                       mesh_checked=bool((mesh_md or {}).get("mesh_checked")))
             if self.project.variants:
                 newest = self.project.variants[0]
-                newest.findings = (newest.findings or []) + self.qc_report["findings"]
+                # the tray's word on the mesh gives way to QC's: the same check, on the mesh that was written.
+                # Where QC had no mesh, or one nobody compared with the part, the tray's stays
+                asked = stl.is_file() and bool((mesh_md or {}).get("mesh_checked"))
+                tray = [f for f in newest.findings or [] if not asked or f.get("rule") != "mesh_complete"]
+                newest.findings = tray + self.qc_report["findings"]
             held = qcmod.errors(self.qc_report)
             if qs.gate and held:
                 self.qc_failed = True
@@ -529,6 +548,10 @@ class DesignSession:
                 self.qc_failed = True
                 self.project.banner = (f"QC gate failed: v{latest.number} was {NOT_JUDGED}; no print manifest "
                                        "was written")
+        said = [f["sentence"] for f in (self.qc_report or {}).get("findings", []) if f["rule"] == "mesh_complete"]
+        for line in held_back:
+            if not any(sentence in line for sentence in said):
+                print(line, file=sys.stderr)
         if self.qc_failed:
             # held, not finalized: the viewer shows why; iterate on without reopening
             self._finalized = False

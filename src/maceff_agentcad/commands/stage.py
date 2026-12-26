@@ -183,6 +183,7 @@ def _cmd_stage(args):
     qc_printer = qcmod.printer_for(cfg, qs)
     options = {"base_config": Path(args.base_config)} if args.base_config else {}
     folders = cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
+    incomplete = []                                 # what an export's engine found missing from the mesh it wrote
     finalized = []                                  # the parts first: "finalize it first" before any target setting
     for folder, part_cfg in folders:
         try:
@@ -194,6 +195,8 @@ def _cmd_stage(args):
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
         finalized.append((session.name, stl, part_cfg))
+        incomplete += [f"{session.name}: {text}" for text in
+                       qcmod.lost_from_mesh(it.metadata, qcmod.settings(part_cfg) or qs)]
     try:
         printer = target.job_printer(options)       # the bed the target will check, when it has one of its own
     except targets.TargetError as e:
@@ -272,7 +275,7 @@ def _cmd_stage(args):
     except Exception as e:                          # advisory only: the files are written, the exit status is not its to change
         print(f"warning check failed: {e}", file=sys.stderr)
         warnings = []
-    for w in warnings:
+    for w in incomplete + warnings:
         print(f"  warning: {w}")
     status = _slice_and_read(target, written, out_dir, cfg) if args.slice else 0
     for path, mtime in earlier.items():
