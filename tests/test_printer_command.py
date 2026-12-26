@@ -274,3 +274,11 @@ def test_a_destination_that_cannot_be_written_is_exit_2_and_leaves_nothing(print
     code, out, err = run(["printer", "get", "lid.bgcode", "-o", "never.bgcode"], capsys)
     assert code == 2 and "Permission denied" in err
     assert not (project / "never.bgcode").exists() and not list(project.glob("*.part"))
+
+
+def test_an_impossible_time_and_a_name_too_long_for_a_file_are_survived(printer, project, capsys):
+    from maceff_agentcad.commands.printer import _clock
+    assert _clock(10 ** 300) == "-" and _clock(0) == "-" and _clock(60) == "1970-01-01 00:01"
+    printer(tree=[file_node("LONG~1.BGC", "n" * 300 + ".bgcode", 10, b"1")])
+    code, out, err = run(["printer", "get", "LONG~1.BGC"], capsys)
+    assert code == 2 and "name the file with -o" in err and "None" not in err

@@ -267,3 +267,46 @@ def test_a_firmware_without_the_info_or_job_route_still_reports(serve):
     assert printer["id"] == "printer" and printer["state"] == "PRINTING" and printer["nozzle_mm"] is None
     status = host.job_status()
     assert status["printer"]["state"] == "PRINTING" and status["job"] is None
+
+
+@pytest.mark.parametrize("status", [202, 204])
+def test_a_download_answered_without_the_file_is_an_error_not_an_empty_file(serve, monkeypatch, status):
+    host, _ = serve()
+    real = host._http
+    monkeypatch.setattr(host, "_http", lambda method, path, **k: (
+        hosts.HostResponse(status, "Later") if path.startswith("/usb/") else real(method, path, **k)))
+    with pytest.raises(HostError, match=f"HTTP {status} Later; no file came"):
+        _fetch(host, "lid.bgcode")
+
+
+def test_a_download_with_no_length_is_compared_with_the_listed_size(serve, monkeypatch):
+    host, _ = serve()
+    real = host._http
+    monkeypatch.setattr(host, "_http", lambda method, path, **k: (
+        hosts.HostResponse(200, "OK", bytes_read=4) if path.startswith("/usb/") else real(method, path, **k)))
+    with pytest.raises(HostError, match="incomplete reply: 4 of the 200003 bytes"):
+        _fetch(host, "BRACKE~1.BGC")
+
+
+def test_a_user_name_outside_latin_1_is_sent_as_it_was_hashed(serve, monkeypatch):
+    import http.client
+    sent = []
+    real = http.client.HTTPConnection.putheader
+    monkeypatch.setattr(http.client.HTTPConnection, "putheader",
+                        lambda self, name, *v: (sent.append((name, v)), real(self, name, *v))[1])
+    host, fake = serve(user="\u0141ukasz")
+    with pytest.raises(HostError):                       # the fake reads headers as latin-1, so it does not know the name
+        host.job_status()
+    (value,) = [v[0] for name, v in sent if name == "Authorization"]
+    assert 'username="\u0141ukasz"'.encode("utf-8") in value
+
+
+def test_a_host_name_no_lookup_takes_and_a_printer_that_is_no_table_are_survived(serve, monkeypatch):
+    from maceff_agentcad.hosts.credentials import HostSettings
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, *a, **k: host.encode("idna"))
+    bad = hosts.get_host("prusalink", HostSettings(url="http://a..b", user="u", password="p"))
+    with pytest.raises(HostUnreachable, match="not a valid host name"):
+        bad.job_status()
+    host, _ = serve()
+    monkeypatch.setattr(host, "_get_json", lambda path: {"printer": "x"})
+    assert host.list_printers()[0]["state"] is None

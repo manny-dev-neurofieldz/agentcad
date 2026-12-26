@@ -159,7 +159,7 @@ class PrusaLinkHost(PrinterHost):
             for _ in range(ATTEMPTS):
                 sent = dict(headers)
                 if authorization:
-                    sent["Authorization"] = authorization
+                    sent["Authorization"] = authorization.encode("utf-8")       # as the digest hashed it
                 conn.request(method, target, headers=sent)
                 resp = conn.getresponse()
                 _log.debug("%s %s -> %s%s", method, path, resp.status, " (authenticated)" if authorization else "")
@@ -186,6 +186,8 @@ class PrusaLinkHost(PrinterHost):
             raise HostUnreachable(f"timed out after {cfg.timeout:g} s talking to {where}") from None
         except ssl.SSLError as e:
             raise HostUnreachable(f"TLS to {where} failed: {e.reason or e}") from None
+        except UnicodeError:                                  # the name lookup refuses an empty or overlong label
+            raise HostUnreachable(f"cannot reach {where}: not a valid host name") from None
         except OSError as e:
             raise HostUnreachable(f"cannot reach {where}: {e.strerror or type(e).__name__}") from None
         except http.client.IncompleteRead:
@@ -251,10 +253,11 @@ class PrusaLinkHost(PrinterHost):
             info = None
         status = self._get_json("/api/v1/status")
         info = info if isinstance(info, dict) else {}
-        printer = (status or {}).get("printer") if isinstance(status, dict) else None
+        printer = status.get("printer") if isinstance(status, dict) else None
+        printer = printer if isinstance(printer, dict) else {}
         label = info.get("hostname") or info.get("name") or info.get("serial") or "printer"
         return [{"id": str(label), "name": str(info.get("name") or label), "host": self.name, "url": self.settings.url,
-                 "state": (printer or {}).get("state"), "nozzle_mm": info.get("nozzle_diameter"),
+                 "state": printer.get("state"), "nozzle_mm": info.get("nozzle_diameter"),
                  "mmu": info.get("mmu"), "serial": info.get("serial")}]
 
     def list_files(self, path: str = "", storage: Optional[str] = None) -> Dict[str, Any]:
@@ -275,6 +278,10 @@ class PrusaLinkHost(PrinterHost):
         sink = open_sink(dict(entry, storage=storage))
         resp = self._http("GET", route, sink=sink, accept="*/*")
         self._check(resp, route)
+        if resp.status != 200:                                # only a 200 carries the file (and was streamed)
+            raise HostServerError(f"{route}: HTTP {resp.status} {resp.reason}".rstrip() + "; no file came with it")
+        if "content-length" not in resp.headers and entry["size"] not in (None, resp.bytes_read):
+            raise HostError(f"incomplete reply: {resp.bytes_read} of the {entry['size']} bytes the listing names arrived")
         return {"storage": storage, "name": entry["name"], "display_name": entry["display_name"],
                 "path": entry["path"], "download": route, "bytes": resp.bytes_read}
 

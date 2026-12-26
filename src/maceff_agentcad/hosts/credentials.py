@@ -28,6 +28,7 @@ FILENAME = "hosts.toml"
 FIELDS = ("url", "user", "password", "timeout", "storage")
 REQUIRED = ("url", "user", "password")
 DEFAULT_TIMEOUT = 10.0
+MAX_TIMEOUT = 86400.0
 
 
 @dataclass(frozen=True, repr=False)
@@ -156,10 +157,10 @@ def load_settings(host: str, defaults: Optional[Mapping[str, Any]] = None,
             raise HostConfigError(f"{host}: {name} must be text (from {origin[name]})")
     try:
         timeout = float(values.get("timeout", DEFAULT_TIMEOUT))
-        if timeout <= 0:
+        if not 0 < timeout <= MAX_TIMEOUT:                # also refuses nan
             raise ValueError
     except (TypeError, ValueError):
-        raise HostConfigError(f"{host}: timeout must be a positive number of seconds (from "
+        raise HostConfigError(f"{host}: timeout must be a positive number of seconds, at most a day (from "
                               f"{origin.get('timeout', 'default')})") from None
     sources = sorted({o for o in origin.values() if o != "default"})
     return HostSettings(url=normalize_url(str(values["url"])), user=values["user"], password=values["password"],
