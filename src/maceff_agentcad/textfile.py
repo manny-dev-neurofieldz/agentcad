@@ -1,18 +1,36 @@
-"""Reading the text files a person writes: sources, specs, placements."""
+"""Reading the text files a person writes: sources, specs, placements, TOML."""
 from pathlib import Path
+from typing import Any, Dict
 
 
-class NotUtf8(ValueError):
-    """A text file is in another encoding; the message names the file, the line and what to do."""
+class FileError(ValueError):
+    """A file that was written by hand can't be read; the message names it and says what to do."""
+
+
+class NotUtf8(FileError):
+    """A text file is in another encoding."""
+
+
+class NotToml(FileError):
+    """A TOML file has a mistake in it."""
 
 
 def read_utf8(path) -> str:
-    """The text of ``path``, or NotUtf8."""
-    data = Path(path).read_bytes()
+    """The text of ``path``, without the mark some editors put before it, or NotUtf8."""
     try:
-        text = data.decode("utf-8")
+        text = Path(path).read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as e:
-        line = data.count(b"\n", 0, e.start) + 1
-        raise NotUtf8(f"{path}: line {line} is not UTF-8 text (byte 0x{data[e.start]:02x}); "
+        line = e.object.count(b"\n", 0, e.start) + 1
+        raise NotUtf8(f"{path}: line {line} is not UTF-8 text (byte 0x{e.object[e.start]:02x}); "
                       f"save the file as UTF-8") from None
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_toml(path) -> Dict[str, Any]:
+    """The tables of a TOML file, or a FileError. For a Python that has a TOML reader."""
+    from maceff_agentcad.config import tomllib
+
+    try:
+        return tomllib.loads(read_utf8(path))
+    except tomllib.TOMLDecodeError as e:
+        raise NotToml(f"{path}: cannot be read as TOML: {e}") from None

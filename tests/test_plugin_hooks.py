@@ -211,7 +211,7 @@ def test_a_config_that_does_not_parse_is_said_on_stderr_and_the_next_one_up_stil
     out = plugin_hooks.run("pre-tool-use", _edit("Edit", lib / "parts/arm/source/arm.py"))
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
     err = capsys.readouterr().err
-    assert "parts/maceff-agentcad.toml cannot be read" in err and "guard it may hold is not applied" in err
+    assert "parts/maceff-agentcad.toml: cannot be read as TOML" in err and "guard it may hold is not applied" in err
 
 
 def test_a_session_record_that_does_not_parse_is_said_on_stderr_and_gives_no_context(tmp_path, capsys):

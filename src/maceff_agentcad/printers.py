@@ -132,10 +132,10 @@ def from_table(name: str, table: Mapping[str, Any], source: str) -> Printer:
 
 def _read_tables(path: Path) -> Dict[str, Dict[str, Any]]:
     from maceff_agentcad.config import tomllib
+    from maceff_agentcad.textfile import read_toml
     if tomllib is None or not path.is_file():
         return {}
-    with open(path, "rb") as f:
-        return {k: dict(v) for k, v in (tomllib.load(f).get("printers") or {}).items() if isinstance(v, dict)}
+    return {k: dict(v) for k, v in (read_toml(path).get("printers") or {}).items() if isinstance(v, dict)}
 
 
 def registry(cfg=None) -> Dict[str, Printer]:
