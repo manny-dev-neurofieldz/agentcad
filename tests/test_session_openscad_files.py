@@ -80,6 +80,47 @@ def test_a_linked_source_reads_beside_the_link(tmp_path):
     assert found == {"dims.scad": b"linked"}
 
 
+def test_a_linked_file_is_carried_only_if_what_it_names_is_the_same_beside_the_link(tmp_path):
+    here, far = tmp_path / "here", tmp_path / "far"
+    _write(tmp_path, far__a="include <b.scad>\n", far__b="W = 1;", far__plain="W = 1;\ninclude <BOSL2/std.scad>\n",
+           here__lib__c="use <d.scad>\n", here__lib__d="")
+    for link, target in {"a": far / "a", "plain": far / "plain", "c": here / "lib" / "c"}.items():
+        (here / f"{link}.scad").symlink_to(target.with_suffix(".scad"))
+    (here / "folder").symlink_to(far)
+
+    def names(name):
+        return _names(f"include <{name}.scad>\n", here / "part.scad")
+
+    assert names("plain") == ["plain.scad"]
+    assert names("folder/a") == ["folder/a.scad", "folder/b.scad"]      # the linked folder has both
+    assert names("a") == names("c") == []                                # nothing beside the link
+    _write(here, b="W = 2;", d="")
+    assert names("a") == names("c") == []                                # another file beside the link
+    (here / "b.scad").unlink()
+    (here / "b.scad").symlink_to(far / "b.scad")
+    assert names("a") == ["a.scad", "b.scad"]                            # the same file
+    (far / "b.scad").unlink()
+    (here / "b.scad").unlink()
+    _write(here, b="W = 2;")
+    assert names("a") == []                                              # only beside the link: not what it reads
+
+
+def test_a_carried_file_in_another_encoding_is_read_for_names_and_kept_as_it_is(tmp_path):
+    _write(tmp_path, dims="")
+    content = "// Breite f\u00fcr M\u00e4rz\ninclude <dims.scad>\n".encode("latin-1")
+    (tmp_path / "a.scad").write_bytes(content)
+    found, _ = carried.scad_files_of("include <a.scad>\n", tmp_path / "part.scad")
+    assert list(found) == ["a.scad", "dims.scad"] and found["a.scad"] == content
+
+
+def test_a_file_beside_a_copy_comes_before_the_one_carried_with_it(tmp_path):
+    copy = tmp_path / "part_v1.scad"
+    carried.write({"dims.scad": b"carried", "more.scad": b"carried"}, copy)
+    _write(tmp_path, dims="beside")
+    found, _ = carried.scad_files_of("include <dims.scad>\ninclude <more.scad>\n", copy)
+    assert found == {"dims.scad": b"beside", "more.scad": b"carried"}
+
+
 def test_what_python_leaves_in_the_folder_is_not_a_carried_file(tmp_path):
     source = tmp_path / "part.py"
     carried.write({"dims.py": b"W = 7", "__pycache__/dims.pyc": b"", "notes.scad": b""}, source)
@@ -165,6 +206,28 @@ def test_the_command_says_how_to_name_a_file_it_does_not_carry(tmp_path):
     out = run("session", "iterate", "sib", str(tmp_path / "here" / "part.scad"))
     assert out.returncode == 1
     assert "error: ../outside.scad, data.stl: found from part.scad" in out.stderr and "full path" in out.stderr
+
+
+@needs_openscad
+def test_the_note_names_a_file_missed_from_a_carried_one(tmp_path):
+    _write(tmp_path, here__part="use <lib/a.scad>\nm();\ncube(2);\n",
+           here__lib__a='module m() linear_extrude(1) import("p.svg");\n')
+    here = tmp_path / "here"
+    (here / "lib" / "p.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')
+    source, session = here / "part.scad", _session(tmp_path)
+    errors = session.iterate(source.read_text(), origin=source).render_result.errors
+    assert errors[-1].startswith("lib/p.svg: found from part.scad") and "full path" in errors[-1]
+
+
+@needs_openscad
+def test_a_link_left_out_is_an_error_that_says_so(tmp_path):
+    _write(tmp_path, here__part="include <lib/n.scad>\ncube([W, 1, 1]);\n", here__lib__n="include <a.scad>\n",
+           here__lib__b="W = 2;\n", far__a="include <b.scad>\n", far__b="W = 7;\n")
+    (tmp_path / "here" / "lib" / "a.scad").symlink_to(tmp_path / "far" / "a.scad")
+    source, session = tmp_path / "here" / "part.scad", _session(tmp_path)
+    it = session.iterate(source.read_text(), origin=source)
+    assert not it.render_result.success and list(it.modules) == ["lib/n.scad"]
+    assert "a.scad: found from part.scad" in it.render_result.errors[-1] and "no link to" in it.render_result.errors[-1]
 
 
 def test_no_note_when_the_source_would_not_find_it_either(tmp_path):
