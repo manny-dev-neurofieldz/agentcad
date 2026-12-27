@@ -91,27 +91,48 @@ def modules_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, str
     return dict(sorted(found.items())), dict(sorted(files.items()))
 
 
+def _scad_names(path: Path, content: bytes) -> List[str]:
+    """The files that an included or used file names itself; a font (``use`` loads those too) names none."""
+    if path.suffix.lower() in (".ttf", ".otf"):
+        return []
+    return [name for name in _SCAD_FILES.findall(content.decode("utf-8", errors="replace")) if name]
+
+
+def _reads_the_same_here(path: Path, names: List[str]) -> bool:
+    """Whether ``names`` are the same files beside ``path`` as beside what it links to, where OpenSCAD looks. The
+    copy is no link: it reads what is beside it."""
+    beside, target = os.path.dirname(path), os.path.dirname(os.path.realpath(path))
+    here, there = ([os.path.realpath(p) if os.path.isfile(p) else None
+                    for p in (os.path.normpath(os.path.join(folder, name)) for name in names)]
+                   for folder in (beside, target))
+    return here == there
+
+
 def scad_files_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, str]]:
     """``modules_of`` for OpenSCAD: the files in the source's own folder, or below it, that ``code`` includes or
     uses, and the ones those name.
 
     A file is looked for where OpenSCAD looks: beside the file that names it, then with the copy, if the source is
-    one. A name that is in neither place is a library's or is missing; a path that leaves the folder is not carried."""
+    one. A name that is in neither place is a library's or is missing; a path that leaves the folder is not carried.
+    Neither is a link to a file whose own names lead elsewhere from there: its copy would take other files, or none."""
     copies = folder_of(source)
     found: Dict[str, bytes] = {}
     files: Dict[str, str] = {}
-    waiting = [(Path(os.path.abspath(source)).parent, "", code)]       # a linked source reads beside the link
+    # a linked source reads beside the link, a linked file beside its target
+    waiting = [(Path(os.path.abspath(source)).parent, "", [name for name in _SCAD_FILES.findall(code) if name])]
     while waiting:
-        base, folder, text = waiting.pop()
-        for name in filter(None, _SCAD_FILES.findall(text)):
+        base, folder, wanted = waiting.pop()
+        for name in wanted:
             for root, key in ((base, os.path.normpath(os.path.join(folder, name))), (copies, os.path.normpath(name))):
                 if os.path.isabs(name) or key.split(os.sep)[0] == os.pardir or not (root / key).is_file():
                     continue
                 key = Path(key).as_posix()
                 if key not in found:
-                    found[key], files[key] = (root / key).read_bytes(), str(root / key)
-                    if not key.lower().endswith((".ttf", ".otf")):       # use <...> also loads a font
-                        waiting.append((root, os.path.dirname(key), found[key].decode("utf-8", errors="replace")))
+                    content = (root / key).read_bytes()
+                    names = _scad_names(root / key, content)
+                    if _reads_the_same_here(root / key, names):
+                        found[key], files[key] = content, str(root / key)
+                        waiting.append((root, os.path.dirname(key), names))
                 break
     return dict(sorted(found.items())), dict(sorted(files.items()))
 
