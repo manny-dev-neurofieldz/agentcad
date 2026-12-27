@@ -2112,7 +2112,7 @@ def main(argv=None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
-    from maceff_agentcad.textfile import NotUtf8
+    from maceff_agentcad.textfile import FileError
     try:
         rc = args.func(args)
     except BGCodeError as e:           # a sliced file that is not what it says it is: a message, not a traceback
@@ -2121,7 +2121,7 @@ def main(argv=None):
                 if isinstance(e, ChecksumMismatch) else "")
         print(f"Error: {getattr(args, 'file', '')}: {e}{hint}", file=sys.stderr)
         sys.exit(1)
-    except NotUtf8 as e:
+    except FileError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     if isinstance(rc, int) and rc:     # a command may return an exit status (gcode check: 1 on an error)

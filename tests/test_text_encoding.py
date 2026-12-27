@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 
 import maceff_agentcad
-from maceff_agentcad import flex, sketches
+from maceff_agentcad import flex, mates, printers, sketches
 from maceff_agentcad.cli import main
-from maceff_agentcad.config import DESIGNS_ENV
+from maceff_agentcad.config import CONFIG_FILENAME, DESIGNS_ENV, ProjectConfig, list_projects
 from maceff_agentcad.engines import build123d_worker, get_engine, voxelcad_worker
 from maceff_agentcad.engines.subprocess_worker import run_worker
 from maceff_agentcad.gcode import supports
 from maceff_agentcad.output import DesignProject
-from maceff_agentcad.textfile import NotUtf8, read_utf8
+from maceff_agentcad.textfile import FileError, NotUtf8, read_toml, read_utf8
 from maceff_agentcad.viewer import generate_html, regenerate_from_project_dir
 
 PACKAGE = Path(maceff_agentcad.__file__).parent
@@ -131,3 +131,33 @@ def test_a_worker_is_asked_to_write_utf_8(monkeypatch):
     monkeypatch.setattr(subprocess, "run", run)
     assert run_worker("m", {}, 1, label="x")["errors"] == ["x worker produced no result: no \u00d8"]
     assert seen["env"]["PYTHONIOENCODING"] == seen["encoding"] == "utf-8"
+
+
+def test_the_mark_an_editor_puts_before_the_text_is_no_text(tmp_path):
+    path = tmp_path / "part.toml"
+    path.write_bytes(b"\xef\xbb\xbfa = 1\n")
+    assert read_toml(path) == {"a": 1}
+    path.write_bytes(b"\xef\xbb\xbfa = 1\n# \xd8\n")
+    with pytest.raises(NotUtf8, match=r"line 2 is not UTF-8 text \(byte 0xd8\)"):
+        read_toml(path)
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"[print\n", "cannot be read as TOML: "), ("# \u00d8\n".encode("latin-1"), "line 1 is not UTF-8 text")])
+def test_a_toml_file_with_a_mistake_is_named_and_the_others_still_listed(content, said, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(DESIGNS_ENV, str(tmp_path))
+    main(["new-project", "good"])
+    main(["new-project", "bad"])
+    bad = tmp_path / "bad" / CONFIG_FILENAME
+    bad.write_bytes(content)
+    capsys.readouterr()
+    for read in (ProjectConfig.load, mates.read_table, printers._read_tables):
+        with pytest.raises(FileError) as error:
+            read(bad)
+        assert str(error.value).startswith(f"{bad}: {said}")
+    with pytest.raises(SystemExit) as end:
+        main(["session", "start", "bad"])
+    assert end.value.code == 1
+    assert capsys.readouterr().err.startswith(f"Error: {bad}: {said}")
+    assert [cfg.name for cfg in list_projects(tmp_path)] == ["good"]
+    assert capsys.readouterr().err.startswith(f"Warning: {bad}: {said}")

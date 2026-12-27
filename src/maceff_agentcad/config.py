@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Tuple, Any, Dict, List, Optional
 
 from maceff_agentcad.camera import MULTI_VIEW_DEFAULT
+from maceff_agentcad.textfile import FileError, read_toml
 
 try:
     import tomllib
@@ -201,8 +202,7 @@ class ProjectConfig:
         if tomllib is None:
             return config
 
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
+        data = read_toml(path)
 
         # maceff-agentcad section (version)
         if "agentcad" in data and "maceff-agentcad" not in data:
@@ -372,10 +372,9 @@ def default_designs_dir() -> Path:
     user_file = user_config_dir() / USER_CONFIG_FILE
     if user_file.is_file() and tomllib is not None:
         try:
-            with open(user_file, "rb") as f:
-                value = tomllib.load(f).get("designs_dir")
-        except (OSError, tomllib.TOMLDecodeError) as e:
-            print(f"Warning: {user_file}: {e}; using the package's designs folder", file=sys.stderr)
+            value = read_toml(user_file).get("designs_dir")
+        except (OSError, FileError) as e:
+            print(f"Warning: {e}; using the package's designs folder", file=sys.stderr)
             value = None
         if value:
             return Path(str(value)).expanduser()
@@ -383,7 +382,8 @@ def default_designs_dir() -> Path:
 
 
 def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
-    """Find all maceff-agentcad projects under the designs directory."""
+    """Find all maceff-agentcad projects under the designs directory. One whose file can't be read is left out,
+    with a warning."""
     if designs_dir is None:
         designs_dir = default_designs_dir()
     designs_dir = Path(designs_dir)
@@ -391,10 +391,12 @@ def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
     if designs_dir.exists():
         for d in sorted(designs_dir.iterdir()):
             if d.is_dir():
-                cfg = find_project(d)
-                if cfg:
-                    projects.append(cfg)
-                    # declared part subprojects follow their parent
-                    for _, part in cfg.part_projects():
-                        projects.append(part)
+                try:
+                    cfg = find_project(d)
+                    if cfg:
+                        projects.append(cfg)
+                        # declared part subprojects follow their parent
+                        projects.extend(part for _, part in cfg.part_projects())
+                except FileError as e:
+                    print(f"Warning: {e}; left out", file=sys.stderr)
     return projects
