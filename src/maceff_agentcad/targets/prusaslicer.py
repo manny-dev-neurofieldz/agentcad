@@ -433,7 +433,7 @@ class PrusaSlicerTarget(OutputTarget):
         made.unlink(missing_ok=True)
         try:
             run = subprocess.run([program, "--export-gcode", "--output", str(made), str(project_file)],
-                                 capture_output=True, text=True, timeout=SLICE_TIMEOUT_S)
+                                 capture_output=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             made.unlink(missing_ok=True)
             raise TargetError(f"PrusaSlicer did not finish slicing {project_file.name} in {SLICE_TIMEOUT_S} s") from None
@@ -484,7 +484,7 @@ class PrusaSlicerTarget(OutputTarget):
 
         def build(paths):
             project.write_project(paths[0], job, insts, meshes, resolved.settings, resolved.objects)
-            paths[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n")
+            paths[1].write_text(json.dumps(generic.placement(job, self.name, insts), indent=1) + "\n", encoding="utf-8")
             stamp.write_stamp(paths[0], __version__, sidecar, dest=paths[2], name=written.name)
 
         result = {"kept": None, "why": None, "notes": []}

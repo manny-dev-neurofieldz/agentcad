@@ -1240,5 +1240,5 @@ def load_mates(project_dir: Path) -> Dict[str, Any]:
 def write_json(data: Dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, default=float))
+    path.write_text(json.dumps(data, indent=1, default=float), encoding="utf-8")
     return path

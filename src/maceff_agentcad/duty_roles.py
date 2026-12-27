@@ -62,7 +62,7 @@ def _run(argv: Sequence[str], tool: str) -> subprocess.CompletedProcess:
     if exe is None:
         raise RoleError(f"no {tool} command on PATH: duties can be declared only where MacEff is installed")
     try:
-        return subprocess.run([exe, *argv], capture_output=True, text=True, timeout=120)
+        return subprocess.run([exe, *argv], capture_output=True, encoding="utf-8", errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise RoleError(f"{tool} {' '.join(argv[:3])} did not run: {e}") from e
 

@@ -22,6 +22,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from maceff_agentcad.textfile import NotUtf8, read_utf8
+
 CM_TO_MM = 10.0
 PLANE_TOL = 1e-6        # how close to an axis a sketch's normal must be for its plane to be cut as x=, y= or z=
 _RAW_CHARS = 160
@@ -34,9 +36,11 @@ class DumpError(ValueError):
 def load_dump(path: Path) -> Dict[str, Any]:
     path = Path(path)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_utf8(path)
     except OSError as e:
         raise DumpError(f"{path}: cannot be read ({e.strerror or e})")
+    except NotUtf8 as e:
+        raise DumpError(str(e)) from None
     try:
         dump = json.loads(text)
     except json.JSONDecodeError as e:

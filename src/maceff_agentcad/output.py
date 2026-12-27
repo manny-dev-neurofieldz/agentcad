@@ -133,7 +133,7 @@ class DesignProject:
                 )
             filename = f"{variant.name}{self.source_extension}"
         out = self.source_dir / filename
-        out.write_text(code)
+        out.write_text(code, encoding="utf-8")
         variant.source_code = code
         variant.source_path = out
         return out
@@ -166,5 +166,5 @@ class DesignProject:
         self.setup()
         html_path = self._project_dir / "index.html"
         html = generate_html(self)
-        html_path.write_text(html)
+        html_path.write_text(html, encoding="utf-8")
         return html_path
