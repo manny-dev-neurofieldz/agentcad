@@ -91,7 +91,7 @@ Measured today, on the mesh in its print pose:
 
 - `build_volume`: the part's extent against the printer's build volume (section 3).
 - `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
-- `max_overhang`: faces turned down further than the limit from vertical, the face on the bed (within one layer of the lowest point) and the ceilings of bridges excepted, grouped into regions that share a vertex, each with its area and worst angle.
+- `max_overhang`: faces turned down further than the limit from vertical (by more than 0.1 degrees, for an STL rounds its coordinates), the face on the bed (within one layer of the lowest point) and the ceilings of bridges excepted, grouped into regions that share a vertex, each with its area and worst angle.
 - `max_bridge` and the floors (section 1.1).
 - `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
 
