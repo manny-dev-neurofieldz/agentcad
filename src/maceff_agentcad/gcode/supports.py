@@ -161,7 +161,7 @@ def load_placement(path) -> Dict[str, Dict]:
 
     import numpy as np
 
-    data = json.loads(open(path).read())
+    data = json.loads(open(path, encoding="utf-8").read())
     out = {}
     if data.get("schema") == "maceff_agentcad.placement/2":
         for inst in data.get("instances", []):

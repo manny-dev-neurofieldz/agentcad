@@ -209,7 +209,7 @@ def _execute(source_path: str) -> Dict[str, Any]:
     features, never a previous build's."""
     from maceff_agentcad import annotate
     annotate.reset()
-    code = open(source_path).read()
+    code = open(source_path, encoding="utf-8").read()
     namespace: Dict[str, Any] = {"__name__": "__maceff_agentcad_source__", "__file__": os.path.abspath(source_path)}
     with in_source_folder(source_path):
         try:
@@ -587,7 +587,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if len(argv) != 1:
         print("usage: build123d_worker JOB_JSON", file=sys.stderr)
         return 2
-    with open(argv[0]) as f:
+    with open(argv[0], encoding="utf-8") as f:
         job = json.load(f)
     out: Dict[str, Any] = {"errors": [], "warnings": [], "images": {}, "output_path": None,
                            "facet_count": 0, "metadata": {}}
@@ -596,7 +596,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as e:  # the worker's whole job is to turn any failure into a result record
         out["errors"].append(_last_line(e))
         out["traceback"] = traceback.format_exc()
-    with open(job["result_path"], "w") as f:
+    with open(job["result_path"], "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, default=str)
     return 0
 

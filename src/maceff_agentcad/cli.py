@@ -242,7 +242,7 @@ def cmd_new_project(args):
     config_path = path / CONFIG_FILENAME
     if not config_path.exists():
         desc = args.description if args.description else ""
-        config_path.write_text(generate_config_template(args.name, desc, engine_name))
+        config_path.write_text(generate_config_template(args.name, desc, engine_name), encoding="utf-8")
 
     from maceff_agentcad.engines import engine_extensions
     ext = engine_extensions().get(engine_name, "")
@@ -330,7 +330,7 @@ def cmd_config_init(args):
         sys.exit(1)
 
     name = args.name or Path.cwd().name
-    path.write_text(generate_config_template(name, args.description or ""))
+    path.write_text(generate_config_template(name, args.description or ""), encoding="utf-8")
     print(f"Created {path}")
 
 
@@ -423,7 +423,7 @@ def cmd_session_start(args):
     # move to _work/archive_<stamp>/ (or are discarded with --no-archive).
     if session.state_file.exists():
         try:
-            prior = json.loads(session.state_file.read_text())
+            prior = json.loads(session.state_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             print(f"Warning: existing session state unreadable: {e}", file=sys.stderr)
             prior = {}
@@ -480,7 +480,7 @@ def cmd_session_iterate(args):
         print(f"Error: source file not found: {source}", file=sys.stderr)
         sys.exit(1)
 
-    code = source.read_text()
+    code = source.read_text(encoding="utf-8")
     defines = _parse_defines(args.define) if getattr(args, "define", None) else None
     _check_source(engine, source, args, defines)
     if getattr(args, "all", False):

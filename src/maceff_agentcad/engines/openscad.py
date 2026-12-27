@@ -59,7 +59,7 @@ def _backend_flag_supported(binary: str) -> bool:
     and treated as "unsupported" so the flag is dropped rather than guessed.
     """
     try:
-        proc = subprocess.run([binary, "--help"], capture_output=True, text=True, timeout=10)
+        proc = subprocess.run([binary, "--help"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"maceff_agentcad warning: OpenSCAD --help probe failed (dropping --backend): {e}", file=sys.stderr)
         return False
@@ -137,13 +137,13 @@ class OpenSCADEngine(CADEngine):
     def parameters(self, source_path: Path) -> Optional[frozenset]:
         """The variables the file assigns at top level (outside every module, function and block), which is
         what OpenSCAD's ``-D`` overrides; None when the file includes or uses another, whose variables count too."""
-        return top_level_assignments(Path(source_path).read_text(errors="replace"))
+        return top_level_assignments(Path(source_path).read_text(errors="replace", encoding="utf-8"))
 
     def available(self) -> bool:
         try:
             result = subprocess.run(
                 [self._binary, "--version"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=10,
             )
             return result.returncode == 0 or "OpenSCAD version" in result.stderr
         except (OSError, subprocess.TimeoutExpired):
@@ -153,7 +153,7 @@ class OpenSCADEngine(CADEngine):
         try:
             result = subprocess.run(
                 [self._binary, "--version"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -222,7 +222,7 @@ class OpenSCADEngine(CADEngine):
         return subprocess.run(
             [self._binary] + args,
             capture_output=True,
-            text=True,
+            encoding="utf-8", errors="replace",
             timeout=timeout,
             env=self._build_env(source_path),
         )
@@ -391,7 +391,7 @@ class OpenSCADEngine(CADEngine):
         warnings: List[str] = []
 
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=self.file_extension, delete=False
+            mode="w", suffix=self.file_extension, delete=False, encoding="utf-8"
         ) as f:
             f.write(code)
             tmp_path = f.name

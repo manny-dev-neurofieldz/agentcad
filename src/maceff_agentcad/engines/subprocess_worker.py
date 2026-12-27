@@ -42,18 +42,18 @@ def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
         job_path = Path(tmp) / "job.json"
         result_path = Path(tmp) / "result.json"
         job["result_path"] = str(result_path)
-        job_path.write_text(json.dumps(job))
+        job_path.write_text(json.dumps(job), encoding="utf-8")
         cmd = [sys.executable, "-m", module, str(job_path)]
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout,
+                cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
                 cwd=str(cwd) if cwd else None, env=os.environ.copy(),
             )
         except subprocess.TimeoutExpired:
             return failed(f"{label} worker timed out after {timeout:g}s")
         if result_path.exists():
             try:
-                return json.loads(result_path.read_text())
+                return json.loads(result_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
                 return failed(f"worker result unreadable: {e}")
         tail = (proc.stderr or "").strip().splitlines()

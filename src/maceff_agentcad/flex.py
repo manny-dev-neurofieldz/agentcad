@@ -252,7 +252,7 @@ def load_spec(path: Path) -> Spec:
     if tomllib is None:
         raise SpecError(f"--spec {path}: reading TOML on this Python needs tomli (pip install tomli)")
     try:
-        data = tomllib.loads(Path(path).read_text())
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as e:
         raise SpecError(f"--spec {path}: {e.strerror}") from None
     except tomllib.TOMLDecodeError as e:

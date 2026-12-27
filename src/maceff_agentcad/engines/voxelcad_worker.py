@@ -79,7 +79,7 @@ def _execute(source_path: str) -> Dict[str, Any]:
     modules = str(carried.folder_of(source_path))              # a session's copy has its modules in a folder of its own
     if os.path.isdir(modules) and modules not in sys.path:
         sys.path.insert(0, modules)
-    with open(source_path) as f:
+    with open(source_path, encoding="utf-8") as f:
         code = f.read()
     namespace: Dict[str, Any] = {"__file__": source_path, "__name__": "__maceff_agentcad_source__"}
     exec(compile(code, source_path, "exec"), namespace)
@@ -493,7 +493,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if len(argv) != 1:
         print("usage: voxelcad_worker JOB_JSON", file=sys.stderr)
         return 2
-    with open(argv[0]) as f:
+    with open(argv[0], encoding="utf-8") as f:
         job = json.load(f)
     out: Dict[str, Any] = {"errors": [], "warnings": [], "images": {}, "output_path": None,
                            "facet_count": 0, "metadata": {}}
@@ -503,7 +503,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         hint = f" {_SIZE_HINT}" if isinstance(e, MemoryError) and "voxel_size" in str(e) else ""
         out["errors"].append(_last_line(e) + hint)
         out["traceback"] = traceback.format_exc()
-    with open(job["result_path"], "w") as f:
+    with open(job["result_path"], "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, default=str)
     return 0
 

@@ -73,12 +73,12 @@ class PrintManifest:
         path = Path(path)
         if not self.created:
             self.created = datetime.now().isoformat()
-        path.write_text(json.dumps(asdict(self), indent=2))
+        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
         return path
 
     @classmethod
     def load(cls, path: Path) -> "PrintManifest":
         """Load manifest from JSON file."""
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(**{k: v for k, v in data.items()
                       if k in cls.__dataclass_fields__})

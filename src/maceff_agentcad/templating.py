@@ -334,13 +334,13 @@ class Page:
             tags = [f'<script src="{url}"></script>' for url in self.CDN_SCRIPTS]
             hl = vendor_dir / "hljs-openscad.min.js"
             if hl.exists():
-                tags.append(f"<script>/* hljs-openscad.min.js */\n{hl.read_text()}</script>")
+                tags.append(f"<script>/* hljs-openscad.min.js */\n{hl.read_text(encoding='utf-8')}</script>")
             return "\n".join(tags)
         scripts = []
         for name in ["three.min.js", "OrbitControls.js", "STLLoader.js", "hljs-openscad.min.js"]:
             path = vendor_dir / name
             if path.exists():
-                scripts.append(f"<script>/* {name} */\n{path.read_text()}</script>")
+                scripts.append(f"<script>/* {name} */\n{path.read_text(encoding='utf-8')}</script>")
         return "\n".join(scripts)
 
     @staticmethod
@@ -355,8 +355,8 @@ class Page:
         return " ".join(f'<button onclick="setView(\'{name}\')">{name}</button>' for name in STANDARD_PRESETS)
 
     def build(self) -> str:
-        page_tmpl = Template((_TEMPLATES_DIR / self._template_name).read_text())
-        variant_tmpl = Template((_TEMPLATES_DIR / "variant.html").read_text())
+        page_tmpl = Template((_TEMPLATES_DIR / self._template_name).read_text(encoding="utf-8"))
+        variant_tmpl = Template((_TEMPLATES_DIR / "variant.html").read_text(encoding="utf-8"))
 
         variants_html = "\n".join(
             v.build(variant_tmpl) for v in self._variants
