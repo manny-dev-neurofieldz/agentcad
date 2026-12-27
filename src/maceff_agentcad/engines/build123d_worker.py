@@ -159,6 +159,20 @@ def _ended(e: SystemExit) -> RuntimeError:
 _RUNNING_IN: List[str] = []
 
 
+def _own_module(path: str, folder: str) -> bool:
+    """Whether a module's file is one of the program's own, beside it or below. Python itself, an environment or
+    this package can lie below the program's folder too (a home folder holds all three), and those stay loaded:
+    forgetting one gives the process two copies of its classes."""
+    def below(p: str, top: str) -> bool:
+        return p.startswith(os.path.realpath(top).rstrip(os.sep) + os.sep)
+
+    path = os.path.realpath(path)
+    installed = {sys.prefix, sys.base_prefix, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}
+    # A tree the program itself lies in says nothing about the modules beside it (a program kept inside an environment)
+    installed = {top for top in installed if not below(folder + os.sep, top)}
+    return below(path, folder) and "site-packages" not in path and not any(below(path, top) for top in installed)
+
+
 @contextlib.contextmanager
 def in_source_folder(source_path: str):
     """Run in the source's folder, as the worker process does, whoever runs the program: a file it opens and a
@@ -181,7 +195,7 @@ def in_source_folder(source_path: str):
             sys.path.remove(folder)
         for name in set(sys.modules) - known:
             path = getattr(sys.modules[name], "__file__", None)
-            if path and os.path.realpath(path).startswith(folder + os.sep) and "site-packages" not in path:
+            if path and _own_module(path, folder):
                 del sys.modules[name]
 
 

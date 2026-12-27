@@ -18,6 +18,7 @@ import fnmatch
 import io
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -61,9 +62,23 @@ def session_start(payload: Dict[str, Any], plugin_version: Optional[str]) -> Opt
 _ENDS = ";&|()\n"
 
 
+def _cd(folder: Path, args: List[str]) -> Path:
+    """Where ``cd`` with these arguments leaves a shell that was in ``folder``."""
+    while args and re.fullmatch(r"-[LPe@]+", args[0]):
+        args = args[1:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if args[:1] == ["-"]:                                # the folder before: not followed
+        return folder
+    with contextlib.suppress(RuntimeError):              # ~name of no user here, or no home: the shell stays
+        return folder / Path(args[0] if args else "~").expanduser()
+    return folder
+
+
 def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, str]]:
     """(project, the folder the shell is in) of each ``maceff_agentcad session iterate`` in a shell command line. The
-    command's own parser finds the project, since options may stand before it; a ``cd`` before it on the line counts."""
+    command's own parser finds the project, since options may stand before it; a ``cd`` before it on the line counts,
+    and one inside parentheses only until they close."""
     from maceff_agentcad.cli import build_parser
 
     lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=_ENDS)
@@ -72,17 +87,19 @@ def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, s
         words = list(lexer)
     except ValueError:
         return []
-    calls: List[List[str]] = [[]]
+    calls: List[Tuple[List[str], str]] = []              # each call, and the punctuation after it
+    call: List[str] = []
     for w in words:
         if w.strip(_ENDS):
-            calls[-1].append(w)
+            call.append(w)
         else:
-            calls.append([])
-    found, folder = [], Path(cwd or ".")
-    for call in calls:
-        if call[:1] == ["cd"] and len(call) > 1:
-            with contextlib.suppress(RuntimeError):      # ~name of no user here: the shell stays where it is
-                folder = folder / Path(call[1]).expanduser()
+            calls.append((call, w))
+            call = []
+    calls.append((call, ""))
+    found, folder, outside = [], Path(cwd or "."), []
+    for call, after in calls:
+        if call[:1] == ["cd"]:
+            folder = _cd(folder, call[1:])
         for i, w in enumerate(call):
             if Path(w).name != "maceff_agentcad" or call[i + 1:i + 3] != ["session", "iterate"]:
                 continue
@@ -92,6 +109,11 @@ def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, s
             except SystemExit:            # a call the command itself refuses, or --help
                 continue
             found.append((args.project, str(folder)))
+        for mark in after:
+            if mark == "(":
+                outside.append(folder)
+            elif mark == ")" and outside:
+                folder = outside.pop()
     return found
 
 

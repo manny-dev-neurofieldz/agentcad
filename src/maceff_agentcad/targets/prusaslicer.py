@@ -19,6 +19,7 @@ wrote. ``post_process`` is always written empty and the print-host family (crede
 written. A job whose placement leaves the bed or the build height is refused before a file is written.
 """
 
+import contextlib
 import difflib
 import errno
 import json
@@ -145,6 +146,22 @@ def _text(key: str, spec: Any, base: Dict[str, str], notes: List[str]) -> Option
 _WORDS_FOR_SWITCHES = frozenset({"true", "false", "yes", "no", "on", "off"})
 
 
+def _not_finite(text: str) -> bool:
+    """Whether a value, or one of its values per extruder, is an infinity or not a number."""
+    for item in text.split(","):
+        with contextlib.suppress(ValueError):          # text, not a number
+            if not math.isfinite(float(item.strip().rstrip("%"))):
+                return True
+    return False
+
+
+def _is_numeric(base_value: str) -> bool:
+    try:
+        return all(math.isfinite(float(item.strip().rstrip("%"))) for item in base_value.split(","))
+    except ValueError:
+        return False
+
+
 def _share(text: str) -> str:
     """An infill density with its percent sign: PrusaSlicer takes a bare 25 for 2500 % and a bare 0.25 for 25 %.
     TargetError for a bare number over 0 and up to 1, which could mean either."""
@@ -174,9 +191,12 @@ def _spelled_like(key: str, value: Any, base_value: str) -> str:
         if slicer_strings.ends_in_lone_backslash(text):
             raise TargetError(f"{key} ends in a lone backslash, which PrusaSlicer refuses to load; write \\\\ for "
                               f"a backslash, or give the text with real line breaks to have it escaped")
-        if text.strip().lower() in _WORDS_FOR_SWITCHES and set(base_value.split(",")) <= {"0", "1"}:
-            raise TargetError(f"{key} is {text!r}, which PrusaSlicer reads as off; write true or false without quotes, "
-                              f"or 1 or 0")
+        items = {item.strip().lower() for item in text.split(",")}       # one per extruder, or the one value
+        if items & _WORDS_FOR_SWITCHES and set(base_value.split(",")) <= {"0", "1"}:
+            raise TargetError(f"{key} is {text!r}, which PrusaSlicer reads as off; write "
+                              + ("1 or 0 for each extruder" if "," in text else "true or false without quotes, or 1 or 0"))
+        if _is_numeric(base_value) and _not_finite(text):
+            raise TargetError(f"{key} is {text!r}, which is not a number a printer can use")
         return _share(text) if key == "fill_density" else text
     if isinstance(value, (list, tuple)):
         return slicer_strings.join_list([canonical(v) for v in value])
