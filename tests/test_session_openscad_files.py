@@ -230,6 +230,18 @@ def test_a_link_left_out_is_an_error_that_says_so(tmp_path):
     assert "a.scad: found from part.scad" in it.render_result.errors[-1] and "no link to" in it.render_result.errors[-1]
 
 
+@pytest.mark.parametrize("where", ["", ". in file work/.modules/lib/n.scad, line 1"])
+def test_the_note_finds_a_file_missed_from_a_carried_one_without_being_told_where(tmp_path, monkeypatch, where):
+    """OpenSCAD 2021.01 says only which file it can't open; a later one also says which file names it."""
+    monkeypatch.chdir(tmp_path)
+    copy = tmp_path / "work" / "part_v1.scad"
+    where = where.replace("work/.modules", str(carried.folder_of(copy)))
+    (carried.folder_of(copy) / "lib").mkdir(parents=True)
+    _write(tmp_path, here__lib__a="W = 1;\n")
+    note = missing_file_note([f"WARNING: Can't open include file 'a.scad'{where or '.'}"], copy, tmp_path / "here" / "part.scad")
+    assert note.startswith("lib/a.scad: found from part.scad")
+
+
 def test_no_note_when_the_source_would_not_find_it_either(tmp_path):
     errors = ["WARNING: Can't find include file 'gone.scad'. in file part_v1.scad, line 1"]
     assert missing_file_note(errors, tmp_path / "work" / "part_v1.scad", tmp_path / "part.scad") is None

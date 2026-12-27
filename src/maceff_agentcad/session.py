@@ -166,8 +166,10 @@ def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> 
     here, modules = os.path.realpath(Path(copy).parent), str(carried.folder_of(copy))
     names = []
     for name, named_in in _NO_FILE.findall("\n".join(errors)):
-        # beside the file that names it, which OpenSCAD gives from the folder it runs in, or beside the source
-        for folder in ([os.path.realpath(os.path.dirname(named_in))] if named_in else []) + [here]:
+        # beside the file that names it, which OpenSCAD gives from the folder it runs in, or beside the source; an
+        # older OpenSCAD names no file, and then it may be any of those carried
+        folders = [os.path.realpath(os.path.dirname(named_in))] if named_in else sorted(f for f, _, _ in os.walk(modules))
+        for folder in folders + [here]:
             path = os.path.realpath(os.path.join(folder, name))
             name_there = os.path.relpath(path, modules if path.startswith(modules + os.sep) else here)
             if (there / name_there).is_file():
