@@ -72,7 +72,7 @@ def write_stamp(project: Union[str, Path], version: str, placement: Optional[Uni
     if placement is not None:
         data["placement"] = Path(placement).name
     path = Path(dest) if dest else stamp_path(project)
-    path.write_text(json.dumps(data, indent=1) + "\n")
+    path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return path
 
 
@@ -342,8 +342,8 @@ def _ps(pid: int, field: str) -> Optional[str]:
     if PROC.is_dir():
         return None
     try:
-        out = subprocess.run(["ps", "-o", f"{field}=", "-p", str(pid)], capture_output=True, text=True, timeout=5,
-                             env={**os.environ, "LC_ALL": "C"})
+        out = subprocess.run(["ps", "-o", f"{field}=", "-p", str(pid)], capture_output=True, encoding="utf-8",
+                             errors="replace", timeout=5, env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
@@ -352,7 +352,7 @@ def _ps(pid: int, field: str) -> Optional[str]:
 def _proc_stat(pid: int):
     """(state letter, start in clock ticks since boot) of a process from ``/proc``, or None."""
     try:
-        fields = (PROC / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+        fields = (PROC / str(pid) / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
         return fields[0], int(fields[19])           # fields 3 and 22 of proc(5)
     except (OSError, ValueError, IndexError):
         return None
@@ -373,7 +373,7 @@ def process_start(pid: int) -> Optional[float]:
         except ValueError:
             return None
     try:
-        boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text().splitlines()
+        boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text(encoding="utf-8").splitlines()
                     if line.startswith("btime "))
         return boot + st[1] / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, IndexError, StopIteration):
@@ -447,7 +447,7 @@ def _alive(pid: int) -> bool:
 def load(project: Union[str, Path]) -> Optional[dict]:
     path = stamp_path(project)
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) and "md5" in data else None
@@ -625,8 +625,8 @@ def _note_replaced(pairs, project: Path, md5: str) -> None:
     stamped = real_target(stamp_path(project))
     for tmp, final in pairs:
         if final == stamped:
-            data = json.loads(tmp.read_text())
-            tmp.write_text(json.dumps({**data, "replaces": md5}, indent=1) + "\n")
+            data = json.loads(tmp.read_text(encoding="utf-8"))
+            tmp.write_text(json.dumps({**data, "replaces": md5}, indent=1) + "\n", encoding="utf-8")
 
 
 def _rewrite(pairs, project: Path, why: Optional[str], target: Path, before: Optional[str]) -> Optional[Path]:

@@ -17,7 +17,7 @@ def cmd_variants(args):
         return 2
     print("\n".join(variants.render(res)))
     if args.output:
-        Path(args.output).write_text(json.dumps(res, indent=2))
+        Path(args.output).write_text(json.dumps(res, indent=2), encoding="utf-8")
         print(f"variants.json: {args.output}")
     return 0 if res["moves"] else 1
 

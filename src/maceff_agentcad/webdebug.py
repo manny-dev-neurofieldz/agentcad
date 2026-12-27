@@ -83,7 +83,8 @@ def browser_problem(pkg_dir, cache_dir, machine: Optional[str] = None) -> Option
     machine = (machine or platform.machine()).lower()
     machine = _MACHINE_ALIASES.get(machine, machine)
     try:
-        listed = json.loads((Path(pkg_dir) / "driver" / "package" / "browsers.json").read_text())["browsers"]
+        listing = Path(pkg_dir) / "driver" / "package" / "browsers.json"
+        listed = json.loads(listing.read_text(encoding="utf-8"))["browsers"]
         revisions = {b["name"]: str(b["revision"]) for b in listed}
     except (OSError, ValueError, KeyError, TypeError):
         return None                       # a Playwright this check cannot read: leave the verdict to Playwright

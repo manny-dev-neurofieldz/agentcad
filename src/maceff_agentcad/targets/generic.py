@@ -147,7 +147,7 @@ class GenericTarget(OutputTarget):
         out_dir = Path(out_dir)
         plate = write_plate(job, out_dir / f"{job.name}.3mf")
         sidecar = out_dir / f"{job.name}.placement.json"
-        sidecar.write_text(json.dumps(placement(job, self.name), indent=1) + "\n")
+        sidecar.write_text(json.dumps(placement(job, self.name), indent=1) + "\n", encoding="utf-8")
         return [plate, sidecar]
 
     def read_settings(self, path: Path) -> Dict[str, str]:

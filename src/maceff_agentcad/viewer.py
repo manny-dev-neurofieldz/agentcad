@@ -107,7 +107,7 @@ def generate_html(project: "DesignProject", embed_mb: Optional[float] = None, cd
 
         code = v.source_code
         if not code and v.source_path and v.source_path.exists():
-            code = v.source_path.read_text()
+            code = v.source_path.read_text(encoding="utf-8", errors="replace")
         if code:
             name = v.source_path.name if v.source_path else f"{v.name}{project.source_extension}"
             vb.source(name, code, language=project.syntax_language)
@@ -169,8 +169,8 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
     html = re.sub(r'<a href="([^"]+)" download class="stl-download">([^<]*)</a>',
                   r'<span class="stl-download" style="opacity:.6">\2: \1</span>', html)
     page = out_dir / "index.html"
-    page.write_text(html)
-    (out_dir / "files.json").write_text(json.dumps(files, indent=2))
+    page.write_text(html, encoding="utf-8")
+    (out_dir / "files.json").write_text(json.dumps(files, indent=2), encoding="utf-8")
     return page
 
 
@@ -213,7 +213,7 @@ def _load_session_notes(state_file: Path) -> Dict[int, List[str]]:
     if not state_file.exists():
         return notes_by_version
     try:
-        data = json.loads(state_file.read_text())
+        data = json.loads(state_file.read_text(encoding="utf-8"))
         for it in data.get("iterations", []):
             if it.get("notes"):
                 notes_by_version[int(it["number"])] = list(it["notes"])
@@ -228,7 +228,7 @@ def _load_session_banner(state_file: Path) -> Optional[str]:
     if not state_file.exists():
         return None
     try:
-        meta = json.loads(state_file.read_text()).get("project_metadata") or {}
+        meta = json.loads(state_file.read_text(encoding="utf-8")).get("project_metadata") or {}
     except (OSError, ValueError, AttributeError):
         return None
     banner = meta.get("qc_banner")
@@ -243,7 +243,7 @@ def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
     if not state_file.exists():
         return by_version
     try:
-        iterations = json.loads(state_file.read_text()).get("iterations", [])
+        iterations = json.loads(state_file.read_text(encoding="utf-8")).get("iterations", [])
         rules = {"expected_solids": int(engine.setting("expected_solids")),
                  "short_edge_mm": float(engine.setting("short_edge_mm")),
                  "limits_from": {k: engine.setting_layer(k) for k in ("expected_solids", "short_edge_mm")}}
@@ -347,7 +347,7 @@ def regenerate_from_project_dir(
         if n in src_versions and "" in src_versions[n]["files"]:
             src_path = src_versions[n]["files"][""]
             variant.source_path = src_path
-            variant.source_code = src_path.read_text()
+            variant.source_code = src_path.read_text(encoding="utf-8", errors="replace")
 
         # Renders
         if n in render_versions:

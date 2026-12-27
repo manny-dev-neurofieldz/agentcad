@@ -280,7 +280,7 @@ class _Reader:
 
     def read_manifest(self, path: Path) -> None:
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             self.problem("error", path, "(file)", f"not readable as JSON: {e}")
             return

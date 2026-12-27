@@ -248,13 +248,16 @@ def parse_spec(data: Dict[str, Any]) -> Spec:
 
 def load_spec(path: Path) -> Spec:
     from maceff_agentcad.config import tomllib
+    from maceff_agentcad.textfile import NotUtf8, read_utf8
 
     if tomllib is None:
         raise SpecError(f"--spec {path}: reading TOML on this Python needs tomli (pip install tomli)")
     try:
-        data = tomllib.loads(Path(path).read_text())
+        data = tomllib.loads(read_utf8(path))
     except OSError as e:
         raise SpecError(f"--spec {path}: {e.strerror}") from None
+    except NotUtf8 as e:
+        raise SpecError(f"--spec {e}") from None
     except tomllib.TOMLDecodeError as e:
         raise SpecError(f"--spec {path}: not TOML ({e})") from None
     return parse_spec(data)
