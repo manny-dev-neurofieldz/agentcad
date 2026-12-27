@@ -1148,8 +1148,7 @@ def cmd_gcode_check(args):
         return 2
     except (OSError, ValueError) as e:          # a missing or unreadable file, or TOML that does not parse
         flag = "--project" if args.project else "--intent"
-        print(f"Error: {flag} {source_path}: cannot read it as TOML ({e}); {flag} names a file with [print] or "
-              f"[slice] tables", file=sys.stderr)
+        print(f"Error: {flag}: {e}; {flag} names a TOML file with [print] or [slice] tables", file=sys.stderr)
         return 2
     label = source_path.name if source_path else ""
     said = sys.stderr if args.json else sys.stdout          # with --json, stdout carries only the findings

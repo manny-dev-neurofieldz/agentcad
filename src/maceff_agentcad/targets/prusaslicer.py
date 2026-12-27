@@ -41,6 +41,7 @@ from maceff_agentcad.targets import Job, OutputTarget, TargetError, Written, can
 from maceff_agentcad.targets import prusaslicer_3mf as project
 from maceff_agentcad.targets import prusaslicer_config as pconfig
 from maceff_agentcad.targets import stamp
+from maceff_agentcad.textfile import read_toml
 
 USER_FILE = "targets.toml"
 SLICER_ENV = "MACEFF_AGENTCAD_PRUSASLICER"
@@ -359,12 +360,11 @@ def user_base_config() -> Optional[Path]:
         raise TargetError(f"{path} exists but this Python has no TOML reader (use Python 3.11 or install tomli); "
                           f"pass --base-config instead")
     try:
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
+        data = read_toml(path)
     except OSError as e:
         raise TargetError(f"cannot read {path}: {e.strerror or e}") from None
     except ValueError as e:
-        raise TargetError(f"cannot parse {path}: {e}") from None
+        raise TargetError(str(e)) from None
     table = data.get("prusaslicer", {})
     if not isinstance(table, dict):
         raise TargetError(f"{path}: [prusaslicer] must be a table")

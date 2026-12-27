@@ -24,6 +24,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from maceff_agentcad.textfile import read_toml
+
 #: A part's ``[status] state``; ``candidate``: known to exist, its files not yet in the library.
 PART_STATES = ("candidate", "draft", "print-tested", "validated", "superseded")
 #: A fit's verdict, in the words ``maceff_agentcad fit`` writes.
@@ -39,15 +41,6 @@ SCHEMA = "maceff_agentcad.records/1"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 When = Union[date, datetime]
-
-
-def _toml(path: Path) -> Dict[str, Any]:
-    try:
-        import tomllib
-    except ImportError:
-        import tomli as tomllib  # type: ignore
-    with open(path, "rb") as f:
-        return tomllib.load(f)
 
 
 def parse_when(value: Any) -> Optional[When]:
@@ -182,9 +175,9 @@ class _Reader:
 
     def load(self, path: Path) -> Optional[Dict[str, Any]]:
         try:
-            return _toml(path)
+            return read_toml(path)
         except Exception as e:  # a record that is not TOML says why; the others are still read
-            self.problem("error", path, "(file)", f"not readable as TOML: {e}")
+            self.problem("error", path, "(file)", str(e).removeprefix(f"{path}: "))
             return None
 
     # --- parts --------------------------------------------------------------------------------

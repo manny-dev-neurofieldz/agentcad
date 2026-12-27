@@ -172,3 +172,10 @@ def test_a_part_that_cannot_be_read_does_not_hide_the_other_parts(tmp_path, caps
     assert capsys.readouterr().err.startswith(f"Warning: {tmp_path / 'kit' / 'p2' / CONFIG_FILENAME}: ")
     with pytest.raises(FileError):
         ProjectConfig.load(tmp_path / "kit" / CONFIG_FILENAME).part_projects()
+
+
+def test_every_toml_file_is_read_through_the_one_function():
+    """But the printer hosts' file: it is opened once, so that the mode checked is that of the file read."""
+    readers = {str(p.relative_to(PACKAGE)) for p in PACKAGE.rglob("*.py")
+               if "tomllib.load" in p.read_text(encoding="utf-8")}
+    assert readers == {"textfile.py", "flex.py", str(Path("hosts", "credentials.py"))}
