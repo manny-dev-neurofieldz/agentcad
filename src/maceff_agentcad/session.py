@@ -75,16 +75,16 @@ class Iteration:
     #: The file the source was read from (the user's, not the copy kept here): a QC finding that a
     #: program's annotation claims names its line in this file.
     origin: Optional[str] = None
-    #: Files imported from the source's folder and carried with the copy, as paths in that folder.
-    modules: List[str] = field(default_factory=list)
+    #: The modules carried with the copy: path in its modules folder -> the file it was read from.
+    modules: Dict[str, str] = field(default_factory=dict)
     _saved_image_paths: Dict[str, Path] = field(default_factory=dict)
 
     def origins(self) -> Optional[Dict[str, str]]:
         """The user's file behind each file kept here: the source and the modules carried with it."""
         if not self.origin or not self.source_path:
             return None
-        copies, folder = carried.folder_of(self.source_path), Path(self.origin).parent
-        return {str(self.source_path): self.origin, **{str(copies / m): str(folder / m) for m in self.modules}}
+        copies = carried.folder_of(self.source_path)
+        return {str(self.source_path): self.origin, **{str(copies / name): file for name, file in self.modules.items()}}
 
     @property
     def image_paths(self) -> Dict[str, Path]:
@@ -103,7 +103,7 @@ class Iteration:
             "defines": dict(self.defines),
             "source_hash": self.source_hash,
             "origin": self.origin,
-            "modules": list(self.modules),
+            "modules": dict(self.modules),
             "report": self.report.to_dict() if self.report else None,
             "judgments": {"findings": [f.to_dict() for f in self.report.findings]} if self.report else None,
         }
@@ -128,7 +128,7 @@ class Iteration:
             source_hash=data.get("source_hash") or (source_hash(code) if code else ""),
             report=report,
             origin=data.get("origin"),
-            modules=list(data.get("modules") or []),
+            modules=dict(data.get("modules") or {}),
             _saved_image_paths={k: Path(v) for k, v in (data.get("image_paths") or {}).items()},
         )
 
@@ -227,7 +227,7 @@ class DesignSession:
         ``defines`` are per-iteration overrides layered on the session's own;
         they are recorded on the iteration and do not change the session's.
         ``origin`` is the file the code was read from: the modules it imports from that
-        folder are copied with it.
+        folder, or has with it as a copy, are copied too.
         Returns the Iteration with render results and image paths.
         Raises RuntimeError if the session is finalized (``reopen()`` first)
         or max_iterations is exceeded.
@@ -246,7 +246,7 @@ class DesignSession:
             )
 
         # Read once: what is hashed is what is kept and rendered, whatever happens to the originals meanwhile
-        modules = carried.modules_beside(source_code, Path(origin).resolve().parent) if origin else {}
+        modules, read_from = carried.modules_of(source_code, Path(origin)) if origin else ({}, {})
 
         # Save source to work dir. Files already carrying this number belong
         # to a session the record does not know about (a restart before
@@ -313,7 +313,7 @@ class DesignSession:
             source_hash=digest,
             report=report,
             origin=str(Path(origin).resolve()) if origin else None,
-            modules=list(modules),
+            modules=read_from,
         )
         self.iterations.append(iteration)
         return iteration

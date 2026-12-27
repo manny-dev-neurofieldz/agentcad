@@ -12,7 +12,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Dict, Iterator, List, Union
+from typing import Dict, Iterator, List, Tuple, Union
 
 SUFFIX = "_modules"
 
@@ -58,20 +58,30 @@ def _files(name: str, folder: Path) -> List[Path]:
                   if p.is_file() and not any(part.startswith(".") for part in p.relative_to(folder).parts))
 
 
-def modules_beside(code: str, folder: Path) -> Dict[str, bytes]:
-    """The modules in ``folder`` that ``code`` imports, and the ones those import: path in the folder -> content."""
+def modules_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, str]]:
+    """The modules that ``code``, read from ``source``, imports from its own folder, and the ones those import:
+    their contents, and the files they were read from, each by its path in the folder.
+
+    A source that is itself a copy (an earlier iteration's, a tag's) has its modules with it, and those come
+    first, as they do when it runs."""
+    folders = [folder_of(source), Path(source).resolve().parent]
     found: Dict[str, bytes] = {}
+    files: Dict[str, str] = {}
     seen, waiting = set(), list(_imported(code))
     while waiting:
         name = waiting.pop()
         if name in seen or name in sys.builtin_module_names:
             continue
         seen.add(name)
-        for path in _files(name, folder):
-            content = path.read_bytes()
-            found[path.relative_to(folder).as_posix()] = content
-            waiting.extend(_imported(content))
-    return dict(sorted(found.items()))
+        for folder in folders:
+            paths = _files(name, folder)
+            for path in paths:
+                key, content = path.relative_to(folder).as_posix(), path.read_bytes()
+                found[key], files[key] = content, str(path)
+                waiting.extend(_imported(content))
+            if paths:
+                break
+    return dict(sorted(found.items())), dict(sorted(files.items()))
 
 
 def write(modules: Dict[str, bytes], source: Path) -> None:

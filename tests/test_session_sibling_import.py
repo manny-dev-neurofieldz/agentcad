@@ -44,7 +44,7 @@ def test_an_iteration_keeps_the_module_it_was_built_with(tmp_path):
     session, source = _session(tmp_path)
     first = session.iterate(source.read_text(), origin=source)
     assert first.render_result.success, first.render_result.errors
-    assert first.modules == ["dims.py"] and first.metadata["bbox_size"][0] == pytest.approx(7)
+    assert first.modules == {"dims.py": str(tmp_path / "dims.py")} and first.metadata["bbox_size"][0] == pytest.approx(7)
 
     (tmp_path / "dims.py").write_text("W = 9\n")
     second = session.iterate(source.read_text(), origin=source)
@@ -54,13 +54,31 @@ def test_an_iteration_keeps_the_module_it_was_built_with(tmp_path):
     (tmp_path / "dims.py").unlink()
     session.save_state()
     session = DesignSession.load_state("part", session.engine, session.config)
-    assert [it.modules for it in session.iterations] == [["dims.py"]] * 2
+    assert [it.modules for it in session.iterations] == [{"dims.py": str(tmp_path / "dims.py")}] * 2
     tag = session.tag("review")
     session.finalize()
     project = session.project.project_dir
     for copy, width in ((session.iterations[0].source_path, 7), (session.iterations[1].source_path, 9),
                         (project / "source" / "part_v1.py", 7), (tag / "source" / "part_v2.py", 9)):
         assert _width(session.engine, copy, tmp_path / "again.stl") == pytest.approx(width), copy
+
+
+@_needs("build123d")
+@pytest.mark.parametrize("kept_in", ["_work", "tag", "source"])
+def test_iterating_a_recorded_copy_goes_back_to_the_modules_it_was_built_with(tmp_path, kept_in):
+    session, source = _session(tmp_path)
+    first = session.iterate(source.read_text(), origin=source)
+    if kept_in == "source":
+        session.finalize()
+        session.reopen()
+    copy = {"_work": first.source_path, "source": session.project.project_dir / "source" / "part_v1.py"}.get(kept_in)
+    copy = copy or session.tag("review") / "source" / "part_v1.py"
+    (tmp_path / "dims.py").write_text("W = 9\n")
+    (copy.parent / "dims.py").write_text("W = 11\n")                 # what is with the copy comes first
+    again = session.iterate(copy.read_text(), origin=copy)
+    assert again.render_result.success, again.render_result.errors
+    assert again.metadata["bbox_size"][0] == pytest.approx(7) and again.source_hash == first.source_hash
+    assert again.modules == {"dims.py": str(carried.folder_of(copy) / "dims.py")}
 
 
 @_needs("build123d")
@@ -79,7 +97,7 @@ def test_a_voxelcad_iteration_carries_its_modules_too(tmp_path):
     session, source = _session(tmp_path, "voxelcad", "from voxelcad import Cube\nfrom dims import W\nmodel = Cube(size=W)\n")
     it = session.iterate(source.read_text(), origin=source)
     assert it.render_result.success, it.render_result.errors
-    assert it.modules == ["dims.py"]
+    assert list(it.modules) == ["dims.py"]
 
 
 @_needs("build123d")
@@ -92,7 +110,7 @@ def test_a_new_session_does_not_find_the_modules_of_an_earlier_one(tmp_path):
     (tmp_path / "dims.py").unlink()
     again = DesignSession("part", session.engine, config=session.config)
     it = again.iterate("from build123d import *\nresult = Box(4, 5, 3)\n", origin=source)
-    assert it.modules == [] and not carried.folder_of(it.source_path).exists()
+    assert it.modules == {} and not carried.folder_of(it.source_path).exists()
     assert [p.read_text() for p in it.source_path.parent.glob("stale_*/part_v1_modules/dims.py")] == ["W = 7\n"]
     again.finalize()
     assert not carried.folder_of(session.project.project_dir / "source" / "part_v1.py").exists()
@@ -107,11 +125,11 @@ def test_the_commands_name_what_was_carried_and_where_a_feature_was_declared(tmp
                  ["session", "iterate", "sib", str(source)]):
         done = subprocess.run(run + args, cwd=tmp_path, env=env, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
-    assert "With it, from the source's folder: dims.py" in done.stdout
+    assert "Copied with it: dims.py" in done.stdout
     judged = subprocess.run(run + ["qc", "sib", "--json"], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert json.loads(judged.stdout)["annotations"]["features"][0]["source"] == f"{tmp_path / 'dims.py'}:2"
     state = next(tmp_path.rglob("session.json"))
-    assert json.loads(state.read_text())["iterations"][0]["modules"] == ["dims.py"]
+    assert json.loads(state.read_text())["iterations"][0]["modules"] == {"dims.py": str(tmp_path / "dims.py")}
 
 
 def test_what_is_carried_is_what_the_imports_reach(tmp_path):
@@ -124,10 +142,12 @@ def test_what_is_carried_is_what_the_imports_reach(tmp_path):
         (tmp_path / name).write_text(text)
     code = ("import dims, sys, pytest, both, module\nfrom pkg.inner import *\nimport plain.sizes as s\nimport json\n"
             "def f():\n    import lazy\n")
-    assert list(carried.modules_beside(code, tmp_path)) == [
+    contents, files = carried.modules_of(code, tmp_path / "part.py")
+    assert files == {name: str(tmp_path / name) for name in contents}
+    assert list(contents) == [
         "both/__init__.py", "deeper.py", "dims.py", "json.py", "lazy.py", "module.py", "pkg/__init__.py",
         "pkg/inner.py", "plain/sizes.py", "shared.py"]
-    assert carried.modules_beside("import dims\nresult = (", tmp_path) == {}
+    assert carried.modules_of("import dims\nresult = (", tmp_path / "part.py") == ({}, {})
 
 
 def test_the_hash_is_the_text_alone_without_modules_and_tells_names_and_contents_apart():
@@ -152,14 +172,14 @@ def test_a_module_named_like_the_copy_is_still_the_users(tmp_path):
     (tmp_path / "part_v1.py").write_text("W = 7\n")
     it = session.iterate(source.read_text(), origin=source)
     assert it.render_result.success, it.render_result.errors
-    assert it.modules == ["part_v1.py"] and it.metadata["bbox_size"][0] == pytest.approx(7)
+    assert list(it.modules) == ["part_v1.py"] and it.metadata["bbox_size"][0] == pytest.approx(7)
 
 
-def test_a_carried_modules_origin_is_beside_the_sources(tmp_path):
+def test_a_carried_modules_origin_is_the_file_it_was_read_from(tmp_path):
     from maceff_agentcad.session import Iteration
-    it = Iteration(1, "", "", source_path=tmp_path / "_work" / "p_v1.py", origin=str(tmp_path / "p.py"), modules=["dims.py"])
+    it = Iteration(1, "", "", source_path=tmp_path / "_work" / "p_v1.py", origin=str(tmp_path / "p.py"), modules={"dims.py": "/elsewhere/dims.py"})
     assert it.origins() == {str(tmp_path / "_work" / "p_v1.py"): str(tmp_path / "p.py"),
-                            str(tmp_path / "_work" / "p_v1_modules" / "dims.py"): str(tmp_path / "dims.py")}
+                            str(tmp_path / "_work" / "p_v1_modules" / "dims.py"): "/elsewhere/dims.py"}
     it.origin = None
     assert it.origins() is None
 

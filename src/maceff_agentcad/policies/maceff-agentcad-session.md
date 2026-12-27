@@ -103,7 +103,7 @@ Starting again over an unfinalized session requires `--force`. The earlier sessi
 
 `maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report.
 
-A program may import modules kept beside it. An iteration copies the ones its import statements name, and the ones those import, and prints their names; their content counts as source, so a change in one is a changed source in the tray. A later change to the original does not reach an iteration already recorded: its export, its QC and its tag use the copies.
+A program may import modules kept beside it. An iteration copies the ones its import statements name, and the ones those import, and prints their names; their content counts as source, so a change in one is a changed source in the tray. A later change to the original does not reach an iteration already recorded: its export, its QC and its tag use the copies. To go back to an earlier version, iterate its copy (`_work/NAME_vN.py`, or the one in a tag's `source/`): it comes with the modules it was built with.
 
 `-D`/`--define VAR=VAL` on an iterate overrides a parameter for that iteration only, on top of the session's defines; the defines are recorded with the iteration and shown in the viewer.
 
