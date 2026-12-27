@@ -193,6 +193,52 @@ def test_settings_read_back_from_a_written_project_equal_the_intent(tmp_path, st
     assert any("temperature" in n and "not written" in n for n in resolved.notes)
 
 
+@pytest.fixture
+def choosing(tmp_path, monkeypatch):
+    """A base with settings that take one of a list of words, and no slicer to ask."""
+    monkeypatch.setattr(ps, "slicer_program", lambda: None)
+    return tf.write_ini(tmp_path / "words.ini", tf.synthetic_config(
+        fill_pattern="stars", seam_position="aligned", draft_shield="disabled", brim_type="its own",
+        cooling_slowdown_logic="uniform_cooling", filament_type="PLA"))
+
+
+@pytest.mark.parametrize("key, value, said", [
+    ("fill_pattern", "Gyroid", "did you mean gyroid?"),
+    ("seam_position", "backwards", "random, nearest, aligned, rear"),
+    ("draft_shield", "2", "disabled, limited, enabled"),
+    ("cooling_slowdown_logic", "uniform_cooling,uniform", "no choice 'uniform'"),
+])
+def test_a_word_that_is_not_among_a_settings_choices_is_refused_with_them(tmp_path, stl, choosing, key, value, said):
+    with pytest.raises(TargetError) as refused:
+        write(job_for(stl, choosing, native={key: value}), tmp_path / "out")
+    assert key in str(refused.value) and said in str(refused.value) and not list((tmp_path / "out").glob("*"))
+
+
+def test_a_choice_a_switch_that_became_a_list_the_bases_own_word_and_an_open_list_are_taken(tmp_path, stl, choosing):
+    native = {"fill_pattern": "gyroid", "draft_shield": True, "brim_type": "its own", "filament_type": "PLA+",
+              "cooling_slowdown_logic": "uniform_cooling,consistent_surface"}
+    project, _ = write(job_for(stl, choosing, native=native), tmp_path / "out")
+    written = targets.get_target(PRUSA).read_settings(project)
+    assert {k: written[k] for k in native} == {**native, "draft_shield": "1"}
+
+
+def test_one_objects_own_word_is_checked_too(tmp_path, stl, choosing):
+    job = Job("plate", [JobPart("bar", stl, transform=_turn_z(0, (100, 60, 0)), settings={"fill_pattern": "Gyroid"})],
+              options={"base_config": choosing})
+    with pytest.raises(TargetError, match="did you mean gyroid"):
+        write(job, tmp_path / "out")
+
+
+def test_a_choice_only_the_installed_slicer_has_is_taken_and_its_list_is_named(tmp_path, stl, choosing, monkeypatch):
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+    monkeypatch.setattr(ps, "slicer_program", lambda: "/a/slicer")
+    monkeypatch.setattr(presets, "setting_choices", lambda program: {"fill_pattern": ["stars", "waves"]})
+    project, _ = write(job_for(stl, choosing, native={"fill_pattern": "waves"}), tmp_path / "out")
+    assert targets.get_target(PRUSA).read_settings(project)["fill_pattern"] == "waves"
+    with pytest.raises(TargetError, match="the installed PrusaSlicer takes stars, waves"):
+        write(job_for(stl, choosing, native={"fill_pattern": "wave"}), tmp_path / "out")
+
+
 def test_values_are_spelled_the_way_a_configuration_file_spells_them(tmp_path, stl, base):
     assert [targets.canonical(v) for v in (True, False, 0.2, 3.0, 12.5, 7, "25%", [200, 205.5], (1, True))] == [
         "1", "0", "0.2", "3", "12.5", "7", "25%", "200,205.5", "1,1"]

@@ -1,0 +1,164 @@
+{
+ "slicer": "PrusaSlicer",
+ "version": "2.9.6+UNKNOWN",
+ "source": "prusa-slicer --help-fff, options ending (a, b, c; default: a)",
+ "choices": {
+  "arc_fitting": [
+   "disabled",
+   "emit_center"
+  ],
+  "bottom_fill_pattern": [
+   "rectilinear",
+   "monotonic",
+   "monotoniclines",
+   "alignedrectilinear",
+   "concentric",
+   "hilbertcurve",
+   "archimedeanchords",
+   "octagramspiral"
+  ],
+  "brim_type": [
+   "no_brim",
+   "outer_only",
+   "inner_only",
+   "outer_and_inner"
+  ],
+  "config_compatibility": [
+   "disable",
+   "enable",
+   "enable_silent"
+  ],
+  "cooling_slowdown_logic": [
+   "uniform_cooling",
+   "consistent_surface"
+  ],
+  "draft_shield": [
+   "disabled",
+   "limited",
+   "enabled"
+  ],
+  "ensure_vertical_shell_thickness": [
+   "disabled",
+   "partial",
+   "enabled"
+  ],
+  "fill_pattern": [
+   "rectilinear",
+   "alignedrectilinear",
+   "grid",
+   "triangles",
+   "stars",
+   "cubic",
+   "line",
+   "concentric",
+   "honeycomb",
+   "3dhoneycomb",
+   "gyroid",
+   "hilbertcurve",
+   "archimedeanchords",
+   "octagramspiral",
+   "adaptivecubic",
+   "supportcubic",
+   "lightning",
+   "zigzag"
+  ],
+  "fuzzy_skin": [
+   "none",
+   "external",
+   "all"
+  ],
+  "gcode_flavor": [
+   "reprap",
+   "reprapfirmware",
+   "repetier",
+   "teacup",
+   "makerware",
+   "marlin",
+   "marlin2",
+   "klipper",
+   "sailfish",
+   "mach3",
+   "machinekit",
+   "smoothie",
+   "no-extrusion"
+  ],
+  "gcode_label_objects": [
+   "disabled",
+   "octoprint",
+   "firmware"
+  ],
+  "ironing_type": [
+   "top",
+   "topmost",
+   "solid"
+  ],
+  "machine_limits_usage": [
+   "emit_to_gcode",
+   "time_estimate_only",
+   "ignore"
+  ],
+  "perimeter_generator": [
+   "classic",
+   "arachne"
+  ],
+  "printer_technology": [
+   "FFF",
+   "SLA"
+  ],
+  "scarf_seam_placement": [
+   "nowhere",
+   "contours",
+   "everywhere"
+  ],
+  "seam_position": [
+   "random",
+   "nearest",
+   "aligned",
+   "rear"
+  ],
+  "slicing_mode": [
+   "regular",
+   "even_odd",
+   "close_holes"
+  ],
+  "support_material_interface_pattern": [
+   "auto",
+   "rectilinear",
+   "concentric"
+  ],
+  "support_material_pattern": [
+   "rectilinear",
+   "rectilinear-grid",
+   "honeycomb"
+  ],
+  "support_material_style": [
+   "grid",
+   "snug",
+   "organic"
+  ],
+  "thumbnails_format": [
+   "PNG",
+   "JPG",
+   "QOI"
+  ],
+  "toolchange_ordering": [
+   "optimized",
+   "cyclic"
+  ],
+  "top_fill_pattern": [
+   "rectilinear",
+   "monotonic",
+   "monotoniclines",
+   "alignedrectilinear",
+   "concentric",
+   "hilbertcurve",
+   "archimedeanchords",
+   "octagramspiral"
+  ],
+  "top_one_perimeter_type": [
+   "none",
+   "top",
+   "topmost"
+  ]
+ }
+}

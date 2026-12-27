@@ -175,6 +175,31 @@ def _share(text: str) -> str:
     return text.strip() + "%"
 
 
+def _check_choice(key: str, text: str) -> None:
+    """TargetError for a word that is not among a setting's choices: PrusaSlicer reads most of these as another choice,
+    without a word (``Gyroid`` as stars). The list shipped with the package decides; the installed slicer is asked
+    only about a word that is not in it, so a newer slicer's new choice is taken."""
+    from maceff_agentcad.targets import prusaslicer_presets as presets
+    shipped = presets.shipped_setting_choices()
+    choices = shipped["choices"].get(key)
+    if choices is None:
+        return
+    # a switch that grew into a list still takes 1 and 0
+    given = {item.strip() for item in text.split(",")} - ({"0", "1"} if "disabled" in choices else set())
+    if given <= set(choices):
+        return
+    whose, program = f"PrusaSlicer {presets.version_number(shipped['version'])}", slicer_program()
+    live = presets.setting_choices(program).get(key) if program else None
+    if live:
+        choices, whose = live, "the installed PrusaSlicer"
+    wrong = sorted(given - set(choices))
+    if wrong:
+        close = difflib.get_close_matches(wrong[0].lower(), choices, n=1)
+        raise TargetError(f"{key} has no choice {wrong[0]!r}" + (f" (did you mean {close[0]}?)" if close else "")
+                          + f"; {whose} takes {', '.join(choices)}, and may read anything else as one of them "
+                            f"without a word")
+
+
 def _spelled_like(key: str, value: Any, base_value: str) -> str:
     """``value`` as PrusaSlicer spells this setting. A list of strings (filament_notes, filament_settings_id, ...;
     maceff_agentcad.gcode.slicer_strings) is written as its items, one per element of a TOML list or the one value, each
@@ -197,6 +222,8 @@ def _spelled_like(key: str, value: Any, base_value: str) -> str:
                               + ("1 or 0 for each extruder" if "," in text else "true or false without quotes, or 1 or 0"))
         if _is_numeric(base_value) and _not_finite(text):
             raise TargetError(f"{key} is {text!r}, which is not a number a printer can use")
+        if text != base_value:
+            _check_choice(key, text)
         return _share(text) if key == "fill_density" else text
     if isinstance(value, (list, tuple)):
         return slicer_strings.join_list([canonical(v) for v in value])

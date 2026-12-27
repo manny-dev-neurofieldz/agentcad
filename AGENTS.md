@@ -1000,6 +1000,7 @@ Commands: `maceff_agentcad base-config`, `maceff_agentcad base-audit`
 **2.2 Overrides and Refusals**
 - What happens when a native setting disagrees with the intent?
 - When is a key refused by name?
+- When is a value refused because the slicer has no such choice?
 - What does a range in a native table do?
 
 **2.3 What Is Never Written**

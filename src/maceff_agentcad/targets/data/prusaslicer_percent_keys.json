@@ -4,6 +4,7 @@
  "source": "prusa-slicer --help-fff, options marked (%, default: ...)",
  "keys": [
   "bridge_fan_speed",
+  "filament_purge_multiplier",
   "filament_retract_before_wipe",
   "filament_shrinkage_compensation_xy",
   "filament_shrinkage_compensation_z",

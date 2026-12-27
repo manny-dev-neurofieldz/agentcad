@@ -473,6 +473,27 @@ def test_the_shipped_list_equals_the_installed_slicers_when_the_versions_match()
     if not presets.slicer_version(program).startswith(shipped["version"].split("+")[0]):
         pytest.skip("another PrusaSlicer version than the one the list was captured from")
     assert presets.percent_keys(program) == frozenset(shipped["keys"])
+    assert presets.setting_choices(program) == presets.shipped_setting_choices()["choices"]
+
+
+def test_the_slicers_help_is_read_across_its_line_breaks(tmp_path):
+    program = tmp_path / "slicer"
+    program.write_text("""#!/bin/sh
+cat <<'END'
+Infill options:
+ --bottom-fill-pattern, --solid-fill-pattern
+                     The lowest layers (all of them). (rectilinear,
+                     monotonic; default: monotonic)
+ --purge-share N     A share of the usual volume. (%,
+                     default: 100%)
+ --filament-type     Any name. (PLA, PET; default: PLA)
+ --speed N           Speed. (mm/s, default: 60)
+Other (one, two; default: one)
+END
+""", encoding="utf-8")
+    program.chmod(0o755)
+    assert presets.setting_choices(str(program)) == {"bottom_fill_pattern": ["rectilinear", "monotonic"]}
+    assert presets.percent_keys(str(program)) == {"purge_share"}
 
 
 # --- review round: absent keys, values as the slicer writes them, the sidecar name ------------------------------
