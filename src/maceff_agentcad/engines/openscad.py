@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from maceff_agentcad import scadecho
+from maceff_agentcad import carried, scadecho
 from maceff_agentcad.camera import CameraPreset, MULTI_VIEW_DEFAULT
 from maceff_agentcad.engine import (
     CADEngine, Defines, RenderResult, ExportResult, ValidationResult,
@@ -65,6 +65,9 @@ def _backend_flag_supported(binary: str) -> bool:
         return False
     return "--backend" in (proc.stdout + proc.stderr)
 
+
+#: How OpenSCAD says that a file the model needs isn't there. It goes on without the file, so it says so as a warning.
+_NO_FILE = re.compile(r"WARNING: (?:Can't (?:find|open) (?:include file|library|import file) |The file '.*' couldn't be opened)")
 
 _SCAD_NOISE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
 _SCAD_ASSIGN = re.compile(r"(?:^|;)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=(?!=)")
@@ -204,26 +207,30 @@ class OpenSCADEngine(CADEngine):
         args += ["--export-format", _EXPORT_FORMAT_FLAGS[fmt], "-o", str(output_path), str(source_path)]
         return args
 
-    def _build_env(self) -> dict:
-        """Environment with OPENSCADPATH set."""
+    def _build_env(self, source_path: Optional[Path] = None) -> dict:
+        """Environment with OPENSCADPATH set, the files carried with a session's copy of a source first in it."""
         env = os.environ.copy()
-        if self._library_path:
-            env["OPENSCADPATH"] = self._library_path
+        folders = [self._library_path] if self._library_path else []
+        if source_path is not None and carried.folder_of(source_path).is_dir():
+            folders.insert(0, str(carried.folder_of(source_path)))
+        if folders:
+            env["OPENSCADPATH"] = os.pathsep.join(folders)
         return env
 
-    def _run(self, args: List[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    def _run(self, args: List[str], timeout: int = 120, source_path: Optional[Path] = None) -> subprocess.CompletedProcess:
         """Run OpenSCAD with configured environment."""
         return subprocess.run(
             [self._binary] + args,
             capture_output=True,
             text=True,
             timeout=timeout,
-            env=self._build_env(),
+            env=self._build_env(source_path),
         )
 
     @staticmethod
     def _classify_stderr(stderr: str, errors: List[str], warnings: List[str]) -> None:
-        """Sort OpenSCAD's stderr lines into errors and warnings."""
+        """Sort OpenSCAD's stderr lines into errors and warnings. A file it can't find is an error: the model is
+        built without it."""
         for line in (stderr or "").splitlines():
             stripped = line.strip()
             if not stripped:
@@ -237,6 +244,9 @@ class OpenSCADEngine(CADEngine):
                 if "shader" in stripped.lower():
                     warnings.append(stripped)
                 else:
+                    errors.append(stripped)
+            elif _NO_FILE.match(stripped):
+                if stripped not in errors:          # each view says it again
                     errors.append(stripped)
             elif "WARNING" in stripped:
                 warnings.append(stripped)
@@ -290,7 +300,7 @@ class OpenSCADEngine(CADEngine):
             args = self.render_args(source_path, out_file, preset, image_size, defines)
 
             try:
-                result = self._run(args)
+                result = self._run(args, source_path=source_path)
             except subprocess.TimeoutExpired:
                 errors.append(f"{view_name}: render timed out")
                 continue
@@ -333,7 +343,7 @@ class OpenSCADEngine(CADEngine):
 
         t0 = time.monotonic()
         try:
-            result = self._run(self.export_args(source_path, output_path, fmt, defines), timeout=300)
+            result = self._run(self.export_args(source_path, output_path, fmt, defines), timeout=300, source_path=source_path)
         except subprocess.TimeoutExpired:
             return ExportResult(format=fmt, success=False, errors=[f"{fmt} export timed out"])
 

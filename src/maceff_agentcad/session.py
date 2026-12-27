@@ -23,6 +23,7 @@ Usage:
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -154,6 +155,24 @@ def sibling_import_note(errors: List[str], origin: Optional[Path]) -> Optional[s
     )
 
 
+_NO_FILE = re.compile(r"(?:Can't (?:find|open)|The file) [a-z ]*'([^']+)'")
+
+
+def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> Optional[str]:
+    """What to do about files that OpenSCAD doesn't find from the iteration's ``copy`` but would from the source."""
+    if origin is None:
+        return None
+    here, there = Path(copy).parent, Path(os.path.abspath(origin)).parent
+    names = [os.path.relpath(here / name, here) for name in _NO_FILE.findall("\n".join(errors))]
+    names = [name for name in dict.fromkeys(names) if (there / name).is_file()]
+    if not names:
+        return None
+    return (
+        f"{', '.join(names)}: found from {Path(origin).name}, but an iteration renders a copy of the source and of the "
+        f"files that include and use name in its folder or below, and nothing else: name the file by its full path"
+    )
+
+
 def source_hash(text: str, modules: Optional[Dict[str, bytes]] = None) -> str:
     """One hash for a program: its text, and the name and content of each module carried with it."""
     h = hashlib.sha256(text.encode("utf-8"))
@@ -226,8 +245,8 @@ class DesignSession:
 
         ``defines`` are per-iteration overrides layered on the session's own;
         they are recorded on the iteration and do not change the session's.
-        ``origin`` is the file the code was read from: the modules it imports from that
-        folder, or has with it as a copy, are copied too.
+        ``origin`` is the file the code was read from: the modules it imports (in OpenSCAD,
+        the files it includes or uses) from that folder, or has with it as a copy, are copied too.
         Returns the Iteration with render results and image paths.
         Raises RuntimeError if the session is finalized (``reopen()`` first)
         or max_iterations is exceeded.
@@ -246,7 +265,8 @@ class DesignSession:
             )
 
         # Read once: what is hashed is what is kept and rendered, whatever happens to the originals meanwhile
-        modules, read_from = carried.modules_of(source_code, Path(origin)) if origin else ({}, {})
+        files_of = carried.scad_files_of if self.engine.syntax_language == "openscad" else carried.modules_of
+        modules, read_from = files_of(source_code, Path(origin)) if origin else ({}, {})
 
         # Save source to work dir. Files already carrying this number belong
         # to a session the record does not know about (a restart before
@@ -273,7 +293,8 @@ class DesignSession:
         )
 
         if not render_result.success:
-            note = sibling_import_note(render_result.errors, origin)
+            note = (sibling_import_note(render_result.errors, origin)
+                    or missing_file_note(render_result.errors, src_path, origin))
             if note:
                 render_result.errors.append(note)
 
