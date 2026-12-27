@@ -161,3 +161,14 @@ def test_a_toml_file_with_a_mistake_is_named_and_the_others_still_listed(content
     assert capsys.readouterr().err.startswith(f"Error: {bad}: {said}")
     assert [cfg.name for cfg in list_projects(tmp_path)] == ["good"]
     assert capsys.readouterr().err.startswith(f"Warning: {bad}: {said}")
+
+
+def test_a_part_that_cannot_be_read_does_not_hide_the_other_parts(tmp_path, capsys):
+    for folder, text in [("kit", 'parts = ["p*"]'), ("kit/p1", ""), ("kit/p2", "[print"), ("kit/p3", "")]:
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / CONFIG_FILENAME).write_text(f'[project]\nname = "{Path(folder).name}"\n{text}\n',
+                                                         encoding="utf-8")
+    assert [cfg.name for cfg in list_projects(tmp_path)] == ["kit", "p1", "p3"]
+    assert capsys.readouterr().err.startswith(f"Warning: {tmp_path / 'kit' / 'p2' / CONFIG_FILENAME}: ")
+    with pytest.raises(FileError):
+        ProjectConfig.load(tmp_path / "kit" / CONFIG_FILENAME).part_projects()

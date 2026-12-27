@@ -142,11 +142,12 @@ class ProjectConfig:
         """Settings table for engine ``name`` (a copy; empty when absent)."""
         return dict(self.engine_configs.get(name, {}))
 
-    def part_projects(self) -> List[Tuple[Path, "ProjectConfig"]]:
+    def part_projects(self, leave_out_unreadable: bool = False) -> List[Tuple[Path, "ProjectConfig"]]:
         """The part subprojects this project declares, sorted by path.
 
         Each entry is the part folder and its loaded config with
-        ``parent_name`` set. A project with no ``parts`` yields nothing.
+        ``parent_name`` set. A project with no ``parts`` yields nothing. A part
+        whose file can't be read is an error, or left out with a warning.
         """
         found: List[Tuple[Path, "ProjectConfig"]] = []
         if not self.parts or self._project_dir is None:
@@ -155,7 +156,7 @@ class ProjectConfig:
             for folder in sorted(Path(self._project_dir).glob(pattern)):
                 if not folder.is_dir() or folder.resolve() == Path(self._project_dir).resolve():
                     continue
-                cfg = find_project(folder)
+                cfg = _find_or_warn(folder) if leave_out_unreadable else find_project(folder)
                 if cfg is not None:
                     cfg.parent_name = self.name or Path(self._project_dir).name
                     found.append((folder, cfg))
@@ -381,6 +382,15 @@ def default_designs_dir() -> Path:
     return OutputConfig().designs_dir
 
 
+def _find_or_warn(folder: Path) -> Optional[ProjectConfig]:
+    """The project in ``folder``; None, with a warning, when its file can't be read."""
+    try:
+        return find_project(folder)
+    except FileError as e:
+        print(f"Warning: {e}; left out", file=sys.stderr)
+        return None
+
+
 def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
     """Find all maceff-agentcad projects under the designs directory. One whose file can't be read is left out,
     with a warning."""
@@ -391,12 +401,9 @@ def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
     if designs_dir.exists():
         for d in sorted(designs_dir.iterdir()):
             if d.is_dir():
-                try:
-                    cfg = find_project(d)
-                    if cfg:
-                        projects.append(cfg)
-                        # declared part subprojects follow their parent
-                        projects.extend(part for _, part in cfg.part_projects())
-                except FileError as e:
-                    print(f"Warning: {e}; left out", file=sys.stderr)
+                cfg = _find_or_warn(d)
+                if cfg:
+                    projects.append(cfg)
+                    # declared part subprojects follow their parent
+                    projects.extend(part for _, part in cfg.part_projects(leave_out_unreadable=True))
     return projects
