@@ -380,6 +380,11 @@ def _face_angles(mesh):
 LEAST_OVERHANG = 0.01
 
 
+#: How far past its limit (degrees) a face may read and still be at it: an STL's coordinates are rounded, so some
+#: of the triangles of a 45 degree chamfer read slightly more.
+ANGLE_TOL = 0.1
+
+
 def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None) -> List[Dict[str, Any]]:
     """Regions of faces turned down further than ``limit_deg`` from vertical (the face on the bed,
     and any face ``exclude`` marks, excepted), joined where they share a vertex: area, worst angle
@@ -387,7 +392,7 @@ def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=N
     import numpy as np
     tri = mesh.tri
     area2, angle, centroid_z = _face_angles(mesh)
-    keep = (angle > limit_deg + 1e-6) & (centroid_z > float(mesh.lo[2]) + first_layer)
+    keep = (angle > limit_deg + ANGLE_TOL) & (centroid_z > float(mesh.lo[2]) + first_layer)
     if exclude is not None:
         keep &= ~exclude
     flagged = np.nonzero(keep)[0]
@@ -870,7 +875,7 @@ def check_overhang(regions: List[Dict[str, Any]], lim, qs: QCSettings, ann: Opti
         if limit is None:                       # only some features have one, and this place is in none of them
             continue
         value, layer = limit
-        if r["worst_deg"] <= value + 1e-6:
+        if r["worst_deg"] <= value + ANGLE_TOL:
             continue
         where = _fmt_point(point)
         name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
