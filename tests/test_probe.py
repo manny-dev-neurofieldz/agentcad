@@ -232,3 +232,22 @@ def test_two_programs_in_one_process_read_the_files_beside_them(tmp_path, monkey
                                         "def build(h=1):\n    return Box(WIDTH, float(open('depth.txt').read()), h)\n")
         volumes.append(probe.load_shape(Path(name) / "part.py").volume)
     assert volumes == pytest.approx([8.0, 18.0])
+
+
+def test_only_the_programs_own_modules_are_forgotten(tmp_path, monkeypatch):
+    """With Python, or this package, below the program's folder (all in a home folder), their modules stay loaded."""
+    import sys
+
+    from maceff_agentcad.engines import build123d_worker as worker
+    home = tmp_path.resolve()
+    monkeypatch.setattr(sys, "prefix", str(home / "env"))
+    monkeypatch.setattr(sys, "base_prefix", str(home / "miniforge"))
+    monkeypatch.setattr(worker, "__file__", str(home / "src" / "maceff_agentcad" / "engines" / "build123d_worker.py"))
+
+    def own(path, folder=home):
+        return worker._own_module(str(home / path), str(folder))
+
+    assert own("dims.py") and own("lib/dims.py")
+    assert not own("miniforge/lib/python3.12/colorsys.py") and not own("env/lib/wave.py")
+    assert not own("src/maceff_agentcad/annotate.py") and not own("../elsewhere/dims.py")
+    assert own("env/parts/dims.py", home / "env" / "parts"), "a program kept inside the environment has its own files"

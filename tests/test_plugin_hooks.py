@@ -264,3 +264,19 @@ def test_without_the_command_the_runner_says_so_once_at_session_start_and_is_sil
     for event in ("post-tool-use", "pre-tool-use"):
         done = _run_runner(tmp_path, event, ["/usr/bin", "/bin"])
         assert (done.returncode, done.stdout, done.stderr) == (0, "", ""), event
+
+
+@pytest.mark.parametrize("line, folder", [
+    ("cd -- d", "d"), ("cd -P d", "d"), ("cd -L -- d", "d"), ("cd", "~"), ("cd --", "~"), ("cd -", "."),
+    ("(cd d)", "."), ("(cd d && ls)", "."), ("(cd d; (cd e))", "."), ("cd d; (cd e)", "d"), ("ls)", "."),
+])
+def test_the_folder_a_line_is_in_when_it_iterates(tmp_path, monkeypatch, line, folder):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    want = tmp_path / "home" if folder == "~" else tmp_path / folder
+    calls = plugin_hooks._iterate_calls(f"{line}; maceff_agentcad session iterate b p.py", str(tmp_path))
+    assert calls == [("b", str(want))]
+
+
+def test_an_iterate_inside_parentheses_runs_where_the_cd_before_it_went(tmp_path):
+    calls = plugin_hooks._iterate_calls("(cd d && maceff_agentcad session iterate b p.py)", str(tmp_path))
+    assert calls == [("b", str(tmp_path / "d"))]

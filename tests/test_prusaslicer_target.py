@@ -907,3 +907,21 @@ def test_the_generic_plate_refuses_two_parts_of_one_name(tmp_path, stl):
     big = _box_stl(tmp_path / "big.stl", (20.0, 20.0, 20.0))
     with pytest.raises(TargetError, match="two parts are named x"):
         targets.get_target("generic").write_job(Job("dup", [JobPart("x", stl), JobPart("x", big)]), tmp_path / "g")
+
+
+@pytest.mark.parametrize("key, base_value, value", [
+    ("wipe", "0,0", "true,true"), ("wipe", "1,1", "1, no"), ("wipe", "0", "yes"),
+    ("layer_height", "0.2", float("inf")), ("fill_density", "15%", float("nan")), ("fill_density", "15%", "nan%"),
+    ("temperature", "215,215", [200, float("inf")]),
+])
+def test_a_value_the_slicer_misreads_or_refuses_is_refused_per_extruder_too(key, base_value, value):
+    with pytest.raises(TargetError, match=key):
+        ps._spelled_like(key, value, base_value)
+
+
+@pytest.mark.parametrize("key, base_value, value, written", [
+    ("wipe", "0,0", "1,0", "1,0"), ("wipe", "0,0", [True, False], "1,0"), ("temperature", "215,215", "200,205", "200,205"),
+    ("notes", "", "on, off, inf", "on, off, inf"), ("fill_density", "15%", 20, "20%"),
+])
+def test_a_usable_value_is_still_written(key, base_value, value, written):
+    assert ps._spelled_like(key, value, base_value) == written
