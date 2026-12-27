@@ -46,7 +46,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     they run in this process because a probe is a diagnostic the caller
     watches, not a session step.
     """
-    from maceff_agentcad.engines.build123d_worker import _execute, _harvest
+    from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
 
     b3d = _b3d()
     source = Path(source)
@@ -56,7 +56,9 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
         return b3d.import_step(str(source))
     if source.suffix.lower() == ".py":
         warnings: List[str] = []
-        shape = _harvest(b3d, _execute(str(source)), dict(defines or {}), warnings)
+        path = str(source.absolute())
+        with in_source_folder(path):                      # build() runs there too, as in the worker
+            shape = _harvest(b3d, _execute(path), dict(defines or {}), warnings)
         for w in warnings:
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
         return shape
@@ -627,7 +629,7 @@ def capture_call(source: Path, at: str = "fillet", index: int = 0, defines: Opti
     inspecting the finished part.
     """
     import build123d as b3d_mod
-    from maceff_agentcad.engines.build123d_worker import _execute, _harvest
+    from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
 
     op = at.strip().rstrip("(")
     if op not in ("fillet", "chamfer"):
@@ -652,8 +654,10 @@ def capture_call(source: Path, at: str = "fillet", index: int = 0, defines: Opti
     for name in originals:
         setattr(b3d_mod, name, wrap(name))
     try:
-        namespace = _execute(str(Path(source).resolve()))
-        _harvest(_b3d(), namespace, dict(defines or {}), [])
+        path = str(Path(source).resolve())
+        with in_source_folder(path):
+            namespace = _execute(path)
+            _harvest(_b3d(), namespace, dict(defines or {}), [])
     except _Captured as cap:
         return cap
     finally:

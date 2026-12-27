@@ -100,6 +100,22 @@ def census_hides_analytic(census: Optional[Mapping[str, int]], threshold: float 
             f"the representation hides analytic types, so {reading}")
 
 
+def measured(metadata: Optional[Mapping[str, Any]]) -> bool:
+    """Whether a record carries the part's own measurements; a program that did not build leaves none."""
+    return any((metadata or {}).get(key) is not None for key in ("volume", "bbox_size", "counts"))
+
+
+def compared_with(records: Sequence[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The record the next iteration is compared with: the last one that was measured. One that did not
+    build is passed over; one without metadata at all (written before measurements were kept) ends the search."""
+    for rec in reversed(records):
+        if not rec.get("metadata"):
+            return None
+        if measured(rec["metadata"]):
+            return rec
+    return None
+
+
 def _box_of_grid(md: Mapping[str, Any]) -> bool:
     """Whether a voxel iteration's box is its grid's, as an agentcad before ``surface.exact`` recorded it."""
     surface = md.get("surface")
@@ -121,7 +137,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
     layer_of = dict(limits_from or {})
     rep = Report()
     prev = prev or {}
-    have_prev = bool(prev)
+    have_prev = measured(prev) and measured(cur)        # nothing can be said of a part that did not build
 
     # --- scalars ------------------------------------------------------------
     changed_any = False
@@ -254,20 +270,18 @@ def rejudge(records: Sequence[Mapping[str, Any]], *, expected_solids: Optional[i
     judged against the given rules: what a stored session says under today's settings. A record
     without metadata (written before measurements were kept) gets None."""
     reports: List[Optional[Report]] = []
-    prev = None
-    for rec in records:
+    for i, rec in enumerate(records):
         meta = rec.get("metadata") or {}
         if not meta:
             reports.append(None)
-            prev = None
             continue
+        prev = compared_with(records[:i])
         changed = None
         if prev is not None and prev.get("source_hash") and rec.get("source_hash"):
             changed = prev["source_hash"] != rec["source_hash"]
         reports.append(feature_effect(prev.get("metadata") if prev else None, meta, source_changed=changed,
                                       expected_solids=expected_solids, short_edge_mm=short_edge_mm,
                                       limits_from=limits_from))
-        prev = rec
     return reports
 
 

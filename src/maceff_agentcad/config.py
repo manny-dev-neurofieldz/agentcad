@@ -172,7 +172,7 @@ class ProjectConfig:
     @classmethod
     def discover(cls, start_path: Optional[Path] = None) -> Optional["ProjectConfig"]:
         """Walk up from start_path looking for maceff-agentcad.toml."""
-        path = Path(start_path or Path.cwd())
+        path = Path(start_path or Path.cwd()).absolute()       # a relative path has no parents above the working folder
         old = None
         for parent in [path] + list(path.parents):
             config_file = parent / CONFIG_FILENAME

@@ -206,3 +206,29 @@ def test_probe_draft_flags_an_undercut_and_does_not_judge_faces_along_the_pull(t
     # the pocket floor and the block's top and bottom are perpendicular to the pull: counted, never given a draft
     perp = [r for r in res["faces"] if r["class"] == "perpendicular"]
     assert len(perp) == 3 and all("min_deg" not in r for r in perp)
+
+
+@pytest.mark.parametrize("program", ["from build123d import *\nimport sys\npart = Box(5, 5, 5)\nsys.exit(0)\n",
+                                     "from build123d import *\nimport sys\ndef build(w=5):\n    sys.exit()\n"])
+def test_a_program_that_exits_does_not_end_the_probe_in_silence(tmp_path, program):
+    from maceff_agentcad import probe
+    p = tmp_path / "ends.py"
+    p.write_text(program)
+    with pytest.raises(RuntimeError, match="ended itself"):
+        probe.load_shape(p)
+
+
+def test_two_programs_in_one_process_read_the_files_beside_them(tmp_path, monkeypatch):
+    """The engine runs a program in its own folder; so does a probe, and part B does not get part A's module."""
+    from maceff_agentcad import probe
+    monkeypatch.chdir(tmp_path)
+    volumes = []
+    for name, width in (("a", 4), ("b", 9)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "dims.py").write_text(f"WIDTH = {width}\n")
+        (folder / "depth.txt").write_text("2")
+        (folder / "part.py").write_text("from build123d import *\nfrom dims import WIDTH\n"
+                                        "def build(h=1):\n    return Box(WIDTH, float(open('depth.txt').read()), h)\n")
+        volumes.append(probe.load_shape(Path(name) / "part.py").volume)
+    assert volumes == pytest.approx([8.0, 18.0])

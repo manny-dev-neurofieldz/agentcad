@@ -140,7 +140,7 @@ def find(name: str, start: Path, max_up: int = 4) -> Optional[Tuple[Mate, Path]]
     a folder): each folder's maceff-agentcad.toml, job.toml and part.toml in that order, walking up at
     most ``max_up`` folders. A part declares its own side of a mate beside its source, so the
     nearest declaration is that part's."""
-    start = Path(start)
+    start = Path(start).absolute()                      # so the walk up does not end at the working folder
     if start.is_file() and start.suffix == ".toml":
         table = read_table(start)
         return (parse(name, table[name]), start) if name in table else None

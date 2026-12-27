@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import functools
 import json
 import pkgutil
 import re
@@ -377,6 +378,28 @@ def _resolve_project(project_arg):
     return cfg, project_path, project_path.name
 
 
+SESSION_WAIT = 600.0        # seconds a session command waits for another one on the same project
+
+
+def _one_at_a_time(command):
+    """Session commands on one project take turns, from reading the record to writing it: two iterations at once
+    took the same number, and the record kept the measurements of one beside the source of the other."""
+    @functools.wraps(command)
+    def turn(args):
+        from maceff_agentcad.targets.stamp import Busy, locked
+
+        cfg, _, name = _resolve_project(args.project)
+        try:
+            with locked(cfg.output.designs_dir / name / "_work", wait=SESSION_WAIT, say=lambda _: print(
+                    f"maceff_agentcad: another session command is running on {name}; waiting for it", file=sys.stderr)):
+                return command(args)
+        except Busy:
+            print(f"Error: another session command has been running on {name} for {SESSION_WAIT:g} s", file=sys.stderr)
+            sys.exit(1)
+    return turn
+
+
+@_one_at_a_time
 def cmd_session_start(args):
     """Start a new design session."""
     from maceff_agentcad.session import DesignSession
@@ -435,6 +458,7 @@ def cmd_session_start(args):
     print(f"  Max iter:    {session.max_iterations}")
 
 
+@_one_at_a_time
 def cmd_session_iterate(args):
     """Add an iteration to the active session."""
     from maceff_agentcad.session import DesignSession
@@ -481,7 +505,8 @@ def cmd_session_iterate(args):
             print(f"    {view}: {path}")
         if it.report:
             from maceff_agentcad.report import render_lines
-            print(f"  Report v{it.number}" + (f" vs v{it.number - 1}" if it.number > 1 else "") + ":")
+            before = session.compared_with(it.number)
+            print(f"  Report v{it.number}" + (f" vs v{before.number}" if before else "") + ":")
             for line in render_lines(it.report, indent="    "):
                 print(line, file=sys.stderr if line.lstrip().startswith("warning:") else sys.stdout)
     else:
@@ -532,6 +557,7 @@ def _iterate_parts(cfg, source, code, args):
                 print(f"    warning: {w}", file=sys.stderr)
 
 
+@_one_at_a_time
 def cmd_session_reopen(args):
     """Continue a finalized session."""
     from maceff_agentcad.session import DesignSession
@@ -551,6 +577,7 @@ def cmd_session_reopen(args):
     print(f"Session reopened for '{project_name}'; the next iteration is v{session.iteration_count + 1}.")
 
 
+@_one_at_a_time
 def cmd_session_tag(args):
     """Freeze the latest iteration under tags/<name>/ for a review round."""
     from maceff_agentcad.session import DesignSession
@@ -571,6 +598,7 @@ def cmd_session_tag(args):
     print(f"Tagged v{session.current.number} as '{args.tag}': {dest}")
 
 
+@_one_at_a_time
 def cmd_session_note(args):
     """Add an analysis note to the current iteration."""
     from maceff_agentcad.session import DesignSession
@@ -591,6 +619,7 @@ def cmd_session_note(args):
     print(f"Note added to v{session.current.number}: {args.text}")
 
 
+@_one_at_a_time
 def cmd_session_finalize(args):
     """Finalize the session: STL exports, HTML viewer, print manifest."""
     from maceff_agentcad.session import DesignSession
@@ -647,7 +676,8 @@ def cmd_session_finalize(args):
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
     if session.exports_unwritten:
-        print(f"  {session.exports_unwritten} export(s) could not be written; any old file stays",
+        print(f"  {session.exports_unwritten} export(s) could not be written; an old file of the same program stays, "
+              "another program's is renamed *.stl.old",
               file=sys.stderr)
     if session.qc_report is not None:
         if session.qc_report.get("not_judged"):
@@ -1632,7 +1662,11 @@ def cmd_gallery_build(args):
     if not folders:
         print("Error: no projects found", file=sys.stderr)
         sys.exit(1)
-    page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
+    try:
+        page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
     print(f"Gallery: {page} ({len(folders)} project(s))")
 
 
