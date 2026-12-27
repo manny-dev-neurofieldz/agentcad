@@ -107,7 +107,7 @@ def generate_html(project: "DesignProject", embed_mb: Optional[float] = None, cd
 
         code = v.source_code
         if not code and v.source_path and v.source_path.exists():
-            code = v.source_path.read_text(encoding="utf-8")
+            code = v.source_path.read_text(encoding="utf-8", errors="replace")
         if code:
             name = v.source_path.name if v.source_path else f"{v.name}{project.source_extension}"
             vb.source(name, code, language=project.syntax_language)
@@ -347,7 +347,7 @@ def regenerate_from_project_dir(
         if n in src_versions and "" in src_versions[n]["files"]:
             src_path = src_versions[n]["files"][""]
             variant.source_path = src_path
-            variant.source_code = src_path.read_text(encoding="utf-8")
+            variant.source_code = src_path.read_text(encoding="utf-8", errors="replace")
 
         # Renders
         if n in render_versions:

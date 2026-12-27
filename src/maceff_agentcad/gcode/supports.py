@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
 from maceff_agentcad.gcode.model import BRIM_FEATURES, SUPPORT_FEATURES, GCodeModel
+from maceff_agentcad.textfile import read_utf8
 
 Cell = Tuple[int, int]
 
@@ -161,7 +162,7 @@ def load_placement(path) -> Dict[str, Dict]:
 
     import numpy as np
 
-    data = json.loads(open(path, encoding="utf-8").read())
+    data = json.loads(read_utf8(path))
     out = {}
     if data.get("schema") == "maceff_agentcad.placement/2":
         for inst in data.get("instances", []):

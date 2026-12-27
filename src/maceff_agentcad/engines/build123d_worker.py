@@ -208,8 +208,9 @@ def _execute(source_path: str) -> Dict[str, Any]:
     sweeps, fit), so this is where the annotation registry is cleared: a build declares its own
     features, never a previous build's."""
     from maceff_agentcad import annotate
+    from maceff_agentcad.textfile import read_utf8
     annotate.reset()
-    code = open(source_path, encoding="utf-8").read()
+    code = read_utf8(source_path)
     namespace: Dict[str, Any] = {"__name__": "__maceff_agentcad_source__", "__file__": os.path.abspath(source_path)}
     with in_source_folder(source_path):
         try:
