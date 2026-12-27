@@ -155,21 +155,33 @@ def sibling_import_note(errors: List[str], origin: Optional[Path]) -> Optional[s
     )
 
 
-_NO_FILE = re.compile(r"(?:Can't (?:find|open)|The file) [a-z ]*'([^']+)'")
+_NO_FILE = re.compile(r"(?:Can't (?:find|open)|The file) [a-z ]*'([^']+)'(?:\. in file (.+), line \d)?")
 
 
 def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> Optional[str]:
     """What to do about files that OpenSCAD doesn't find from the iteration's ``copy`` but would from the source."""
     if origin is None:
         return None
-    here, there = Path(copy).parent, Path(os.path.abspath(origin)).parent
-    names = [os.path.relpath(here / name, here) for name in _NO_FILE.findall("\n".join(errors))]
-    names = [name for name in dict.fromkeys(names) if (there / name).is_file()]
+    there = Path(os.path.abspath(origin)).parent
+    here, modules = os.path.realpath(Path(copy).parent), str(carried.folder_of(copy))
+    names = []
+    for name, named_in in _NO_FILE.findall("\n".join(errors)):
+        # beside the file that names it, which OpenSCAD gives from the folder it runs in, or beside the source; an
+        # older OpenSCAD names no file, and then it may be any of those carried
+        folders = [os.path.realpath(os.path.dirname(named_in))] if named_in else sorted(f for f, _, _ in os.walk(modules))
+        for folder in folders + [here]:
+            path = os.path.realpath(os.path.join(folder, name))
+            name_there = os.path.relpath(path, modules if path.startswith(modules + os.sep) else here)
+            if (there / name_there).is_file():
+                names.append(name_there)
+                break
+    names = list(dict.fromkeys(names))
     if not names:
         return None
     return (
         f"{', '.join(names)}: found from {Path(origin).name}, but an iteration renders a copy of the source and of the "
-        f"files that include and use name in its folder or below, and nothing else: name the file by its full path"
+        f"files that include and use name in its folder or below, and nothing else (no link to a file whose own "
+        f"includes are elsewhere): name the file by its full path"
     )
 
 
