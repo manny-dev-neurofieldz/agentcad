@@ -3,7 +3,7 @@
 **Type**: Capability Policy (print readiness)
 **Scope**: Any agent or person checking that a part can be printed before it is staged
 **Status**: ACTIVE
-**Commands**: maceff_agentcad qc
+**Commands**: maceff_agentcad qc, maceff_agentcad poses
 
 ## Purpose
 
@@ -13,6 +13,7 @@ Every print problem found after a print was a number that could have been read b
 
 - Before a finished part is staged or printed: `maceff_agentcad qc PROJECT` judges its latest iteration against its printer's design rules (walls, features, overhangs, bridges, the bed).
 - A rule that a feature breaks on purpose: declare the feature and its suppression in the program (`maceff_agentcad.annotate`, section 2) rather than ignoring the warning.
+- Which way up to print a part: `maceff_agentcad poses PROJECT` measures it in several poses, for each declared surface (section 3).
 - Which printer the rules come from: `maceff_agentcad printers` (`maceff-agentcad-printers`).
 - What the slicer will do with the part: the staged project and the sliced file are read later (`maceff-agentcad-print-intent`, `maceff-agentcad-gcode`).
 
@@ -49,6 +50,7 @@ Every print problem found after a print was a number that could have been read b
 **3 The Print Pose**
 - How is the pose a part prints in declared, by the project or by the program?
 - How does the build-volume rule use the pose and the bed?
+- How are poses compared before one is chosen, and what does the comparison leave to the designer?
 
 **4 Reading a Report**
 - What does a finding carry?
@@ -178,6 +180,8 @@ A program can state its own pose instead, with `print_pose(up=..., spin_deg=...)
 
 The build-volume rule takes the part's extent in that pose. A part taller than the build height is an error, since no turn on the bed helps. A footprint that fits the bed as posed passes. A footprint that fits only when turned about the vertical is a warning that names the turn, trying a quarter turn first and then the smallest turn that fits. A footprint that fits at no turn is an error.
 
+Before a pose is declared, `maceff_agentcad poses PROJECT` measures the part's own pose beside the other axes (or beside each `--up DIR`): the height and whether it fits the printer, the area on the bed, the area that overhangs past the limit and is no bridge, the longest bridge, and for each declared feature the area of it that lies on the bed or overhangs. A sealing face, an optical face or one against skin should do neither, so declare such a face as a feature with a thin box round it first. The command ranks nothing and slices nothing: the overhang area says where support would touch, not how much of it there would be. Sliced with PrusaSlicer's automatic supports, three parts in six poses each kept their best and worst pose, with support touching a half to four fifths of the area given, but poses whose areas differed by less than about 40 % could change places; three poses with no overhang but a bridge of 8 mm or more still got some, so read the bridge column too. Slice the one or two poses that remain (`maceff_agentcad stage --slice`) before choosing.
+
 ## 4 Reading a Report
 
 A finding carries the rule, the severity (`error`, `warning` or `ok`), what was measured and what was intended, why the rule matters, the layer that set the limit, where on the part (in the part's own frame), and the usual fix; its sentence says all of it. A wall finding gives its narrowest in-layer width, the layers it runs over, and the material through the part at its thinnest. `--json` prints the printer, the pose and where it came from, every limit with its layer, what each measurement sampled (section pitch and spacing, layer slivers counted, the floor grid, every bridge with its verdict), the findings, the features the program declared, what was suppressed and which limits were loosened (each with its reason and line), and the rules not measured with the reason for each.
@@ -219,6 +223,23 @@ qc: 0 error(s), 27 warning(s)
 ```
 
 Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. Here the cause is in the source: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours nearly meet. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
+
+The same tray in other poses, before one is declared:
+
+```console
+# recipe: examples
+$ maceff_agentcad session start examples/hex_tray
+Session started
+$ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
+Iteration v1 recorded
+$ maceff_agentcad poses examples/hex_tray --up=-z --up y
+hex_tray v1 on Original Prusa MK4: overhang is the area past 45 deg
+up z  ...  3337
+up -z  ...  1199  ...  41.7
+up y  ...  592
+```
+
+As modelled the tray has the largest first layer and nothing hanging. Turned over it rests on a third of that and spans 41.7 mm of air; stood on its side it has 592 mm2 of overhang. Next: keep the pose as modelled, or, where a turned pose is wanted for a surface's sake, declare it in `[qc] pose` and run QC on it.
 
 QC judges an iteration, so a project with no session has nothing to judge:
 

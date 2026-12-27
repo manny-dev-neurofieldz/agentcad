@@ -105,7 +105,7 @@ As-printed is not nominal: a material and a process take their own share of a cl
 
 ## 7 Orientation and Process
 
-Argue the print orientation in writing: what touches the bed, how large the first layer is, how the material warps, where supports land and what they will scar, which way the layers run through a part that bends. An orientation asserted ("plate down") is not one argued; a reviewer will ask for the argument, and the printer will test it. State it as intent (`maceff-agentcad-print-intent`) and check it against the process (`maceff-agentcad-qc`).
+Argue the print orientation in writing: what touches the bed, how large the first layer is, how the material warps, where supports land and what they will scar, which way the layers run through a part that bends. An orientation asserted ("plate down") is not one argued; a reviewer will ask for the argument, and the printer will test it. `maceff_agentcad poses PROJECT` gives the numbers for the argument, for each declared surface (`maceff-agentcad-qc`, section 3). State it as intent (`maceff-agentcad-print-intent`) and check it against the process (`maceff-agentcad-qc`).
 
 ## 8 Recipes
 

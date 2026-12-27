@@ -195,6 +195,17 @@ def load_mesh(stl: Optional[Path]):
         return None
 
 
+def in_program_frame(mesh, grid: Optional[Mapping[str, Any]]):
+    """The mesh where the program built the part, for that is the frame the program's boxes and the report's
+    coordinates are in: an engine may write its mesh from the corner of its grid (``offset``)."""
+    offset = (grid or {}).get("offset")
+    if mesh is None or not offset or not any(offset):
+        return mesh
+    import numpy as np
+    from maceff_agentcad import meshprobe
+    return meshprobe.Mesh(mesh.path, mesh.tri + np.asarray(offset, dtype=float))
+
+
 def posed(mesh, pose: Optional[Dict[str, Any]]):
     """The mesh turned into its print pose."""
     from maceff_agentcad import meshprobe
@@ -995,13 +1006,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     pose = ann.pose if ann.pose is not None else qs.pose
     pose_from = f"annotation at {ann.pose_source}" if ann.pose is not None else ("[qc] pose" if qs.pose else "as modelled")
     mesh = load_mesh(stl)
-    offset = (grid or {}).get("offset")
-    if mesh is not None and offset and any(offset):
-        # an engine that writes its mesh from the corner of its grid: put it where the program built the part,
-        # for that is the frame the program's boxes, and the report's coordinates, are in
-        import numpy as np
-        from maceff_agentcad import meshprobe
-        mesh = meshprobe.Mesh(mesh.path, mesh.tri + np.asarray(offset, dtype=float))
+    mesh = in_program_frame(mesh, grid)
     pairs: List[Tuple[Finding, Any, Any]] = []     # (finding, part-frame point, the line across it or None)
     not_measured: Dict[str, str] = {}
     sampled: Dict[str, Any] = {}

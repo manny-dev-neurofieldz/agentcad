@@ -50,6 +50,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad policy list`: Installed policies and the commands each governs
 - `maceff_agentcad policy navigate`: A policy's navigation guide: its numbered topics and questions
 - `maceff_agentcad policy read`: Read a policy, a section of it (with subsections), or a line range
+- `maceff_agentcad poses`: Compare print poses: overhang, bridges, bed area and height, per declared feature
 - `maceff_agentcad printer files`: The files on the printer's storage, newest first, with both names
 - `maceff_agentcad printer get`: Download one file from the printer, found by its short name or its display name
 - `maceff_agentcad printer list`: The printers the host knows, with their state
@@ -1034,7 +1035,7 @@ Commands: `maceff_agentcad base-config`, `maceff_agentcad base-audit`
 
 ### maceff-agentcad-qc: QC: Design Rules Judged Before a Print
 
-Commands: `maceff_agentcad qc`
+Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 
 **1 What QC Judges**
 - Which rules does QC measure, and how is each measured?
@@ -1067,6 +1068,7 @@ Commands: `maceff_agentcad qc`
 **3 The Print Pose**
 - How is the pose a part prints in declared, by the project or by the program?
 - How does the build-volume rule use the pose and the bed?
+- How are poses compared before one is chosen, and what does the comparison leave to the designer?
 
 **4 Reading a Report**
 - What does a finding carry?
