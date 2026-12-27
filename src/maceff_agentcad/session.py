@@ -164,8 +164,11 @@ def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> 
         return None
     there = Path(os.path.abspath(origin)).parent
     here, modules = os.path.realpath(Path(copy).parent), str(carried.folder_of(copy))
-    names = []
+    names, left_out = [], []
     for name, named_in in _NO_FILE.findall("\n".join(errors)):
+        if name.endswith(carried.NOT_CARRIED):
+            left_out.append(name[:-len(carried.NOT_CARRIED)])
+            continue
         # beside the file that names it, which OpenSCAD gives from the folder it runs in, or beside the source; an
         # older OpenSCAD names no file, and then it may be any of those carried
         folders = [os.path.realpath(os.path.dirname(named_in))] if named_in else sorted(f for f, _, _ in os.walk(modules))
@@ -175,14 +178,20 @@ def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> 
             if (there / name_there).is_file():
                 names.append(name_there)
                 break
-    names = list(dict.fromkeys(names))
-    if not names:
-        return None
-    return (
-        f"{', '.join(names)}: found from {Path(origin).name}, but an iteration renders a copy of the source and of the "
-        f"files that include and use name in its folder or below, and nothing else (no link to a file whose own "
-        f"includes are elsewhere): name the file by its full path"
-    )
+    notes, part = [], Path(origin).name
+    if names:
+        notes.append(
+            f"{', '.join(dict.fromkeys(names))}: found from {part}, but an iteration renders a copy of the source and "
+            f"of the files that include and use name in its folder or below, and nothing else: name the file by its "
+            f"full path"
+        )
+    if left_out:
+        notes.append(
+            f"{', '.join(dict.fromkeys(left_out))}: not copied with {part}, because what it includes or uses would be "
+            f"other files from the copy (it is a link, or it names a library's file and {part} has its own of that "
+            f"name): in it, name those files by their full path"
+        )
+    return "; ".join(notes) or None
 
 
 def source_hash(text: str, modules: Optional[Dict[str, bytes]] = None) -> str:
