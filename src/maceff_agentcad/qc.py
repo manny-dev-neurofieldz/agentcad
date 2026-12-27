@@ -383,7 +383,7 @@ LEAST_OVERHANG = 0.01
 def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None) -> List[Dict[str, Any]]:
     """Regions of faces turned down further than ``limit_deg`` from vertical (the face on the bed,
     and any face ``exclude`` marks, excepted), joined where they share a vertex: area, worst angle
-    and where."""
+    and where (the centre of the area)."""
     import numpy as np
     tri = mesh.tri
     area2, angle, centroid_z = _face_angles(mesh)
@@ -401,8 +401,10 @@ def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=N
         if area2[idx].sum() / 2.0 < LEAST_OVERHANG:
             continue
         c = tri[idx].reshape(-1, 3)
+        # the centre of the area: a mean of the corners goes where the mesh is finest
+        at = np.average(tri[idx].mean(axis=1), axis=0, weights=area2[idx])
         regions.append({"area_mm2": float(area2[idx].sum() / 2.0), "worst_deg": float(angle[idx].max()),
-                        "at": [float(v) for v in c.mean(axis=0)], "min": [float(v) for v in c.min(axis=0)],
+                        "at": [float(v) for v in at], "min": [float(v) for v in c.min(axis=0)],
                         "max": [float(v) for v in c.max(axis=0)], "faces": int(len(idx))})
     return sorted(regions, key=lambda r: -r["area_mm2"])
 
@@ -559,7 +561,8 @@ def measure_floors(mesh, limit: float) -> Dict[str, Any]:
         labels = _clusters(T[:, :3], 1.5 * spacing)
         for k in np.unique(labels):
             R = T[labels == k]
-            at = R[np.argsort(R[:, 3])[len(R) // 2]]
+            # on an even floor all are as thick: the middle one in order, not the one rounding puts there
+            at = R[np.argsort(np.round(R[:, 3], 6), kind="stable")[len(R) // 2]]
             regions.append({"thickness_mm": float(np.median(R[:, 3])), "thinnest_mm": float(R[:, 3].min()),
                             "at": [float(v) for v in at[:3]], "z_range": [float(R[:, 2].min()), float(R[:, 2].max())],
                             "area_mm2": float(len(R) * spacing * spacing), "samples": int(len(R))})
