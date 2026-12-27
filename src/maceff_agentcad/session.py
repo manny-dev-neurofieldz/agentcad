@@ -23,6 +23,7 @@ Usage:
 
 import hashlib
 import json
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -118,6 +119,28 @@ class Iteration:
             origin=data.get("origin"),
             _saved_image_paths={k: Path(v) for k, v in (data.get("image_paths") or {}).items()},
         )
+
+
+_NO_MODULE = re.compile(r"ModuleNotFoundError: No module named '([^'.]+)")
+
+
+def sibling_import_note(errors: List[str], origin: Optional[Path]) -> Optional[str]:
+    """What to do about a failed import of a module kept beside the source, else None.
+
+    An iteration renders its own copy of the source, in the project's ``_work`` folder, so
+    that it stays what it was; a module beside the original is not copied and not found.
+    """
+    found = _NO_MODULE.search("\n".join(errors))
+    if found is None or origin is None:
+        return None
+    name, folder = found.group(1), Path(origin).resolve().parent
+    if not ((folder / f"{name}.py").is_file() or (folder / name).is_dir()):
+        return None
+    return (
+        f"'{name}' is beside {Path(origin).name}, but an iteration renders a copy of the source file alone, so that "
+        f"a later change to '{name}' cannot change its record: put what the source needs from '{name}' into the "
+        "source file, or install it as a package"
+    )
 
 
 def source_hash(text: str) -> str:
@@ -226,6 +249,11 @@ class DesignSession:
             image_size=self.config.output.image_size,
             defines=effective or None,
         )
+
+        if not render_result.success:
+            note = sibling_import_note(render_result.errors, origin)
+            if note:
+                render_result.errors.append(note)
 
         metadata = dict(render_result.metadata)
         if "volume" not in metadata and "stl" in self.engine.supported_export_formats:

@@ -212,6 +212,7 @@ The reviewer reads `tags/review-1/`, which no later iterate changes (`maceff-age
 
 - A session already running on the project is not replaced by accident: `maceff_agentcad session start PROJECT` refuses with the record's iteration count and the three ways on; `maceff_agentcad session status PROJECT` shows the session first.
 - A `-D` name must be a parameter of the source: `maceff_agentcad session iterate PROJECT SOURCE -D name=value` refuses a misspelt name before anything renders and lists the names the source takes.
+- A session's source is one file: an iteration renders and keeps a copy of it, not of the modules beside it, so a source that imports a file from its own folder fails, and `maceff_agentcad session iterate` says so. Put the shared values in the source, or install the shared code as a package.
 - A session holds at most its `--max-iter` iterations (default 10): `maceff_agentcad session status PROJECT` shows the count against the cap; past it, iterate refuses, and the way on is finalize, or `maceff_agentcad session start PROJECT --force --max-iter N`, which archives the record.
 - A finalized session takes no iteration: `maceff_agentcad session iterate` refuses and names `maceff_agentcad session reopen`.
 - A tag never changes once written: `maceff_agentcad session tag PROJECT NAME` refuses an existing name; pick a new one per revision.
