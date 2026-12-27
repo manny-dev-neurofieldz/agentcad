@@ -20,7 +20,7 @@ Iteration v1 recorded
 counts     solids 1, faces 10
 # image: examples/j_hook/_work/v1/j_hook_v1_iso.png -> v1_iso.png
 $ maceff_agentcad qc examples/j_hook
-warning: max_overhang: 72 mm2 of faces turned down up to 77 deg
+warning: max_overhang: 71 mm2 of faces turned down up to 77 deg
 warning: max_overhang: 11 mm2 of faces turned down up to 90 deg
 qc: 0 error(s), 2 warning(s)
 $ maceff_agentcad probe rays examples/j_hook/source/j_hook.py --line 0,-10,3:0,1,0 --length 20

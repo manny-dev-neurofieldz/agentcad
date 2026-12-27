@@ -69,3 +69,23 @@ def test_the_bed_face_is_never_an_overhang(tmp_path):
     from maceff_agentcad.fit import _b3d
     rep = _report(_stl(tmp_path, "box", _b3d().Box(20, 20, 5)))
     assert not [f for f in rep["findings"] if f["rule"] == "max_overhang"]
+
+
+@pytest.mark.parametrize("over, area", [(-0.0003, 0), (0.0003, 0), (0.5, 1)])
+def test_a_chamfer_at_the_limit_is_not_past_it_for_the_rounding_of_its_file(over, area):
+    """An STL's coordinates are rounded: triangles of a 45 degree chamfer read 45.0003."""
+    import math
+    import numpy as np
+    from maceff_agentcad import meshprobe
+    out = math.tan(math.radians(45 + over))                        # a face that goes out by this much over its height of 1
+    slope = [[(0, 0, 5), (out, 1, 6), (out, 0, 6)], [(0, 0, 0), (0, 1, 0), (1, 0, 0)]]
+    regions = qc.measure_overhang(meshprobe.Mesh("slope.stl", np.asarray(slope, dtype=float)), 45.0)
+    assert len(regions) == area
+
+
+def test_a_feature_at_its_own_limit_is_not_past_it_either():
+    ann = qc.Annotated(features=[{"name": "lip", "box": [0, 0, 0, 9, 9, 9], "source": "a.py:1", "limits": {"max_overhang_deg": 60.0}}])
+    region = {"area_mm2": 5.0, "at": (1.0, 1.0, 1.0)}
+    past = [bool(qc.check_overhang([{**region, "worst_deg": deg}], {"max_overhang_deg": (45.0, "x")}, qc.QCSettings(), ann))
+            for deg in (60.0003, 61.0)]
+    assert past == [False, True]
