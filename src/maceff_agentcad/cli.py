@@ -494,6 +494,8 @@ def cmd_session_iterate(args):
 
     session.save_state()
     print(f"Iteration v{it.number} recorded")
+    if it.modules:
+        print(f"  Copied with it: {', '.join(it.modules)}")
     if it.render_result:
         shown = it.report.warnings if it.report and it.render_result.success else []
         for warn in it.render_result.warnings:

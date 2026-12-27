@@ -76,7 +76,7 @@ def cmd_qc(args):
         mesh_md = {}
     try:
         report = qcmod.run(cfg, stl, qs, printer_override=args.printer, annotations=it.metadata.get("qc_annotations"),
-                           origin_of={str(it.source_path): it.origin} if it.origin else None,
+                           origin_of=it.origins(),
                            resolution_mm=mesh_md.get("resolution_mm"), grid=qcmod.mesh_facts(mesh_md),
                            no_mesh_reason=NOT_JUDGED if unjudged and stl is None else None,
                            build_warnings=mesh_md.get("build_warnings"), mesh_checked=bool(mesh_md.get("mesh_checked")))

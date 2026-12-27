@@ -74,8 +74,11 @@ def _execute(source_path: str) -> Dict[str, Any]:
     sized pass, sometimes a corrective rebuild) and each pass declares the program's features again,
     so the annotation registry is cleared here, at the start of every pass: a feature is declared
     once, by the pass that built the model."""
-    from maceff_agentcad import annotate
+    from maceff_agentcad import annotate, carried
     annotate.reset()
+    modules = str(carried.folder_of(source_path))              # a session's copy has its modules in a folder of its own
+    if os.path.isdir(modules) and modules not in sys.path:
+        sys.path.insert(0, modules)
     with open(source_path) as f:
         code = f.read()
     namespace: Dict[str, Any] = {"__file__": source_path, "__name__": "__maceff_agentcad_source__"}

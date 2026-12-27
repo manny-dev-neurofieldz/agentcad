@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from maceff_agentcad import carried
 from maceff_agentcad.config import OutputConfig, ProjectConfig
 from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
@@ -67,14 +68,23 @@ class Iteration:
     metadata: Dict[str, Any] = field(default_factory=dict)
     #: Parameter overrides in force for this iteration.
     defines: Dict[str, str] = field(default_factory=dict)
-    #: sha256 of the source text, to tell "the source changed" from "it did not".
+    #: sha256 of the source text and the modules carried with it, to tell "the source changed" from "it did not".
     source_hash: str = ""
     #: The feature-effect report against the previous iteration.
     report: Optional[Report] = None
     #: The file the source was read from (the user's, not the copy kept here): a QC finding that a
     #: program's annotation claims names its line in this file.
     origin: Optional[str] = None
+    #: The modules carried with the copy: path in its modules folder -> the file it was read from.
+    modules: Dict[str, str] = field(default_factory=dict)
     _saved_image_paths: Dict[str, Path] = field(default_factory=dict)
+
+    def origins(self) -> Optional[Dict[str, str]]:
+        """The user's file behind each file kept here: the source and the modules carried with it."""
+        if not self.origin or not self.source_path:
+            return None
+        copies = carried.folder_of(self.source_path)
+        return {str(self.source_path): self.origin, **{str(copies / name): file for name, file in self.modules.items()}}
 
     @property
     def image_paths(self) -> Dict[str, Path]:
@@ -93,6 +103,7 @@ class Iteration:
             "defines": dict(self.defines),
             "source_hash": self.source_hash,
             "origin": self.origin,
+            "modules": dict(self.modules),
             "report": self.report.to_dict() if self.report else None,
             "judgments": {"findings": [f.to_dict() for f in self.report.findings]} if self.report else None,
         }
@@ -117,6 +128,7 @@ class Iteration:
             source_hash=data.get("source_hash") or (source_hash(code) if code else ""),
             report=report,
             origin=data.get("origin"),
+            modules=dict(data.get("modules") or {}),
             _saved_image_paths={k: Path(v) for k, v in (data.get("image_paths") or {}).items()},
         )
 
@@ -127,8 +139,8 @@ _NO_MODULE = re.compile(r"ModuleNotFoundError: No module named '([^'.]+)")
 def sibling_import_note(errors: List[str], origin: Optional[Path]) -> Optional[str]:
     """What to do about a failed import of a module kept beside the source, else None.
 
-    An iteration renders its own copy of the source, in the project's ``_work`` folder, so
-    that it stays what it was; a module beside the original is not copied and not found.
+    An iteration renders its own copy of the source with the modules its import statements name
+    (``carried``); one that is named only as text, to ``importlib`` say, is not copied and not found.
     """
     found = _NO_MODULE.search("\n".join(errors))
     if found is None or origin is None:
@@ -137,14 +149,17 @@ def sibling_import_note(errors: List[str], origin: Optional[Path]) -> Optional[s
     if not ((folder / f"{name}.py").is_file() or (folder / name).is_dir()):
         return None
     return (
-        f"'{name}' is beside {Path(origin).name}, but an iteration renders a copy of the source file alone, so that "
-        f"a later change to '{name}' cannot change its record: put what the source needs from '{name}' into the "
-        "source file, or install it as a package"
+        f"'{name}' is beside {Path(origin).name}, but an iteration renders a copy of the source and of the modules "
+        f"its import statements name, and none of them names '{name}': import it with an import statement"
     )
 
 
-def source_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+def source_hash(text: str, modules: Optional[Dict[str, bytes]] = None) -> str:
+    """One hash for a program: its text, and the name and content of each module carried with it."""
+    h = hashlib.sha256(text.encode("utf-8"))
+    for name, content in sorted((modules or {}).items()):
+        h.update(f"\0{name}\0{len(content)}\0".encode("utf-8") + content)
+    return h.hexdigest()[:16]
 
 
 class DesignSession:
@@ -211,6 +226,8 @@ class DesignSession:
 
         ``defines`` are per-iteration overrides layered on the session's own;
         they are recorded on the iteration and do not change the session's.
+        ``origin`` is the file the code was read from: the modules it imports from that
+        folder, or has with it as a copy, are copied too.
         Returns the Iteration with render results and image paths.
         Raises RuntimeError if the session is finalized (``reopen()`` first)
         or max_iterations is exceeded.
@@ -228,13 +245,17 @@ class DesignSession:
                 f"--force --max-iter N`, which archives this record)"
             )
 
+        # Read once: what is hashed is what is kept and rendered, whatever happens to the originals meanwhile
+        modules, read_from = carried.modules_of(source_code, Path(origin)) if origin else ({}, {})
+
         # Save source to work dir. Files already carrying this number belong
         # to a session the record does not know about (a restart before
         # archiving existed); they move aside rather than being overwritten,
         # so no export can later be mistaken for this iteration's.
         src_path = self._work_dir / f"{self.name}_v{n}{self.engine.file_extension}"
         render_dir = self._work_dir / f"v{n}"
-        stale = [p for p in self._work_dir.glob(f"{self.name}_v{n}.*")] + ([render_dir] if render_dir.exists() else [])
+        stale = [p for p in self._work_dir.glob(f"{self.name}_v{n}.*")]
+        stale += [p for p in (render_dir, carried.folder_of(src_path)) if p.exists()]
         if stale:
             aside = self._work_dir / f"stale_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
             aside.mkdir(exist_ok=True)
@@ -242,6 +263,7 @@ class DesignSession:
                 shutil.move(str(item), str(aside / item.name))
             print(f"maceff_agentcad warning: v{n} files from an unrecorded session moved to {aside}", file=sys.stderr)
         src_path.write_text(source_code)
+        carried.write(modules, src_path)
         render_dir.mkdir(exist_ok=True)
         render_result = self.engine.render(
             src_path, render_dir,
@@ -273,7 +295,7 @@ class DesignSession:
             metadata["render_error"] = "; ".join(render_result.errors) or "the render failed"
 
         previous = self.compared_with(n)
-        digest = source_hash(source_code)
+        digest = source_hash(source_code, modules)
         report = feature_effect(
             previous.metadata if previous else None, metadata,
             source_changed=(digest != previous.source_hash) if previous and previous.source_hash else None,
@@ -291,6 +313,7 @@ class DesignSession:
             source_hash=digest,
             report=report,
             origin=str(Path(origin).resolve()) if origin else None,
+            modules=read_from,
         )
         self.iterations.append(iteration)
         return iteration
@@ -349,7 +372,10 @@ class DesignSession:
         (dest / "renders").mkdir()
         (dest / "exports").mkdir()
         stem = f"{self.name}_v{it.number}"
-        (dest / "source" / f"{stem}{self.engine.file_extension}").write_text(it.source_code)
+        source = dest / "source" / f"{stem}{self.engine.file_extension}"
+        source.write_text(it.source_code)
+        if it.source_path:
+            carried.write(carried.read(it.source_path), source)
         for view, img in it.image_paths.items():
             if Path(img).exists():
                 shutil.copy2(img, dest / "renders" / f"{stem}_{view}.png")
@@ -494,10 +520,12 @@ class DesignSession:
             variant.findings = [f.to_dict() for f in it.report.findings] if it.report else None
 
             # Save source
-            self.project.save_source(
+            saved = self.project.save_source(
                 variant, it.source_code,
                 filename=f"{self.name}_v{it.number}{self.engine.file_extension}",
             )
+            if it.source_path:
+                carried.write(carried.read(it.source_path), saved)
 
             # Register renders
             for view, img_path in it.image_paths.items():
@@ -565,7 +593,7 @@ class DesignSession:
             mesh_md = qcmod.judged_facts(latest.metadata, self.engine.MESH_FRAME)
             self.qc_report = qcmod.run(self.config, stl if mesh_md is not None else None, qs,
                                        annotations=latest.metadata.get("qc_annotations"),
-                                       origin_of={str(latest.source_path): latest.origin} if latest.origin else None,
+                                       origin_of=latest.origins(),
                                        resolution_mm=(mesh_md or {}).get("resolution_mm"),
                                        grid=qcmod.mesh_facts(mesh_md),
                                        no_mesh_reason=NOT_JUDGED if mesh_md is None else None,

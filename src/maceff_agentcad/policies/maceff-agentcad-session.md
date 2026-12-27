@@ -103,6 +103,8 @@ Starting again over an unfinalized session requires `--force`. The earlier sessi
 
 `maceff_agentcad session iterate PROJECT SOURCE` renders the source at the project's views, measures the result and records iteration N: a copy of the source, the render images, the metadata and the tray report.
 
+A program may import modules kept beside it. An iteration copies the ones its import statements name, and the ones those import, and prints their names; their content counts as source, so a change in one is a changed source in the tray. A later change to the original does not reach an iteration already recorded: its export, its QC and its tag use the copies. To go back to an earlier version, iterate its copy (`_work/NAME_vN.py`, or the one in a tag's `source/`): it comes with the modules it was built with.
+
 `-D`/`--define VAR=VAL` on an iterate overrides a parameter for that iteration only, on top of the session's defines; the defines are recorded with the iteration and shown in the viewer.
 
 `--all` also iterates every part subproject the project declares (`[project] parts` globs), with the same source; a project that declares none says so. A `-D` name the source does not have is refused before the iteration runs, as `render` refuses it (`maceff-agentcad-render-export`).
@@ -212,7 +214,7 @@ The reviewer reads `tags/review-1/`, which no later iterate changes (`maceff-age
 
 - A session already running on the project is not replaced by accident: `maceff_agentcad session start PROJECT` refuses with the record's iteration count and the three ways on; `maceff_agentcad session status PROJECT` shows the session first.
 - A `-D` name must be a parameter of the source: `maceff_agentcad session iterate PROJECT SOURCE -D name=value` refuses a misspelt name before anything renders and lists the names the source takes.
-- A session's source is one file: an iteration renders and keeps a copy of it, not of the modules beside it, so a source that imports a file from its own folder fails, and `maceff_agentcad session iterate` says so. Put the shared values in the source, or install the shared code as a package.
+- An iteration carries the program's Python modules, not its data: a module named only as text (to `importlib`), a data file opened by a relative path and an OpenSCAD `use` or `include` are not copied. `maceff_agentcad session iterate` names what it copied; a file that is missing from that line has to be read by its full path, and then a later change to it changes what the iteration builds.
 - A session holds at most its `--max-iter` iterations (default 10): `maceff_agentcad session status PROJECT` shows the count against the cap; past it, iterate refuses, and the way on is finalize, or `maceff_agentcad session start PROJECT --force --max-iter N`, which archives the record.
 - A finalized session takes no iteration: `maceff_agentcad session iterate` refuses and names `maceff_agentcad session reopen`.
 - A tag never changes once written: `maceff_agentcad session tag PROJECT NAME` refuses an existing name; pick a new one per revision.

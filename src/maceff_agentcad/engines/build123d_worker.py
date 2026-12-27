@@ -183,16 +183,20 @@ def in_source_folder(source_path: str):
         yield
         return
     cwd, known = os.getcwd(), set(sys.modules)
+    from maceff_agentcad import carried
+    modules = str(carried.folder_of(source_path))      # a session's copy has its modules in a folder of its own
+    own_paths = [modules, folder] if os.path.isdir(modules) else [folder]
     os.chdir(folder)
-    sys.path.insert(0, folder)
+    sys.path[:0] = own_paths
     _RUNNING_IN.append(folder)
     try:
         yield
     finally:
         os.chdir(cwd)
         _RUNNING_IN.remove(folder)
-        if folder in sys.path:
-            sys.path.remove(folder)
+        for path in own_paths:
+            if path in sys.path:
+                sys.path.remove(path)
         for name in set(sys.modules) - known:
             path = getattr(sys.modules[name], "__file__", None)
             if path and _own_module(path, folder):
