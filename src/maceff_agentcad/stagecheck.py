@@ -58,11 +58,11 @@ def support_needs(mesh, limit: float, default: float, first_layer: float = 0.2) 
     area2, angle, cz = qcmod._face_angles(mesh)
     free = cz > float(mesh.lo[2]) + first_layer          # not on the bed
     area = area2 / 2.0
-    beyond = free & (angle > limit + 1e-6)
+    beyond = free & (angle > limit + qcmod.ANGLE_TOL)
     on = _binding_angle(angle[beyond], area[beyond])
     off = None
     if limit > default + 1e-6:
-        band = free & (angle > default + 1e-6) & (angle <= limit + 1e-6)
+        band = free & (angle > default + qcmod.ANGLE_TOL) & (angle <= limit + qcmod.ANGLE_TOL)
         off = _binding_angle(angle[band], area[band], from_top=True)
     return {"on": on, "off": off}
 

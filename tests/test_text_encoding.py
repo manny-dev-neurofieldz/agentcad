@@ -8,8 +8,15 @@ from pathlib import Path
 import pytest
 
 import maceff_agentcad
+from maceff_agentcad import flex, sketches
+from maceff_agentcad.cli import main
 from maceff_agentcad.config import DESIGNS_ENV
-from maceff_agentcad.engines import get_engine
+from maceff_agentcad.engines import build123d_worker, get_engine, voxelcad_worker
+from maceff_agentcad.engines.subprocess_worker import run_worker
+from maceff_agentcad.gcode import supports
+from maceff_agentcad.output import DesignProject
+from maceff_agentcad.textfile import NotUtf8, read_utf8
+from maceff_agentcad.viewer import generate_html, regenerate_from_project_dir
 
 PACKAGE = Path(maceff_agentcad.__file__).parent
 FILES_BY_MODE = {"open": (1, "r"), "fdopen": (1, "r"), "NamedTemporaryFile": (0, "w+b"), "TemporaryFile": (0, "w+b")}
@@ -61,3 +68,66 @@ def test_a_session_keeps_a_source_with_other_letters_where_the_locale_is_ascii(t
         done = subprocess.run([sys.executable, "-c", run, *argv], capture_output=True, encoding="utf-8", errors="replace", env=env, cwd=tmp_path)
         assert done.returncode == 0, (argv, done.stderr)
     assert "Bohrung \u00d8" in (tmp_path / "designs" / "part" / "index.html").read_text(encoding="utf-8")
+
+
+LATIN_1 = "// ring\n// Bohrung \u00d8\ncube(5);\n".encode("latin-1")
+
+
+def test_a_file_in_another_encoding_is_named_with_its_line_and_what_to_do(tmp_path):
+    path = tmp_path / "part.scad"
+    path.write_bytes(LATIN_1)
+    with pytest.raises(NotUtf8) as said:
+        read_utf8(path)
+    assert str(said.value) == f"{path}: line 2 is not UTF-8 text (byte 0xd8); save the file as UTF-8"
+    path.write_bytes("a \u00d8\r\nb\rc\n".encode("utf-8"))
+    assert read_utf8(path) == "a \u00d8\nb\nc\n"
+
+
+@pytest.mark.parametrize("read, error", [
+    (flex.load_spec, flex.SpecError), (sketches.load_dump, sketches.DumpError), (supports.load_placement, NotUtf8),
+    (build123d_worker._execute, NotUtf8), (voxelcad_worker._execute, NotUtf8),
+])
+def test_each_reader_of_a_written_file_says_so(read, error, tmp_path):
+    path = tmp_path / "written"
+    path.write_bytes(LATIN_1)
+    with pytest.raises(error, match="written: line 2 is not UTF-8 text"):
+        read(str(path))
+
+
+def test_session_iterate_names_the_file_without_a_traceback(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(DESIGNS_ENV, str(tmp_path / "designs"))
+    source = tmp_path / "part.scad"
+    source.write_bytes(LATIN_1)
+    main(["new-project", "part"])
+    monkeypatch.setattr("maceff_agentcad.engines.openscad.OpenSCADEngine.available", lambda self: True)
+    main(["session", "start", "part"])
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as end:
+        main(["session", "iterate", "part", str(source)])
+    assert end.value.code == 1
+    assert capsys.readouterr().err == f"Error: {source}: line 2 is not UTF-8 text (byte 0xd8); save the file as UTF-8\n"
+
+
+def test_an_old_version_in_another_encoding_is_still_shown(tmp_path):
+    source = tmp_path / "v1.scad"
+    source.write_bytes(LATIN_1)
+    project = DesignProject("part")
+    project.add_variant("v1", {}, source_path=source)
+    assert "Bohrung \ufffd" in generate_html(project)
+    copy = tmp_path / "part" / "source" / "part_v1.scad"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(LATIN_1)
+    assert "Bohrung \ufffd" in regenerate_from_project_dir(tmp_path / "part").read_text(encoding="utf-8")
+
+
+def test_a_worker_is_asked_to_write_utf_8(monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+    seen = {}
+
+    def run(cmd, **given):
+        seen.update(given)
+        return subprocess.CompletedProcess(cmd, 1, "", "no \u00d8")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert run_worker("m", {}, 1, label="x")["errors"] == ["x worker produced no result: no \u00d8"]
+    assert seen["env"]["PYTHONIOENCODING"] == seen["encoding"] == "utf-8"

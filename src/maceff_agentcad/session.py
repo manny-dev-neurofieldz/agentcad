@@ -38,6 +38,7 @@ from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
+from maceff_agentcad.textfile import read_utf8
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
               "written again), so where the mesh sits is not known")
@@ -112,7 +113,7 @@ class Iteration:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Iteration":
         src = Path(data["source_path"]) if data.get("source_path") else None
-        code = src.read_text(encoding="utf-8") if src and src.exists() else ""
+        code = read_utf8(src) if src and src.exists() else ""
         rep_data = data.get("report")
         judged = (data.get("judgments") or {}).get("findings") or []
         report = Report(lines=list(rep_data.get("lines", [])), warnings=list(rep_data.get("warnings", [])),

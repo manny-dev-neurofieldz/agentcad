@@ -47,7 +47,7 @@ def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
-                cwd=str(cwd) if cwd else None, env=os.environ.copy(),
+                cwd=str(cwd) if cwd else None, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             )
         except subprocess.TimeoutExpired:
             return failed(f"{label} worker timed out after {timeout:g}s")

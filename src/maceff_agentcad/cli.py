@@ -462,6 +462,7 @@ def cmd_session_start(args):
 def cmd_session_iterate(args):
     """Add an iteration to the active session."""
     from maceff_agentcad.session import DesignSession
+    from maceff_agentcad.textfile import read_utf8
 
     cfg, project_dir, project_name = _resolve_project(args.project)
     engine = _engine_for(None, cfg)
@@ -480,7 +481,7 @@ def cmd_session_iterate(args):
         print(f"Error: source file not found: {source}", file=sys.stderr)
         sys.exit(1)
 
-    code = source.read_text(encoding="utf-8")
+    code = read_utf8(source)
     defines = _parse_defines(args.define) if getattr(args, "define", None) else None
     _check_source(engine, source, args, defines)
     if getattr(args, "all", False):
@@ -2111,6 +2112,7 @@ def main(argv=None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
+    from maceff_agentcad.textfile import NotUtf8
     try:
         rc = args.func(args)
     except BGCodeError as e:           # a sliced file that is not what it says it is: a message, not a traceback
@@ -2118,6 +2120,9 @@ def main(argv=None):
                 else " (gcode decode and gcode info read past a checksum with --no-verify)"
                 if isinstance(e, ChecksumMismatch) else "")
         print(f"Error: {getattr(args, 'file', '')}: {e}{hint}", file=sys.stderr)
+        sys.exit(1)
+    except NotUtf8 as e:
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     if isinstance(rc, int) and rc:     # a command may return an exit status (gcode check: 1 on an error)
         sys.exit(rc)
