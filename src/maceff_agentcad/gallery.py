@@ -54,7 +54,7 @@ def _read_session(folder: Path) -> Dict[str, Any]:
     if not state.exists():
         return {}
     try:
-        return json.loads(state.read_text())
+        return json.loads(state.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         print(f"maceff_agentcad warning: {state}: unreadable session record ({e}); card built without it", file=sys.stderr)
         return {}
@@ -216,7 +216,8 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
                                      description=html.escape(card.description or ""), facts=_fmt_headline(card), note=note))
     page = out_dir / "index.html"
     page.write_text(_PAGE.format(title=html.escape(title), count=len(cards),
-                                 built=datetime.now().strftime("%Y-%m-%d %H:%M"), cards="\n".join(rendered)))
+                                 built=datetime.now().strftime("%Y-%m-%d %H:%M"), cards="\n".join(rendered)),
+                    encoding="utf-8")
     return page
 
 
@@ -232,7 +233,7 @@ def check(out_dir: Path) -> List[str]:
     problems: List[str] = []
     if not page.exists():
         return [f"no index.html in {out_dir}"]
-    text = page.read_text()
+    text = page.read_text(encoding="utf-8")
     refs = re.findall(r'(?:href|src)="([^"]+)"', text)
     if not refs:
         problems.append("the page references nothing")
@@ -245,7 +246,7 @@ def check(out_dir: Path) -> List[str]:
         if not (out_dir / ref).exists():
             problems.append(f"missing: {ref}")
     for viewer in out_dir.glob("*/index.html"):
-        body = viewer.read_text()
+        body = viewer.read_text(encoding="utf-8")
         for src in re.findall(r'<img[^>]+src="([^"]+)"', body):
             if src.startswith(("http", "data:")):
                 continue

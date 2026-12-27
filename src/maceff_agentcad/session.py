@@ -38,6 +38,7 @@ from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
+from maceff_agentcad.textfile import read_utf8
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
               "written again), so where the mesh sits is not known")
@@ -112,7 +113,7 @@ class Iteration:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Iteration":
         src = Path(data["source_path"]) if data.get("source_path") else None
-        code = src.read_text() if src and src.exists() else ""
+        code = read_utf8(src) if src and src.exists() else ""
         rep_data = data.get("report")
         judged = (data.get("judgments") or {}).get("findings") or []
         report = Report(lines=list(rep_data.get("lines", [])), warnings=list(rep_data.get("warnings", [])),
@@ -303,7 +304,7 @@ class DesignSession:
             for item in stale:
                 shutil.move(str(item), str(aside / item.name))
             print(f"maceff_agentcad warning: v{n} files from an unrecorded session moved to {aside}", file=sys.stderr)
-        src_path.write_text(source_code)
+        src_path.write_text(source_code, encoding="utf-8")
         carried.write(modules, src_path)
         render_dir.mkdir(exist_ok=True)
         render_result = self.engine.render(
@@ -389,7 +390,7 @@ class DesignSession:
             return found
         for tag_file in sorted(self.tags_dir.glob("*/TAG.json")):
             try:
-                found[tag_file.parent.name] = json.loads(tag_file.read_text())
+                found[tag_file.parent.name] = json.loads(tag_file.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as e:
                 print(f"maceff_agentcad warning: tag record unreadable, skipped: {tag_file}: {e}", file=sys.stderr)
         return found
@@ -415,7 +416,7 @@ class DesignSession:
         (dest / "exports").mkdir()
         stem = f"{self.name}_v{it.number}"
         source = dest / "source" / f"{stem}{self.engine.file_extension}"
-        source.write_text(it.source_code)
+        source.write_text(it.source_code, encoding="utf-8")
         if it.source_path:
             carried.write(carried.read(it.source_path), source)
         for view, img in it.image_paths.items():
@@ -450,10 +451,10 @@ class DesignSession:
             "exports": exported,
             "note": note or "",
         }
-        (dest / "TAG.json").write_text(json.dumps(record, indent=2, default=str))
+        (dest / "TAG.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
         (dest / "maceff-agentcad.toml").write_text(
             f'[project]\nname = "{self.name}"\nengine = "{self.config.engine}"\n'
-            f'description = "tag {name} of {self.name}: iteration {it.number}"\n'
+            f'description = "tag {name} of {self.name}: iteration {it.number}"\n', encoding="utf-8"
         )
         return dest
 
@@ -490,7 +491,7 @@ class DesignSession:
                 shutil.move(str(item), str(archive / item.name))
         (archive / "NOTE.txt").write_text(
             f"Archived {datetime.now().isoformat()} before a new session start.\n"
-            f"Reason: {reason or 'session start --force'}\n"
+            f"Reason: {reason or 'session start --force'}\n", encoding="utf-8"
         )
         return archive
 
@@ -777,7 +778,7 @@ class DesignSession:
         self._work_dir.mkdir(parents=True, exist_ok=True)
         path = self.state_file
         part = path.with_name(path.name + ".part")
-        part.write_text(json.dumps(self.to_dict(), indent=2))
+        part.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
         part.replace(path)                       # the whole old record or the whole new one, never half of one
         return path
 
@@ -803,7 +804,7 @@ class DesignSession:
                 f"No session state at {state_path}. Run `maceff_agentcad session start {project_name}` first."
             )
 
-        data = json.loads(state_path.read_text())
+        data = json.loads(state_path.read_text(encoding="utf-8"))
 
         # Sanity: engine match
         if data.get("engine_name") and data["engine_name"] != engine.name:

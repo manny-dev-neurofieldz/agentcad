@@ -176,7 +176,8 @@ def find_bundle(given: Optional[str], vendor: str = DEFAULT_VENDOR) -> Path:
 def slicer_version(program: str) -> str:
     """The version PrusaSlicer reports (``2.9.6``); "" when it cannot be read."""
     try:
-        out = subprocess.run([program, "--help"], capture_output=True, text=True, timeout=60).stdout
+        out = subprocess.run([program, "--help"], capture_output=True, encoding="utf-8", errors="replace",
+                             timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
     m = re.search(r"PrusaSlicer-([0-9][0-9A-Za-z.+_-]*)", out)
@@ -217,7 +218,8 @@ def _slice_cube(program: str, data: Path, extra: List[str], tmp: Path) -> Dict[s
     stl.write_text(cube_stl(), encoding="ascii")
     try:
         run = subprocess.run([program, "--datadir", str(data), *extra, "--export-gcode", "--no-binary-gcode",
-                              "-o", str(gcode), str(stl)], capture_output=True, text=True, timeout=300)
+                              "-o", str(gcode), str(stl)], capture_output=True, encoding="utf-8",
+                             errors="replace", timeout=300)
     except (OSError, subprocess.SubprocessError) as e:
         raise TargetError(f"could not run {program}: {e}") from None
     if not gcode.is_file():
@@ -262,7 +264,8 @@ def percent_keys(program: str) -> frozenset:
     """The settings that are percentages and nothing else, from the slicer's own option help (``--help-fff`` marks
     them ``(%, default: ...)``; a setting that takes mm or a percentage says ``mm or %``)."""
     try:
-        text = subprocess.run([program, "--help-fff"], capture_output=True, text=True, timeout=60).stdout
+        text = subprocess.run([program, "--help-fff"], capture_output=True, encoding="utf-8", errors="replace",
+                              timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         return frozenset()
     out, current = set(), None

@@ -98,7 +98,8 @@ def write_page(model: GCodeModel, out: Path, title: str = "toolpaths", budget_mb
     note = (f"every {ordinal(data['stride'])} layer shown (the full print exceeds the {budget_mb:g} MB embed budget)"
             if data["stride"] > 1 else "")
     html = PAGE.format(title=title, note=note, nmax=max(0, len(data["layers"]) - 1),
-                       three=(VENDOR / "three.min.js").read_text(), orbit=(VENDOR / "OrbitControls.js").read_text(),
+                       three=(VENDOR / "three.min.js").read_text(encoding="utf-8"),
+                       orbit=(VENDOR / "OrbitControls.js").read_text(encoding="utf-8"),
                        data=json.dumps(data), colours=json.dumps(COLOURS))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +107,6 @@ def write_page(model: GCodeModel, out: Path, title: str = "toolpaths", budget_mb
         for tag in ("<!doctype html>", "<html>", "<head>", '<meta charset="utf-8">',
                     "</head>", "<body>", "</body>", "</html>"):
             html = html.replace(tag, "", 1)
-        (out.parent / "files.json").write_text("{}\n")
+        (out.parent / "files.json").write_text("{}\n", encoding="utf-8")
     out.write_text(html, encoding="utf-8")
     return out

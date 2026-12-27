@@ -1,6 +1,7 @@
 """maceff_agentcad tool run: one call of the api-tools export, run as the command line it stands for."""
 import io
 import json
+import subprocess
 
 from tests.gcode_fixtures import run_cli
 
@@ -35,3 +36,15 @@ def test_a_call_that_cannot_be_made_is_refused_by_what_is_wrong(capsys):
                        (("maceff_agentcad_probe_rays", "--input", "{}"), "needs source")):
         rc, out, err = run_cli(capsys, "tool", "run", *argv)
         assert rc == 2 and said in err and not out, (argv, err)
+
+
+def test_a_call_stopped_by_the_time_limit_is_a_record_with_what_it_had_printed(capsys, monkeypatch):
+    def stopped(cmd, **kwargs):
+        assert kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"], output="half \u00d8".encode("utf-8")[:-1], stderr=None)
+
+    monkeypatch.setattr("maceff_agentcad.commands.tool.subprocess.run", stopped)
+    rc, out, err = run_cli(capsys, "tool", "run", "maceff_agentcad_info", "--timeout", "2")
+    rec = json.loads(out)
+    assert rc == 0 and rec["exit"] is None and rec["timed_out"] == "stopped after 2 s"
+    assert rec["stdout"] == "half \ufffd" and rec["stderr"] == ""

@@ -242,7 +242,7 @@ def cmd_new_project(args):
     config_path = path / CONFIG_FILENAME
     if not config_path.exists():
         desc = args.description if args.description else ""
-        config_path.write_text(generate_config_template(args.name, desc, engine_name))
+        config_path.write_text(generate_config_template(args.name, desc, engine_name), encoding="utf-8")
 
     from maceff_agentcad.engines import engine_extensions
     ext = engine_extensions().get(engine_name, "")
@@ -330,7 +330,7 @@ def cmd_config_init(args):
         sys.exit(1)
 
     name = args.name or Path.cwd().name
-    path.write_text(generate_config_template(name, args.description or ""))
+    path.write_text(generate_config_template(name, args.description or ""), encoding="utf-8")
     print(f"Created {path}")
 
 
@@ -423,7 +423,7 @@ def cmd_session_start(args):
     # move to _work/archive_<stamp>/ (or are discarded with --no-archive).
     if session.state_file.exists():
         try:
-            prior = json.loads(session.state_file.read_text())
+            prior = json.loads(session.state_file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as e:
             print(f"Warning: existing session state unreadable: {e}", file=sys.stderr)
             prior = {}
@@ -462,6 +462,7 @@ def cmd_session_start(args):
 def cmd_session_iterate(args):
     """Add an iteration to the active session."""
     from maceff_agentcad.session import DesignSession
+    from maceff_agentcad.textfile import read_utf8
 
     cfg, project_dir, project_name = _resolve_project(args.project)
     engine = _engine_for(None, cfg)
@@ -480,7 +481,7 @@ def cmd_session_iterate(args):
         print(f"Error: source file not found: {source}", file=sys.stderr)
         sys.exit(1)
 
-    code = source.read_text()
+    code = read_utf8(source)
     defines = _parse_defines(args.define) if getattr(args, "define", None) else None
     _check_source(engine, source, args, defines)
     if getattr(args, "all", False):
@@ -2111,6 +2112,7 @@ def main(argv=None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
+    from maceff_agentcad.textfile import NotUtf8
     try:
         rc = args.func(args)
     except BGCodeError as e:           # a sliced file that is not what it says it is: a message, not a traceback
@@ -2118,6 +2120,9 @@ def main(argv=None):
                 else " (gcode decode and gcode info read past a checksum with --no-verify)"
                 if isinstance(e, ChecksumMismatch) else "")
         print(f"Error: {getattr(args, 'file', '')}: {e}{hint}", file=sys.stderr)
+        sys.exit(1)
+    except NotUtf8 as e:
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     if isinstance(rc, int) and rc:     # a command may return an exit status (gcode check: 1 on an error)
         sys.exit(rc)

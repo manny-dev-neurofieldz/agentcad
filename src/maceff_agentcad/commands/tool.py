@@ -5,6 +5,7 @@ run it and return what it printed. This does those three steps the way the expor
 loop a harness writes is one call: the JSON it prints carries the command line, the exit status, stdout and stderr.
 """
 import json
+import os
 import subprocess
 import sys
 
@@ -44,13 +45,19 @@ def cmd_tool_run(args):
         return 2
     try:
         done = subprocess.run([sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())",
-                               *argv], capture_output=True, text=True, timeout=args.timeout)
+                               *argv], capture_output=True, encoding="utf-8", errors="replace", timeout=args.timeout,
+                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         result = {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
     except subprocess.TimeoutExpired as e:
-        result = {"exit": None, "stdout": e.stdout or "", "stderr": e.stderr or "",
+        result = {"exit": None, "stdout": _text(e.stdout), "stderr": _text(e.stderr),
                   "timed_out": f"stopped after {args.timeout:g} s"}
     print(json.dumps({"tool": tool.name, "command": ["maceff_agentcad", *argv], **result}, indent=2))
     return 0
+
+
+def _text(output) -> str:
+    """What a stopped command had printed: Python hands it over as bytes, whatever encoding was asked for."""
+    return output.decode("utf-8", "replace") if isinstance(output, bytes) else output or ""
 
 
 def register(subparsers, groups):

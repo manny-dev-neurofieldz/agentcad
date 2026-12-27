@@ -105,7 +105,7 @@ class VoxelCADEngine(CADEngine):
     def parameters(self, source_path: Path):
         """The parameters of the source's ``build()`` (read, not run); None without one."""
         from maceff_agentcad.params import build_parameters
-        return build_parameters(Path(source_path).read_text(errors="replace"))
+        return build_parameters(Path(source_path).read_text(errors="replace", encoding="utf-8"))
 
     def available(self) -> bool:
         return importlib.util.find_spec("voxelcad") is not None
