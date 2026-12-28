@@ -253,6 +253,26 @@ def test_gcode_check_reads_the_stated_value_from_the_intent(value, said, tmp_pat
     assert said in " ".join([*res.notes, *(f.sentence() for f in res.findings)])
 
 
+@pytest.mark.parametrize("value", ['"yes"', '"false"', "0"])
+def test_a_mistyped_abrasive_costs_that_comparison_only(value, tmp_path):
+    g, intent = tmp_path / "a.gcode", tmp_path / "intent.toml"
+    g.write_text('M862.1 P0.6 A0 F0\nM862.3 P "MK3S"\nG1 X1\n', encoding="utf-8")
+    intent.write_text(f'[print]\nmaterial = "PA6-CF"\nabrasive = {value}\n', encoding="utf-8")
+    rc, out, _ = _run("gcode", "check", str(g), "--intent", str(intent), "--printer", "mk4")
+    assert rc == 1 and "ERROR: nozzle:" in out and "ERROR: model:" in out
+    assert out.count("[print] abrasive") == 1 and "[print] abrasive must be true or false" in out
+    assert "abrasive filament" not in out                     # nor a guess from the name
+
+
+@pytest.mark.parametrize("value, line", [("false", "ok: abrasive filament:"), ("true", "warning: abrasive filament:")])
+def test_a_compared_abrasive_is_not_also_listed_as_not_checked(value, line, tmp_path):
+    g, intent = tmp_path / "a.gcode", tmp_path / "intent.toml"
+    g.write_text("M862.1 P0.4 A0 F0\nG1 X1\n", encoding="utf-8")
+    intent.write_text(f'[print]\nmaterial = "PLA"\nabrasive = {value}\n', encoding="utf-8")
+    _, out, _ = _run("gcode", "check", str(g), "--intent", str(intent), "--printer", "mk4")
+    assert line in out and "not checked: [print] abrasive" not in out and "not checked: [print] material" in out
+
+
 def test_a0_with_a_filled_material_is_a_warning_end_to_end():
     for mat in ("PA6-GF30", "PETG-CF15"):
         f = _by(_check("M862.1 P0.4 A0 F0\n", {}, mat))["abrasive vs material"]
