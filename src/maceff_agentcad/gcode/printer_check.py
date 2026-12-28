@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from maceff_agentcad import printers
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.gcode.m862 import M862
+from maceff_agentcad.textfile import read_toml
 
 RULE = "printer_check"
 
@@ -244,8 +245,7 @@ def intent_facts(path) -> Tuple[Optional[str], Optional[str], Optional[bool], An
     from maceff_agentcad.config import tomllib
     if path is None or tomllib is None:
         return None, None, None, None
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
+    data = read_toml(path)
     pr = data.get("print") or {}
     tables = {k: dict(v) for k, v in (data.get("printers") or {}).items() if isinstance(v, dict)}
     cfg = SimpleNamespace(printer_tables=tables, project_dir=str(Path(path).parent)) if tables else None
