@@ -16,7 +16,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
-from typing import Dict, Iterator, List, Tuple, Union
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 
 SUFFIX = "_modules"
 
@@ -111,6 +111,23 @@ def _reads_the_same_here(path: Path, names: List[str]) -> bool:
     return here == there
 
 
+def _carried_as(name: str, files: Dict[str, str]) -> Optional[str]:
+    """The carried file that a program in the copy's folder gets for ``name``, else None. The usual disk of a Mac
+    finds ``dims`` for ``Dims`` too, so the disk is asked: does it give the same entry for both?"""
+    if name in files:
+        return name
+    if name.split("/")[0] == os.pardir:                       # out of the copy's folder
+        return None
+    for key, path in files.items():
+        folder = path[:-len(key)]
+        try:
+            if os.path.samestat(os.lstat(path), os.lstat(os.path.join(folder, name))):
+                return key
+        except OSError:                                       # no such file there
+            continue
+    return None
+
+
 def scad_files_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, str]]:
     """``modules_of`` for OpenSCAD: the files in the source's own folder, or below it, that ``code`` includes or
     uses, and the ones those name.
@@ -149,8 +166,8 @@ def scad_files_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, 
         for name in names:
             beside, alone = (Path(os.path.normpath(p)) for p in (os.path.join(os.path.dirname(key), name), name))
             reads = next((p for p in (root / beside, copies / alone) if p.is_file()), None)
-            copy_reads = next((files[p.as_posix()] for p in (beside, alone) if p.as_posix() in files), None)
-            if copy_reads and (reads is None or os.path.realpath(copy_reads) != os.path.realpath(reads)):
+            copy_reads = next((files[k] for k in (_carried_as(p.as_posix(), files) for p in (beside, alone)) if k), None)
+            if copy_reads and (reads is None or not os.path.samefile(copy_reads, reads)):
                 other.add(key)
     for key in other:
         found[key] = f"include <{key}{NOT_CARRIED}>\n".encode("utf-8")
