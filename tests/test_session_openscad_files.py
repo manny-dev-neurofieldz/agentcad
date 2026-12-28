@@ -126,6 +126,17 @@ def test_a_file_is_not_carried_if_what_it_names_would_be_another_file_in_the_cop
     assert _names("use <lib/a.scad>\n", source) == ["dims.scad", "lib/a.scad"]
 
 
+def test_a_name_in_another_case_is_the_same_file_where_the_disk_says_so(tmp_path):
+    source, code = tmp_path / "part.scad", "include <dims.scad>\nuse <lib/a.scad>\n"
+    _write(tmp_path, dims="", lib__a="include <Dims.scad>\n")
+    if not (tmp_path / "Dims.scad").exists():                            # a disk that tells them apart
+        assert _names(code, source) == ["dims.scad", "lib/a.scad"]
+        os.link(tmp_path / "dims.scad", tmp_path / "Dims.scad")          # as a disk that doesn't would answer
+    assert _names(code, source) == ["dims.scad"]                         # the copy would read the part's own
+    _write(tmp_path, lib__a="include <../Dims.scad>\n")                  # the part's own is meant
+    assert {name.lower() for name in _names(code, source)} == {"dims.scad", "lib/a.scad"}
+
+
 def test_a_carried_file_in_another_encoding_is_read_for_names_and_kept_as_it_is(tmp_path):
     _write(tmp_path, dims="")
     content = "// Breite f\u00fcr M\u00e4rz\ninclude <dims.scad>\n".encode("latin-1")

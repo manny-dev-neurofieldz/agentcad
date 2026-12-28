@@ -189,8 +189,8 @@ def missing_file_note(errors: List[str], copy: Path, origin: Optional[Path]) -> 
     if left_out:
         notes.append(
             f"{', '.join(dict.fromkeys(left_out))}: not copied with {part}, because what it includes or uses would be "
-            f"other files from the copy (it is a link, or it names a library's file and {part} has its own of that "
-            f"name): in it, name those files by their full path"
+            f"other files from the copy (it is a link, or it names a file that is not beside it, and {part} has its own "
+            f"of that name): in it, name those files by their full path"
         )
     return "; ".join(notes) or None
 
