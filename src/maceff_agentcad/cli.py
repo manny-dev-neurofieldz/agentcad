@@ -1170,7 +1170,10 @@ def cmd_gcode_check(args):
         print(f"  {n}", file=said)
     for c in conflicts:
         print(f"  conflict: {c}", file=said)
+    told = any(f.key == "abrasive vs material" for f in pc.findings) or any("[print] abrasive" in n for n in pc.notes)
     for n in notes:
+        if told and n.startswith("abrasive:"):              # no setting, but the printer checks above answer for it
+            continue
         print(f"  not checked: [print] {n}", file=said)
     if not intent:
         if args.json:
