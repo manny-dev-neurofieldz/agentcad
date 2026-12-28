@@ -113,10 +113,10 @@ def choose(file_model: Optional[str], file_nozzle: Optional[float], name: Option
 
 
 def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], material: Optional[str],
-          why: str, material_source: str = "[print] material", abrasive: Optional[bool] = None) -> PrinterCheck:
+          why: str, material_source: str = "[print] material", abrasive: Any = None) -> PrinterCheck:
     """Findings and notes of one file against one printer. ``config`` is the file's embedded configuration
     (``filament_abrasive``, ``nozzle_high_flow``), ``material`` the intended material and ``abrasive`` whether
-    the intent says that it is abrasive (None: not stated)."""
+    the intent says that it is abrasive (None: not stated; anything but true and false costs that comparison only)."""
     out = PrinterCheck()
     out.notes.extend(f"printer checks: not read: {u}" for u in m.unread)
     out.notes.extend(f"printer checks: {c}" for c in m.conflicts)
@@ -207,7 +207,10 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
     else:
         meant, where = abrasive_material(str(material or "")), material_source
         intent = f"{material_source} {material}"
-    if not stated and material in (None, ""):
+    if stated and not isinstance(abrasive, bool):             # no guess from the name either: the intent meant to say it
+        out.notes.append(f"printer checks: not checked: the file's abrasive flag against the intent ([print] abrasive must "
+                         f"be true or false, not {abrasive!r})")
+    elif not stated and material in (None, ""):
         if file_abr is not None:
             out.notes.append(f"printer checks: not checked: whether {said} fits the filament (the intent states neither "
                              "[print] abrasive nor [print] material)")
@@ -234,11 +237,11 @@ def check(printer: Optional[printers.Printer], m: M862, config: Dict[str, str], 
     return out
 
 
-def intent_facts(path) -> Tuple[Optional[str], Optional[str], Optional[bool], Any]:
+def intent_facts(path) -> Tuple[Optional[str], Optional[str], Any, Any]:
     """What an intent file says about the printer and the filament, as the file states it: ``[print]
     printer_profile``, ``[print] material`` and ``[print] abrasive`` (None when absent), and a registry-ready config
     object carrying the file's ``[printers.<name>]`` tables (for ``printers.registry``). No file: nothing stated.
-    ValueError for an ``abrasive`` that is neither true nor false."""
+    ``abrasive`` is handed on as it stands; ``check`` says when it is neither true nor false."""
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -249,10 +252,8 @@ def intent_facts(path) -> Tuple[Optional[str], Optional[str], Optional[bool], An
     pr = data.get("print") or {}
     tables = {k: dict(v) for k, v in (data.get("printers") or {}).items() if isinstance(v, dict)}
     cfg = SimpleNamespace(printer_tables=tables, project_dir=str(Path(path).parent)) if tables else None
-    profile, material, abrasive = pr.get("printer_profile"), pr.get("material"), pr.get("abrasive")
-    if not (abrasive is None or isinstance(abrasive, bool)):
-        raise ValueError(f"[print] abrasive must be true or false, not {abrasive!r}")
-    return (str(profile) if profile else None), (str(material) if material else None), abrasive, cfg
+    profile, material = pr.get("printer_profile"), pr.get("material")
+    return (str(profile) if profile else None), (str(material) if material else None), pr.get("abrasive"), cfg
 
 
 def run(file, config: Dict[str, str], intent_path, printer_name: Optional[str]) -> PrinterCheck:
@@ -262,10 +263,7 @@ def run(file, config: Dict[str, str], intent_path, printer_name: Optional[str]) 
     if settings_check.is_3mf(file):
         return PrinterCheck()
     m = m862.parse(bgcode.gcode_text(file))
-    try:
-        profile, material, abrasive, cfg = intent_facts(intent_path)
-    except ValueError as e:
-        return PrinterCheck(notes=[f"printer checks: not checked: {e}"])
+    profile, material, abrasive, cfg = intent_facts(intent_path)
     try:
         reg = printers.registry(cfg)
     except ValueError as e:                                   # a printers file that does not parse: name it
