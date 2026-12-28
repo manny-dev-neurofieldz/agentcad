@@ -113,7 +113,7 @@ def _reads_the_same_here(path: Path, names: List[str]) -> bool:
 
 def _carried_as(name: str, files: Dict[str, str]) -> Optional[str]:
     """The carried file that a program in the copy's folder gets for ``name``, else None. The usual disk of a Mac
-    finds ``dims.scad`` for ``Dims.scad`` too, so the disk is asked: does it give the same entry for both?"""
+    finds ``dims`` for ``Dims`` too, so the disk is asked: does it give the same entry for both?"""
     if name in files:
         return name
     if name.split("/")[0] == os.pardir:                       # out of the copy's folder
