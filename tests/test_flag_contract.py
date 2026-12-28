@@ -16,7 +16,8 @@ what it does on each of them:
 
 A cell may run its flag together with others (``needs``); it is then compared with the run of those others
 alone. Every run gets a fresh copy of the fixtures, and the run without the flag is made twice: a result that
-differs between two identical runs could pass for an effect, so it fails instead.
+differs between two identical runs could pass for an effect, so it fails instead. A run that writes into the
+fixtures themselves would change the input of those after it, so it fails too.
 
 Two walls keep the table whole. Every flag of a listed command has a cell (a new flag fails here until its
 cell says what it does), and every command is either listed or exempt with a reason; the exempt list may only
@@ -32,7 +33,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -443,6 +443,11 @@ def _snapshot(d: Path) -> Dict[str, str]:
     return {str(p.relative_to(d)): _content(p, d) for p in sorted(d.rglob("*")) if p.is_file()}
 
 
+def _stamps(d: Path) -> Dict[str, Tuple[int, int]]:
+    """Each file and folder of ``d`` with its size and the time it was last written."""
+    return {str(p.relative_to(d)): (stat.st_size, stat.st_mtime_ns) for p in d.rglob("*") for stat in [p.lstat()]}
+
+
 def _no_render(*args, **kwargs):
     return {}
 
@@ -468,7 +473,9 @@ def _masked(text: str) -> str:
 
 def run(fixtures: Path, scratch: Path, words) -> Run:
     """``maceff_agentcad <words>`` in-process, in a fresh copy of the fixtures ({D} in the words is that copy), with
-    the renderers that need a display replaced by stubs that write their file."""
+    the renderers that need a display replaced by stubs that write their file. A run that changes the fixtures
+    fails: it was sent to them by a path it read, and those after it would start from what it left."""
+    shared = _stamps(fixtures)
     _RUNS[0] += 1
     d = scratch / f"run{_RUNS[0]:05d}"
     shutil.copytree(fixtures, d)
@@ -496,6 +503,9 @@ def run(fixtures: Path, scratch: Path, words) -> Run:
     after = _snapshot(d)
     files = {k: v for k, v in after.items() if before.get(k) != v}
     shutil.rmtree(d, ignore_errors=True)
+    now = _stamps(fixtures)
+    changed = sorted(name for name in {*shared, *now} if shared.get(name) != now.get(name))
+    assert not changed, f"`maceff_agentcad {' '.join(map(str, words))}` changed the fixtures: {', '.join(changed)}"
     norm = str(d)
     files = {k: _masked(v) for k, v in files.items()}
     return Run(code, _masked(out.getvalue().replace(norm, "<D>")), _masked(err.getvalue().replace(norm, "<D>")),
@@ -1089,17 +1099,24 @@ def test_the_runner_sees_a_flag_that_does_nothing(fixtures, scratch):
     assert run(fixtures, scratch, words).result() != run(fixtures, scratch, [*words, "--json"]).result()
 
 
-@pytest.mark.skipif(not any(ENGINE_UP.values()), reason="no engine available")
-def test_a_run_leaves_the_fixtures_as_they_were(fixtures, scratch):
+def test_a_run_that_changes_the_fixtures_fails_and_is_named(tmp_path, monkeypatch):
     """Every run works in a copy. A session names its files by absolute path, so without the copy's records
     pointing at the copy, qc wrote its rebuilt STL beside the original source: every cell still passed, and
     the shared fixtures changed under the runs that followed."""
-    before = _snapshot(fixtures)
-    for kind, (name, *_) in QC_PROJECTS.items():
-        if ENGINE_UP[kind]:
-            assert run(fixtures, scratch, ["qc", f"{{D}}/qc/{name}"]).crash is None
-    after = _snapshot(fixtures)
-    assert after == before, f"written into the fixtures: {sorted(set(after.items()) - set(before.items()))}"
+    inputs, runs = tmp_path / "inputs", tmp_path / "runs"
+    inputs.mkdir()
+    (inputs / "a.txt").write_text("1")
+
+    def stray(argv):
+        path = inputs / argv[0]
+        path.unlink() if argv[1] == "gone" else path.write_text(argv[1])
+
+    monkeypatch.setattr(cli, "main", lambda argv: Path("a.txt").write_text("2"))
+    assert run(inputs, runs, ["own copy"]).files == {"a.txt": "2"}
+    monkeypatch.setattr(cli, "main", stray)
+    for name, text in (("b.txt", "new"), ("a.txt", "22"), ("b.txt", "gone")):
+        with pytest.raises(AssertionError, match=f"`maceff_agentcad {name} {text}` changed the fixtures: .*{name}"):
+            run(inputs, runs, [name, text])
 
 
 def test_an_echoed_value_is_not_an_effect_and_a_named_line_is_not_a_change():

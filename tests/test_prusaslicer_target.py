@@ -135,7 +135,7 @@ def test_the_users_default_base_configuration_comes_from_targets_toml(tmp_path, 
     project, _ = write(job, tmp_path / "out2")                 # the option wins over the default
     assert targets.get_target(PRUSA).read_settings(project)["layer_height"] == "0.3"
     for text, said in [('[prusaslicer]\nbase = "x"\n', "unknown setting"), ('prusaslicer = 3\n', "must be a table"),
-                       ('[prusaslicer]\nbase_config = 4\n', "must be a path"), ('[prusaslicer\n', "cannot parse")]:
+                       ('[prusaslicer]\nbase_config = 4\n', "must be a path"), ('[prusaslicer\n', "cannot be read as TOML")]:
         (folder / "targets.toml").write_text(text)
         with pytest.raises(TargetError, match=said):
             ps.user_base_config()
