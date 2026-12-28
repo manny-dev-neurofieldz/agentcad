@@ -228,7 +228,8 @@ folder. It stays out of projects, and the credentials and `post_process` it hold
 `[print]`, `layer_height`, `walls`, `infill_percent` and `supports` map to `layer_height`, `perimeters`,
 `fill_density` and the support switches; `stage` lists every other key as not mapped, with the reason, and
 reports each place a native value disagrees with the intent. A key the base configuration does not carry is
-refused by name, and so is a placement that leaves the bed, before a file is written. The written 3MF reads
+refused by name, and so are a word that is not among a setting's choices (`fill_pattern = "Gyroid"`) and a
+placement that leaves the bed, before a file is written. The written 3MF reads
 back through `maceff_agentcad gcode check`. `maceff_agentcad policy read prusaslicer` has the rest.
 
 ## Reading sliced files
