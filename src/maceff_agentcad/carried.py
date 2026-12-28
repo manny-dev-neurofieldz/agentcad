@@ -20,6 +20,9 @@ from typing import Dict, Iterator, List, Tuple, Union
 
 SUFFIX = "_modules"
 
+#: How the only line of a stand-in ends: it includes a file that no folder has, which is an error in every render.
+NOT_CARRIED = ": not carried"
+
 #: What OpenSCAD's own reader sees: a comment or a string, or else a file named by include or use.
 _SCAD_FILES = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b(?:include|use)\s*<([^\t\r\n>]+)>', re.S)
 
@@ -114,10 +117,16 @@ def scad_files_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, 
 
     A file is looked for where OpenSCAD looks: beside the file that names it, then with the copy, if the source is
     one. A name that is in neither place is a library's or is missing; a path that leaves the folder is not carried.
-    Neither is a link to a file whose own names lead elsewhere from there: its copy would take other files, or none."""
+
+    A file whose own names would be other files in the copy is not carried either: a link to a file that is kept
+    elsewhere, or a file in a folder below that names a library's file when the source has its own of that name (the
+    copy's folder is on the library path). A stand-in takes its place, so that the copy fails: with nothing there,
+    a library's file of that path would be read instead."""
     copies = folder_of(source)
     found: Dict[str, bytes] = {}
     files: Dict[str, str] = {}
+    named: Dict[str, Tuple[Path, List[str]]] = {}
+    other = set()
     # a linked source reads beside the link, a linked file beside its target
     waiting = [(Path(os.path.abspath(source)).parent, "", [name for name in _SCAD_FILES.findall(code) if name])]
     while waiting:
@@ -130,10 +139,22 @@ def scad_files_of(code: str, source: Path) -> Tuple[Dict[str, bytes], Dict[str, 
                 if key not in found:
                     content = (root / key).read_bytes()
                     names = _scad_names(root / key, content)
+                    found[key], files[key], named[key] = content, str(root / key), (root, names)
                     if _reads_the_same_here(root / key, names):
-                        found[key], files[key] = content, str(root / key)
                         waiting.append((root, os.path.dirname(key), names))
+                    else:
+                        other.add(key)
                 break
+    for key, (root, names) in named.items():
+        for name in names:
+            beside, alone = (Path(os.path.normpath(p)) for p in (os.path.join(os.path.dirname(key), name), name))
+            reads = next((p for p in (root / beside, copies / alone) if p.is_file()), None)
+            copy_reads = next((files[p.as_posix()] for p in (beside, alone) if p.as_posix() in files), None)
+            if copy_reads and (reads is None or os.path.realpath(copy_reads) != os.path.realpath(reads)):
+                other.add(key)
+    for key in other:
+        found[key] = f"include <{key}{NOT_CARRIED}>\n".encode("utf-8")
+        del files[key]
     return dict(sorted(found.items())), dict(sorted(files.items()))
 
 

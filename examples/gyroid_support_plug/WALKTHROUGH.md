@@ -13,7 +13,7 @@ $ maceff_agentcad session start examples/gyroid_support_plug
 Session started for project 'gyroid_support_plug'
 $ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/source/gyroid_support_plug.py
 Iteration v1 recorded
-counts     solids 1
+counts     solids
 # image: examples/gyroid_support_plug/_work/v1/gyroid_support_plug_v1_iso.png -> v1_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug
 against Original Prusa MK4
@@ -23,7 +23,7 @@ qc: 0 error(s), ... warning(s)
 
 ![Iteration 1, iso view](../../docs/images/gyroid_support_plug/v1_iso.png)
 
-**Looked at**: the plug on a short open lattice of gyroid sheets. **Measured**: one solid, and hundreds of QC warnings, nearly all overhangs across the lattice. They are true of an FDM printer, and beside the point: this part prints in resin. QC judges against the project's printer, which here is the default.
+**Looked at**: the plug on a short open lattice of gyroid sheets. **Measured**: hundreds of QC warnings, nearly all overhangs across the lattice. They are true of an FDM printer, and beside the point: this part prints in resin. QC judges against the project's printer, which here is the default.
 
 ## Iteration 2: the printer it is made on
 
@@ -42,6 +42,8 @@ qc: 0 error(s), ... warning(s)
 ```
 
 **Measured**: the overhang rule does not apply to this process, and dozens of warnings remain: slivers of sheet where the body's cylinder trims the lattice, under the resin process's 0.3 mm. How many depends on where the mesh lies, to a fraction of a voxel, so the counts here aren't printed. (A project states its printer in `[qc] printer`; `--printer` tries one without editing the file.)
+
+The solid count at this wall depends on the same thing: at some grids the trimmed edge sheds a few specks of about a voxel, and at others the part is one solid. So that count isn't printed either.
 
 **Changed**: thicker sheets, `wall` from 0.35 to 0.5.
 
@@ -63,7 +65,7 @@ qc: 0 error(s), ... warning(s)
 
 ![Iteration 3, iso view: it looks whole](../../docs/images/gyroid_support_plug/v3_iso.png)
 
-**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC gives fewer warnings, and the tray says the part is in pieces: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. A loose island in a resin print is debris in the tank.
+**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC gives fewer warnings, and the tray says the part is in pieces, now at every grid tried from 256 cells up: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. At this grid these are specks of a voxel each, which the export smooths away, so the STL is still one body; a larger island would be debris in the resin tank.
 
 **Changed**: a thin skin round the lattice to tie the cut sheet ends together (`walkthrough/skin.py`, a `skin` knob).
 
@@ -79,7 +81,7 @@ $ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_s
 Iteration v2 recorded
 $ maceff_agentcad session iterate examples/gyroid_support_plug examples/gyroid_support_plug/walkthrough/skin.py -D wall=0.5 -D skin=0.5
 Iteration v3 recorded
-counts     solids 1 (-2)
+counts     solids 1 (-
 # image: examples/gyroid_support_plug/_work/v3/gyroid_support_plug_v3_iso.png -> v4_iso.png
 $ maceff_agentcad qc examples/gyroid_support_plug --printer form3
 qc: 0 error(s), ... warning(s)
