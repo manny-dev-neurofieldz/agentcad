@@ -131,6 +131,7 @@ Three layers, each changing only what the one below it has:
 A value that is not usable (a layer height of 0, a fractional number of walls, `supports = "yes"`) is refused naming the key. These are the only keys with a setting of their own; everything else stated in `[print]` is listed by `maceff_agentcad stage` as not mapped, with its reason:
 
 - `material`: the filament profile in the base configuration carries the material. When the stated material differs from the base configuration's `filament_type`, `stage` says so; the project still carries the base configuration's filament, so supply a base configuration made for that filament.
+- `abrasive`: the filament profile in the base configuration carries it (`filament_abrasive`). `maceff_agentcad gcode check` compares the two in the sliced file.
 - `print_orientation`: orientation is the placement's job (the print pose in `[qc]` and the build item transforms), not a setting.
 - `printer_profile` and `filament_profile`: they name profiles; the base configuration is the printer and the filament.
 - `target` and `notes`: the first names the output target, the second is prose.

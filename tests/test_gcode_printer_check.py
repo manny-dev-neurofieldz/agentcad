@@ -135,7 +135,7 @@ def test_an_abrasive_flag_that_disagrees_with_the_material_is_a_warning_naming_b
 
 def test_without_a_material_the_abrasive_flag_is_not_checked_against_it():
     res = _check("M862.1 P0.4 A1 F0\n")
-    assert "abrasive vs material" not in _by(res) and any("states no [print] material" in n for n in res.notes)
+    assert "abrasive vs material" not in _by(res) and any("states neither [print] abrasive nor [print] material" in n for n in res.notes)
 
 
 def test_the_slicers_own_key_stands_in_when_the_line_has_no_a():
@@ -210,8 +210,8 @@ def test_a_real_slice_for_a_0_6_nozzle_is_flagged_against_the_mk4_registry_entry
 # --- review round: names, lists, unset fields, lines that do not read, a broken printers file -----------------------
 
 @pytest.mark.parametrize("name", ["PETG-CF15", "PET-CF15", "PA12-CF15", "PA6-GF30", "PA-GF30", "PPS-CF10", "PA11CF", "pa_cf",
-                                  "Carbon fibre PETG", "glass fiber nylon", "Glass-filled PA", "ASA-CF", "bronze PLA",
-                                  "Steel-filled PLA", "marble PLA", "glow in the dark PLA"])
+                                  "Carbon fibre PETG", "glass fiber nylon", "Glass-filled PA", "ASA-CF", "bronze fill PLA",
+                                  "Steel-filled PLA", "PLA filled steel", "PLA Brass CF", "glow in the dark PLA"])
 def test_filled_filaments_read_as_abrasive(name):
     assert printer_check.abrasive_material(name), name
 
@@ -219,7 +219,58 @@ def test_filled_filaments_read_as_abrasive(name):
 @pytest.mark.parametrize("name", ["ASA", "TPU", "PLA", "PETG", "Polycarbonate", "polycarbonate blend", "PC", "non-abrasive PLA",
                                   "Glass clear PETG", "carbon-free PLA", "not abrasive PETG", "PA12", "Prusament PLA Galaxy Black"])
 def test_plain_filaments_do_not_read_as_abrasive(name):
-    assert not printer_check.abrasive_material(name), name
+    assert printer_check.abrasive_material(name) is False, name
+
+
+@pytest.mark.parametrize("name", ["PLA Silk Copper", "PETG Steel Blue", "PLA Stone Grey", "PLA Brass", "marble PLA"])
+@pytest.mark.parametrize("flag", [0, 1])
+def test_a_name_that_may_be_a_colour_or_a_fill_is_no_verdict(name, flag):
+    res = _check(f"M862.1 P0.4 A{flag} F0\n", {}, name)
+    assert "abrasive vs material" not in _by(res)
+    assert any(f"[print] material {name} may name a colour or a fill; state [print] abrasive" in n for n in res.notes)
+
+
+@pytest.mark.parametrize("stated, flag, severity", [(True, 1, "ok"), (True, 0, "warning"), (False, 0, "ok"), (False, 1, "warning")])
+@pytest.mark.parametrize("material", ["PLA Brass", "PETG-CF15", "PLA", None])
+def test_what_the_intent_states_wins_over_the_name(stated, flag, severity, material):
+    res = printer_check.check(MK4, m862.parse(f"M862.1 P0.4 A{flag} F0\n"), {}, material, "test", abrasive=stated)
+    f = _by(res)["abrasive vs material"]
+    assert f.severity == severity and f"[print] abrasive = {str(stated).lower()}" in f.sentence()
+    assert "as far as its name tells" not in f.sentence()
+
+
+def test_a_guess_from_the_name_says_that_it_is_one():
+    s = _by(_check("M862.1 P0.4 A1 F0\n", {}, "TPU"))["abrasive vs material"].sentence()
+    assert "as far as its name tells" in s and "[print] abrasive = true or false" in s
+
+
+@pytest.mark.parametrize("value, said", [("true", "[print] abrasive = true"), ('"yes"', "[print] abrasive must be true or false, not 'yes'")])
+def test_gcode_check_reads_the_stated_value_from_the_intent(value, said, tmp_path):
+    g, intent = tmp_path / "a.gcode", tmp_path / "intent.toml"
+    g.write_text("M862.1 P0.4 A0 F0\nG1 X1\n", encoding="utf-8")
+    intent.write_text(f'[print]\nmaterial = "PLA"\nabrasive = {value}\n', encoding="utf-8")
+    res = printer_check.run(g, {}, intent, "mk4")
+    assert said in " ".join([*res.notes, *(f.sentence() for f in res.findings)])
+
+
+@pytest.mark.parametrize("value", ['"yes"', '"false"', "0"])
+def test_a_mistyped_abrasive_costs_that_comparison_only(value, tmp_path):
+    g, intent = tmp_path / "a.gcode", tmp_path / "intent.toml"
+    g.write_text('M862.1 P0.6 A0 F0\nM862.3 P "MK3S"\nG1 X1\n', encoding="utf-8")
+    intent.write_text(f'[print]\nmaterial = "PA6-CF"\nabrasive = {value}\n', encoding="utf-8")
+    rc, out, _ = _run("gcode", "check", str(g), "--intent", str(intent), "--printer", "mk4")
+    assert rc == 1 and "ERROR: nozzle:" in out and "ERROR: model:" in out
+    assert out.count("[print] abrasive") == 1 and "[print] abrasive must be true or false" in out
+    assert "abrasive filament" not in out                     # nor a guess from the name
+
+
+@pytest.mark.parametrize("value, line", [("false", "ok: abrasive filament:"), ("true", "warning: abrasive filament:")])
+def test_a_compared_abrasive_is_not_also_listed_as_not_checked(value, line, tmp_path):
+    g, intent = tmp_path / "a.gcode", tmp_path / "intent.toml"
+    g.write_text("M862.1 P0.4 A0 F0\nG1 X1\n", encoding="utf-8")
+    intent.write_text(f'[print]\nmaterial = "PLA"\nabrasive = {value}\n', encoding="utf-8")
+    _, out, _ = _run("gcode", "check", str(g), "--intent", str(intent), "--printer", "mk4")
+    assert line in out and "not checked: [print] abrasive" not in out and "not checked: [print] material" in out
 
 
 def test_a0_with_a_filled_material_is_a_warning_end_to_end():

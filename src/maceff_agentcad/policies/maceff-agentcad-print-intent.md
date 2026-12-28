@@ -52,7 +52,7 @@ How a part should print is decided once, by the designer, and should not be rewr
 
 ## 1 Neutral Intent
 
-The project's `[print]` table states the intent in neutral terms: `material`, `layer_height`, `walls`, `infill_percent`, `supports`, `print_orientation`, `printer_profile`, `filament_profile`, and `target` (the output target the project is staged for). At `maceff_agentcad session finalize` the table goes into the print manifest verbatim as `print_intent`, and the keys it states also fill the manifest's own fields of the same names; a field it does not state keeps its default, which is never read as intent.
+The project's `[print]` table states the intent in neutral terms: `material`, `abrasive` (whether the filament needs a hardened nozzle, `true` or `false`), `layer_height`, `walls`, `infill_percent`, `supports`, `print_orientation`, `printer_profile`, `filament_profile`, and `target` (the output target the project is staged for). At `maceff_agentcad session finalize` the table goes into the print manifest verbatim as `print_intent`, and the keys it states also fill the manifest's own fields of the same names; a field it does not state keeps its default, which is never read as intent.
 
 ## 2 Native Settings
 
