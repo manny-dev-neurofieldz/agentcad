@@ -1148,8 +1148,7 @@ def cmd_gcode_check(args):
         return 2
     except (OSError, ValueError) as e:          # a missing or unreadable file, or TOML that does not parse
         flag = "--project" if args.project else "--intent"
-        print(f"Error: {flag} {source_path}: cannot read it as TOML ({e}); {flag} names a file with [print] or "
-              f"[slice] tables", file=sys.stderr)
+        print(f"Error: {flag}: {e}; {flag} names a TOML file with [print] or [slice] tables", file=sys.stderr)
         return 2
     label = source_path.name if source_path else ""
     said = sys.stderr if args.json else sys.stdout          # with --json, stdout carries only the findings
@@ -2112,7 +2111,7 @@ def main(argv=None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
-    from maceff_agentcad.textfile import NotUtf8
+    from maceff_agentcad.textfile import FileError
     try:
         rc = args.func(args)
     except BGCodeError as e:           # a sliced file that is not what it says it is: a message, not a traceback
@@ -2121,7 +2120,7 @@ def main(argv=None):
                 if isinstance(e, ChecksumMismatch) else "")
         print(f"Error: {getattr(args, 'file', '')}: {e}{hint}", file=sys.stderr)
         sys.exit(1)
-    except NotUtf8 as e:
+    except FileError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     if isinstance(rc, int) and rc:     # a command may return an exit status (gcode check: 1 on an error)

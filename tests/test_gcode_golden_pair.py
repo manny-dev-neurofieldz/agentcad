@@ -94,4 +94,4 @@ def test_an_intent_file_that_cannot_be_read_is_refused_by_its_flag_not_a_traceba
     from tests.gcode_fixtures import run_cli
     rc, out, err = run_cli(capsys, "gcode", "check", BINARY, "--intent", tmp_path / "layer_height=0.2")
     assert rc == 2 and "Traceback" not in err
-    assert "--intent" in err and "cannot read it as TOML" in err
+    assert "--intent" in err and "names a TOML file" in err
