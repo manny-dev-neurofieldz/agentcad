@@ -8,6 +8,7 @@ writes the same bytes. Each refusal is shown beside the case it lets through.
 """
 
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -199,6 +200,8 @@ def choosing(tmp_path, monkeypatch):
     monkeypatch.setattr(ps, "slicer_program", lambda: None)
     return tf.write_ini(tmp_path / "words.ini", tf.synthetic_config(
         fill_pattern="stars", seam_position="aligned", draft_shield="disabled", brim_type="its own",
+        ensure_vertical_shell_thickness="enabled", arc_fitting="disabled", support_material_style="grid",
+        gcode_label_objects="firmware",
         cooling_slowdown_logic="uniform_cooling", filament_type="PLA"))
 
 
@@ -207,6 +210,8 @@ def choosing(tmp_path, monkeypatch):
     ("seam_position", "backwards", "random, nearest, aligned, rear"),
     ("draft_shield", "2", "disabled, limited, enabled"),
     ("cooling_slowdown_logic", "uniform_cooling,uniform", "no choice 'uniform'"),
+    ("ensure_vertical_shell_thickness", False, "did you mean disabled?); PrusaSlicer 2.9.6 takes disabled, partial, enabled"),
+    ("arc_fitting", True, "disabled, emit_center"),
 ])
 def test_a_word_that_is_not_among_a_settings_choices_is_refused_with_them(tmp_path, stl, choosing, key, value, said):
     with pytest.raises(TargetError) as refused:
@@ -216,10 +221,28 @@ def test_a_word_that_is_not_among_a_settings_choices_is_refused_with_them(tmp_pa
 
 def test_a_choice_a_switch_that_became_a_list_the_bases_own_word_and_an_open_list_are_taken(tmp_path, stl, choosing):
     native = {"fill_pattern": "gyroid", "draft_shield": True, "brim_type": "its own", "filament_type": "PLA+",
-              "cooling_slowdown_logic": "uniform_cooling,consistent_surface"}
+              "cooling_slowdown_logic": "uniform_cooling,consistent_surface", "support_material_style": "tree",
+              "gcode_label_objects": False}
     project, _ = write(job_for(stl, choosing, native=native), tmp_path / "out")
     written = targets.get_target(PRUSA).read_settings(project)
-    assert {k: written[k] for k in native} == {**native, "draft_shield": "1"}
+    assert {k: written[k] for k in native} == {**native, "draft_shield": "1", "gcode_label_objects": "0"}
+
+
+@pytest.mark.parametrize("word, read", [("tree", "tree"), ("1", None), ("0", None)])
+def test_what_is_taken_beside_the_list_is_what_the_installed_slicer_reads_as_meant(tmp_path, word, read):
+    """The table against the slicer itself: `tree` stays, and 1 and 0 switch on and off, but for one setting."""
+    program = ps.slicer_program()
+    if program is None:
+        pytest.skip("no PrusaSlicer here")
+    meant = {key: read or {"1": {"gcode_label_objects": "octoprint"}.get(key, "enabled"), "0": "disabled"}[word]
+             for key, also in ps._ALSO_TAKEN.items() if word in also}
+    if word == "0":
+        meant["ensure_vertical_shell_thickness"] = "partial"
+    (tmp_path / "in.ini").write_text("".join(f"{key} = {word}\n" for key in meant), encoding="utf-8")
+    subprocess.run([program, "--load", str(tmp_path / "in.ini"), "--save", str(tmp_path / "out.ini")],
+                   capture_output=True, timeout=120)
+    lines = (tmp_path / "out.ini").read_text(encoding="utf-8").splitlines()
+    assert {key: said for key, _, said in (line.partition(" = ") for line in lines) if key in meant} == meant
 
 
 def test_one_objects_own_word_is_checked_too(tmp_path, stl, choosing):
