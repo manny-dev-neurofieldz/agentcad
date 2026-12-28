@@ -2104,9 +2104,20 @@ def build_parser(command_packages=None):
     return parser
 
 
+def _joined(argv):
+    """``--up -z`` as ``--up=-z``: argparse takes a word that starts with a dash for another flag."""
+    out = []
+    for word in argv:
+        if out and out[-1] == "--up" and re.match(r"-([xyz]$|[\d.])", word, re.I):
+            out[-1] += "=" + word
+        else:
+            out.append(word)
+    return out
+
+
 def main(argv=None):
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_joined(sys.argv[1:] if argv is None else argv))
     if not args.command:
         parser.print_help()
         sys.exit(0)

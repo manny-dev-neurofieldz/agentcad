@@ -386,7 +386,7 @@ def _find_or_warn(folder: Path) -> Optional[ProjectConfig]:
     """The project in ``folder``; None, with a warning, when its file can't be read."""
     try:
         return find_project(folder)
-    except FileError as e:
+    except (FileError, OSError) as e:                         # not a project file, or one that may not be read
         print(f"Warning: {e}; left out", file=sys.stderr)
         return None
 

@@ -204,7 +204,7 @@ def register(subparsers, groups):
     po = subparsers.add_parser("poses", help="Compare print poses: overhang, bridges, bed area and height, per declared feature")
     po.add_argument("project", help="Project name (folder under designs_dir) or path")
     po.add_argument("--up", action="append", metavar="DIR",
-                    help="Compare the part's own pose with this one: the part's direction that points up, an axis (--up=-z) or "
+                    help="Compare the part's own pose with this one: the part's direction that points up, an axis (z, -z) or "
                          "x,y,z; repeatable (default: the other axes)")
     po.add_argument("--printer", default=None, help="Compare for this printer instead of the project's")
     po.add_argument("--json", action="store_true", help="Print the comparison as JSON")

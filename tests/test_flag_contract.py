@@ -434,9 +434,24 @@ def _content(path: Path, d: Path) -> str:
         return "image"
     data = path.read_bytes()
     try:
-        return data.decode("utf-8").replace(str(d), "<D>")
+        text = data.decode("utf-8").replace(str(d), "<D>")
+        if path.suffix.lower() == ".stl":
+            # OpenSCAD may write the same triangles in another order from run to run
+            head, *facets = text.split("facet normal")
+            tail = "endsolid" + facets[-1].partition("endsolid")[2] if facets else ""
+            return head + "facet normal".join(sorted(f.partition("endsolid")[0] for f in facets)) + tail
+        return text
     except UnicodeDecodeError:
         return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def test_the_order_of_an_stls_triangles_is_no_difference_and_a_moved_one_is(tmp_path):
+    a, b = ("facet normal 0 0 %d\n  outer loop\n  endloop\nendfacet\n" % n for n in (1, 2))
+    files = [tmp_path / f"{n}.stl" for n in range(3)]
+    for path, body in zip(files, (a + b, b + a, a + a)):
+        path.write_text(f"solid part\n{body}endsolid part\n")
+    first, turned, other = (_content(p, tmp_path) for p in files)
+    assert first == turned != other and first.endswith("endsolid part\n")
 
 
 def _snapshot(d: Path) -> Dict[str, str]:

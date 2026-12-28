@@ -232,7 +232,7 @@ $ maceff_agentcad session start examples/hex_tray
 Session started
 $ maceff_agentcad session iterate examples/hex_tray examples/hex_tray/walkthrough/v1.scad
 Iteration v1 recorded
-$ maceff_agentcad poses examples/hex_tray --up=-z --up y
+$ maceff_agentcad poses examples/hex_tray --up -z --up y
 hex_tray v1 on Original Prusa MK4: overhang is the area past 45 deg
 up z  ...  3337
 up -z  ...  1199  ...  41.7
