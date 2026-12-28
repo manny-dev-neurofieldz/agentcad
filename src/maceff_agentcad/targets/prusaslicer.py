@@ -177,6 +177,16 @@ def _share(text: str) -> str:
     return text.strip() + "%"
 
 
+#: What PrusaSlicer reads as meant although its help doesn't list it, each tried with 2.9.6: a kept word, and 1 and 0
+#: for switches that grew into a list. ``ensure_vertical_shell_thickness = 0`` isn't here: it becomes ``partial``.
+_ALSO_TAKEN = {
+    "support_material_style": {"tree"},
+    "draft_shield": {"0", "1"},
+    "gcode_label_objects": {"0", "1"},
+    "ensure_vertical_shell_thickness": {"1"},
+}
+
+
 def _check_choice(key: str, text: str) -> None:
     """TargetError for a word that is not among a setting's choices: PrusaSlicer reads most of these as another choice,
     without a word (``Gyroid`` as stars). The list shipped with the package decides; the installed slicer is asked
@@ -186,8 +196,7 @@ def _check_choice(key: str, text: str) -> None:
     choices = shipped["choices"].get(key)
     if choices is None:
         return
-    # a switch that grew into a list still takes 1 and 0
-    given = {item.strip() for item in text.split(",")} - ({"0", "1"} if "disabled" in choices else set())
+    given = {item.strip() for item in text.split(",")} - _ALSO_TAKEN.get(key, set())
     if given <= set(choices):
         return
     whose, program = f"PrusaSlicer {presets.version_number(shipped['version'])}", slicer_program()
@@ -196,7 +205,8 @@ def _check_choice(key: str, text: str) -> None:
         choices, whose = live, "the installed PrusaSlicer"
     wrong = sorted(given - set(choices))
     if wrong:
-        close = difflib.get_close_matches(wrong[0].lower(), choices, n=1)
+        off = wrong[0] == "0" and "disabled" in choices          # false in the project
+        close = ["disabled"] if off else difflib.get_close_matches(wrong[0].lower(), choices, n=1)
         raise TargetError(f"{key} has no choice {wrong[0]!r}" + (f" (did you mean {close[0]}?)" if close else "")
                           + f"; {whose} takes {', '.join(choices)}, and may read anything else as one of them "
                             f"without a word")
