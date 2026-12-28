@@ -260,22 +260,50 @@ def slicer_resolve(program: str, bundle_path: Path, names: Dict[str, str]) -> Di
 _NUMBER = re.compile(r"-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?%?", re.I)
 
 
-def percent_keys(program: str) -> frozenset:
-    """The settings that are percentages and nothing else, from the slicer's own option help (``--help-fff`` marks
-    them ``(%, default: ...)``; a setting that takes mm or a percentage says ``mm or %``)."""
+def _setting_help(program: str) -> Dict[str, str]:
+    """The slicer's own help on each setting (``--help-fff``), on one line; {} when it does not answer."""
     try:
         text = subprocess.run([program, "--help-fff"], capture_output=True, encoding="utf-8", errors="replace",
                               timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
-        return frozenset()
-    out, current = set(), None
+        return {}
+    out: Dict[str, str] = {}
+    current = None
     for line in text.splitlines():
         m = re.match(r" --([a-z0-9-]+)", line)
         if m:
             current = m.group(1).replace("-", "_")
-        if current and "(%, default" in line:
-            out.add(current)
-    return frozenset(out)
+        elif line[:1].strip():                          # a heading between two groups
+            current = None
+        if current:
+            out[current] = " ".join([*out.get(current, "").split(), *line.split()])
+    return out
+
+
+def percent_keys(program: str) -> frozenset:
+    """The settings that are percentages and nothing else, from the slicer's own option help (``--help-fff`` marks
+    them ``(%, default: ...)``; a setting that takes mm or a percentage says ``mm or %``)."""
+    return frozenset(key for key, said in _setting_help(program).items() if "(%, default" in said)
+
+
+#: Settings whose list in the help is a suggestion: any other text is kept.
+_OPEN_CHOICES = frozenset({"filament_type"})
+
+
+def setting_choices(program: str) -> Dict[str, List[str]]:
+    """The settings that take one of a fixed list of words, each with its list, from the slicer's own option help
+    (``--help-fff`` ends them ``(random, nearest, aligned, rear; default: aligned)``)."""
+    found = {key: re.search(r"\(([^()]*); default: [^()]*\)$", said) for key, said in _setting_help(program).items()}
+    return {key: [c.strip() for c in m.group(1).split(",")] for key, m in found.items()
+            if m and key not in _OPEN_CHOICES}
+
+
+def shipped_setting_choices() -> dict:
+    """``setting_choices`` captured from a PrusaSlicer and shipped with the package
+    (``data/prusaslicer_choices.json``: ``version`` of that slicer and the ``choices``)."""
+    from importlib import resources
+    return json.loads(resources.files("maceff_agentcad.targets").joinpath("data", "prusaslicer_choices.json")
+                      .read_text(encoding="utf-8"))
 
 
 def shipped_percent_keys() -> dict:

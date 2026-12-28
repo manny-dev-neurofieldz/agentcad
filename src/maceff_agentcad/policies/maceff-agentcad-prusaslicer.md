@@ -41,6 +41,7 @@ PrusaSlicer slices from a complete configuration, and a part staged for it shoul
 **2.2 Overrides and Refusals**
 - What happens when a native setting disagrees with the intent?
 - When is a key refused by name?
+- When is a value refused because the slicer has no such choice?
 - What does a range in a native table do?
 
 **2.3 What Is Never Written**
@@ -131,6 +132,7 @@ Three layers, each changing only what the one below it has:
 A value that is not usable (a layer height of 0, a fractional number of walls, `supports = "yes"`) is refused naming the key. These are the only keys with a setting of their own; everything else stated in `[print]` is listed by `maceff_agentcad stage` as not mapped, with its reason:
 
 - `material`: the filament profile in the base configuration carries the material. When the stated material differs from the base configuration's `filament_type`, `stage` says so; the project still carries the base configuration's filament, so supply a base configuration made for that filament.
+- `abrasive`: the filament profile in the base configuration carries it (`filament_abrasive`). `maceff_agentcad gcode check` compares the two in the sliced file.
 - `print_orientation`: orientation is the placement's job (the print pose in `[qc]` and the build item transforms), not a setting.
 - `printer_profile` and `filament_profile`: they name profiles; the base configuration is the printer and the filament.
 - `target` and `notes`: the first names the output target, the second is prose.
@@ -145,6 +147,8 @@ A mapped or native key that the base configuration does not carry is refused by 
 A string value is written the way PrusaSlicer spells it. A list of strings (`filament_notes`, `filament_settings_id`, ...) gets one item per element of a TOML list, each quoted only where the slicer quotes. A value with real line breaks (a multi-line `start_gcode` given as a TOML multi-line string) is plain text: its breaks and backslashes are escaped, its quotes and tabs stay as they are. A value on one line is written as given, so one copied from a configuration, where a break is already the two characters `\n`, is not escaped twice; there, `\\` is a backslash and any other backslash escapes the character after it (`\t` is the letter t, not a tab). A value that ends in a lone backslash is refused, as the slicer refuses it.
 
 A switch given as a word in quotes (`support_material = "true"`) is refused, since PrusaSlicer reads every such word as 0. A bare number for `fill_density` gets its percent sign (`25` is written `25%`); a bare number over 0 and up to 1 could be a share or a percentage and is refused.
+
+A setting that takes one of a fixed list of words (`fill_pattern`, `seam_position`, `brim_type`, ...) is refused when the word is not in the list, with the list and the nearest word: PrusaSlicer would read `fill_pattern = "Gyroid"` as `stars` and say nothing. The list comes with the package; a word that is not in it is looked up in the installed slicer, so a choice that a newer slicer added is taken. The base configuration's own value is not checked.
 
 A native entry that states a range or a reason but no value (`temperature = { min = 270, max = 285 }`) is a check for `maceff_agentcad gcode check`, not a setting. It is not written, and the target says so. Where `[print]` states a value for the same setting, that value is written.
 
