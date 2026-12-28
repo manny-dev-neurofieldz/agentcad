@@ -59,6 +59,7 @@ MAPPED = {
 #: Neutral keys that are not settings of the slicer, and why each is reported as not mapped.
 NOT_MAPPED = {
     "material": "the filament profile in the base configuration carries the material",
+    "abrasive": "the filament profile in the base configuration carries it; gcode check compares the two in the sliced file",
     "print_orientation": "orientation is the placement's job: the print pose and the build item transforms",
     "printer_profile": "names a printer profile; the base configuration is the printer",
     "filament_profile": "names a filament profile; the base configuration is the filament",
