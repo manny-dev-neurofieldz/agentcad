@@ -65,7 +65,7 @@ qc: 0 error(s), ... warning(s)
 
 ![Iteration 3, iso view: it looks whole](../../docs/images/gyroid_support_plug/v3_iso.png)
 
-**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC gives fewer warnings, and the tray says the part is in pieces, now at every grid tried from 256 cells up: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. A loose island in a resin print is debris in the tank.
+**Looked at**: one plug on an open lattice, the same as before to the eye. **Measured**: QC gives fewer warnings, and the tray says the part is in pieces, now at every grid tried from 256 cells up: islands of sheet cut off at the cylinder's edge, which a render at this size cannot show. At this grid these are specks of a voxel each, which the export smooths away, so the STL is still one body; a larger island would be debris in the resin tank.
 
 **Changed**: a thin skin round the lattice to tie the cut sheet ends together (`walkthrough/skin.py`, a `skin` knob).
 
