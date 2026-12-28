@@ -31,7 +31,11 @@ def _session(tmp_path):
 
 
 def _names(code, source):
-    return list(carried.scad_files_of(code, source)[0])
+    """The files carried with ``code``; one that is left out has a stand-in, which no folder's file is."""
+    found, files = carried.scad_files_of(code, source)
+    left_out = {name for name, content in found.items() if carried.NOT_CARRIED.encode() in content}
+    assert set(files) == set(found) - left_out
+    return list(files)
 
 
 # --- which files ------------------------------------------------------------------------------------------------
@@ -103,6 +107,23 @@ def test_a_linked_file_is_carried_only_if_what_it_names_is_the_same_beside_the_l
     (here / "b.scad").unlink()
     _write(here, b="W = 2;")
     assert names("a") == []                                              # only beside the link: not what it reads
+
+
+def test_a_file_is_not_carried_if_what_it_names_would_be_another_file_in_the_copy(tmp_path):
+    source, code = tmp_path / "part.scad", "include <dims.scad>\nuse <lib/a.scad>\n"
+    _write(tmp_path, dims="", lib__a="include <dims.scad>\n")
+    assert _names(code, source) == ["dims.scad"]                         # not beside lib/a.scad: a library's, or missing
+    assert _names("use <lib/a.scad>\n", source) == ["lib/a.scad"]        # nothing of that name goes with the copy
+    _write(tmp_path, lib__a="include <../dims.scad>\n")
+    assert _names(code, source) == ["dims.scad", "lib/a.scad"]
+    _write(tmp_path, lib__a="include <dims.scad>\n", lib__dims="")
+    assert _names(code, source) == ["dims.scad", "lib/a.scad", "lib/dims.scad"]
+
+    # a source that is a copy: lib/a.scad reads the dims.scad carried with it, the new copy would read the one beside it
+    (tmp_path / "lib" / "dims.scad").unlink()
+    carried.write({"dims.scad": b"W = 1;"}, source)
+    assert _names(code, source) == ["dims.scad"]
+    assert _names("use <lib/a.scad>\n", source) == ["dims.scad", "lib/a.scad"]
 
 
 def test_a_carried_file_in_another_encoding_is_read_for_names_and_kept_as_it_is(tmp_path):
@@ -227,7 +248,26 @@ def test_a_link_left_out_is_an_error_that_says_so(tmp_path):
     source, session = tmp_path / "here" / "part.scad", _session(tmp_path)
     it = session.iterate(source.read_text(), origin=source)
     assert not it.render_result.success and list(it.modules) == ["lib/n.scad"]
-    assert "a.scad: found from part.scad" in it.render_result.errors[-1] and "no link to" in it.render_result.errors[-1]
+    assert it.render_result.errors[-1].startswith("lib/a.scad: not copied with part.scad")
+
+
+@needs_openscad
+@pytest.mark.parametrize("word", ["include", "use"])
+def test_a_file_that_names_a_librarys_file_is_an_error_when_the_part_has_its_own(tmp_path, monkeypatch, word):
+    _write(tmp_path, here__part=f"include <dims.scad>\n{word} <lib/a.scad>\nbar();\n", here__dims="W = 2;\n",
+           here__lib__a="include <dims.scad>\nmodule bar() { cube([W, 1, 1]); }\n", library__dims="W = 9;\n",
+           library__lib__a="module bar() { cube(5); }\n")
+    monkeypatch.setenv("OPENSCADPATH", str(tmp_path / "library"))
+    source, session = tmp_path / "here" / "part.scad", _session(tmp_path)
+    it = session.iterate(source.read_text(), origin=source)
+    assert not it.render_result.success and list(it.modules) == ["dims.scad"] and "volume" not in it.metadata
+    assert it.render_result.errors[-1].startswith("lib/a.scad: not copied with part.scad")
+
+    # what the message says to do
+    library = tmp_path / "library" / "dims.scad"
+    _write(tmp_path, here__lib__a=f"include <{library}>\nmodule bar() {{ cube([W, 1, 1]); }}\n")
+    it = session.iterate(source.read_text(), origin=source)
+    assert it.render_result.success and list(it.modules) == ["dims.scad", "lib/a.scad"]
 
 
 @pytest.mark.parametrize("where", ["", ". in file work/.modules/lib/n.scad, line 1"])

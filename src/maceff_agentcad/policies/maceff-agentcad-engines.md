@@ -228,7 +228,7 @@ VoxelCAD: the report names the grid and the resolution the mesh can show; it exp
 # recipe: examples
 $ maceff_agentcad render examples/gyroid_support_plug/source/gyroid_support_plug.py --views iso -o renders_plug
 grid_resolution:
-counts: {'solids': 1}
+counts: {'solids':
 resolution_mm:
 $ maceff_agentcad export examples/gyroid_support_plug/source/gyroid_support_plug.py -f step -o plug.step
 # exit 2
