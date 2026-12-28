@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from maceff_agentcad.config import tomllib
 from maceff_agentcad.findings import FIX_DIFFERS, FIX_MISSING, Finding   # Finding: callers import it from here too
 from maceff_agentcad.gcode import bgcode, slicer_strings
+from maceff_agentcad.textfile import read_toml
 
 #: Settings worth printing when a project declares no intent.
 KEY_SETTINGS = (
@@ -131,8 +132,7 @@ def intent_for(path: Union[str, Path], target_name: str = READER_TARGET
     from maceff_agentcad.config import split_slice
     if tomllib is None:
         raise RuntimeError("reading intent needs tomllib (Python 3.11+) or the tomli package")
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
+    data = read_toml(path)
     neutral = dict(data.get("print") or {})
     bare, per_target = split_slice(data.get("slice") or {})
     use_bare = target_name == str(neutral.get("target") or READER_TARGET)

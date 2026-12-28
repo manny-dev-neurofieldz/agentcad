@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import maceff_agentcad
 from maceff_agentcad.config import tomllib
+from maceff_agentcad.textfile import read_toml
 
 EVENTS = ("session-start", "post-tool-use", "pre-tool-use")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
@@ -219,10 +220,9 @@ def _library(start: Path) -> Optional[tuple]:
         config = folder / "maceff-agentcad.toml"
         if config.is_file():
             try:
-                with open(config, "rb") as fh:
-                    table = tomllib.load(fh).get("library")
+                table = read_toml(config).get("library")
             except (OSError, ValueError) as e:
-                _warn(f"{config} cannot be read ({e}); a [library] guard it may hold is not applied")
+                _warn(f"{e}; a [library] guard it may hold is not applied")
                 continue
             if isinstance(table, dict):
                 return folder, table
