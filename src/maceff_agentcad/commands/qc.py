@@ -38,6 +38,32 @@ def _print_report(name, report):
     print(f"qc: {errors} error(s), {warnings} warning(s)" + ("; the gate is on" if report.get("gate") else ""))
 
 
+def _latest_mesh(session, command):
+    """The mesh to judge the latest iteration by, and what the export that wrote it said (None when unknown): the
+    finalized export, else one made now. No mesh, with a line on stderr, when the export fails."""
+    from maceff_agentcad import qc as qcmod
+
+    it = session.iterations[-1]
+    stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
+    mesh_md = qcmod.judged_facts(it.metadata, session.engine.MESH_FRAME)     # what the export that wrote this mesh said; None when unknown
+    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
+        # export the latest iteration for QC alone
+        stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
+        result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
+        from maceff_agentcad.engine import warning_text
+        judged = [warning_text(r) for r in result.metadata.get("build_warnings") or [] if r.get("about") == "mesh"]
+        for warning in result.warnings:
+            if result.success and warning in judged:
+                continue                              # the report has it, as a finding of mesh_complete
+            print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
+        if not result.success:
+            print(f"maceff_agentcad {command}: no mesh of v{it.number} ({'; '.join(result.errors)}); nothing measured", file=sys.stderr)
+            stl = None
+        else:
+            mesh_md = qcmod.export_facts(result.metadata)       # made now, with today's settings: its resolution is the one to judge by
+    return stl, mesh_md
+
+
 def cmd_qc(args):
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad.cli import _engine_for, _resolve_project
@@ -54,23 +80,7 @@ def cmd_qc(args):
         print(f"Error: {project_name} has no iteration to judge", file=sys.stderr)
         return 2
     it = session.iterations[-1]
-    stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
-    mesh_md = qcmod.judged_facts(it.metadata, session.engine.MESH_FRAME)     # what the export that wrote this mesh said; None when unknown
-    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
-        # export the latest iteration for QC alone
-        stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
-        result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
-        from maceff_agentcad.engine import warning_text
-        judged = [warning_text(r) for r in result.metadata.get("build_warnings") or [] if r.get("about") == "mesh"]
-        for warning in result.warnings:
-            if result.success and warning in judged:
-                continue                              # the report has it, as a finding of mesh_complete
-            print(f"maceff_agentcad warning: v{it.number} export: {warning}", file=sys.stderr)
-        if not result.success:
-            print(f"maceff_agentcad qc: no mesh of v{it.number} ({'; '.join(result.errors)}); nothing measured", file=sys.stderr)
-            stl = None
-        else:
-            mesh_md = qcmod.export_facts(result.metadata)       # made now, with today's settings: its resolution is the one to judge by
+    stl, mesh_md = _latest_mesh(session, "qc")
     unjudged = mesh_md is None
     if unjudged:
         mesh_md = {}
@@ -107,6 +117,59 @@ def cmd_qc(args):
     return 1 if qcmod.errors(report) or (qs.gate and report.get("not_judged")) else 0
 
 
+def cmd_poses(args):
+    from maceff_agentcad import poses
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad.cli import _engine_for, _resolve_project
+    from maceff_agentcad.session import DesignSession
+
+    cfg, _, project_name = _resolve_project(args.project)
+    try:
+        asked = [poses.parse_up(text) for text in args.up or []]
+        qs = qcmod.settings(cfg) or qcmod.QCSettings()
+        printer = qcmod.printer_for(cfg, qs, args.printer)
+        limits = qcmod.limits(printer, qs)
+        if "max_overhang_deg" not in limits:
+            raise ValueError(f"{printer.label} ({printer.process}) has no overhang limit to compare poses by; "
+                             f"name another with --printer, or set [qc.limits] max_overhang_deg")
+        session = DesignSession.load_state(project_name, engine=_engine_for(None, cfg), config=cfg)
+        if not session.iterations:
+            raise ValueError(f"{project_name} has no iteration to measure")
+    except (FileNotFoundError, KeyError, ValueError) as e:
+        print(f"Error: {e.args[0] if isinstance(e, KeyError) else e}", file=sys.stderr)
+        return 2
+    it = session.iterations[-1]
+    stl, facts = _latest_mesh(session, "poses")
+    mesh = qcmod.in_program_frame(qcmod.load_mesh(stl), qcmod.mesh_facts(facts))
+    if mesh is None:
+        if stl is not None:
+            print(f"maceff_agentcad poses: {stl} can't be read as a mesh; nothing measured", file=sys.stderr)
+        return 2
+    ann = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
+    own = ann.pose if ann.pose is not None else qs.pose
+    layer = float(getattr(getattr(cfg, "print", None), "layer_height", 0.2) or 0.2)
+    tol = max(0.05, 1e-4 * float(mesh.diag), float((facts or {}).get("resolution_mm") or 0.0))
+    limit, source = limits["max_overhang_deg"]
+    rows = poses.compare(mesh, ([dict(own or poses.parse_up("z"))] + asked) if asked else poses.candidates(own), printer,
+                         limits, ann.features, layer, tol)
+    if args.json:
+        print(json.dumps({"iteration": it.number, "printer": printer.name, "max_overhang_deg": limit, "poses": rows}, indent=2))
+        return 0
+    print(f"{session.name} v{it.number} on {printer.label}: overhang is the area past {limit:g} deg from vertical "
+          f"({source}), bridges left out; the first pose is the part's own")
+    head = ("pose", "height mm", "on the bed mm2", "overhang mm2", "worst deg", "longest bridge mm")
+    lines = [head] + [(row["name"], f"{row['height_mm']:.1f}" + ("" if row["fits"] else " (too large)"),
+                       f"{row['bed_mm2']:.0f}", f"{row['overhang_mm2']:.0f}",
+                       "-" if row["worst_deg"] is None else f"{row['worst_deg']:.0f}",
+                       "-" if row["longest_bridge_mm"] is None else f"{row['longest_bridge_mm']:.1f}") for row in rows]
+    widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
+    for line, row in zip(lines, [None] + rows):
+        print("  " + "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(line, widths))))
+        for f in (row or {}).get("features", []):
+            print(f"      {f['name']}: {f['bed_mm2']:.0f} mm2 on the bed, {f['overhang_mm2']:.0f} mm2 overhang")
+    return 0
+
+
 def cmd_printers(args):
     from maceff_agentcad import printers
     from maceff_agentcad.config import ProjectConfig
@@ -137,6 +200,15 @@ def register(subparsers, groups):
                     help="Rebuilds --fixes may make, the base included (default 16)")
     _requires(pq, "--max-runs", "--fixes")      # None until given, so the default never counts as given
     pq.set_defaults(func=cmd_qc)
+
+    po = subparsers.add_parser("poses", help="Compare print poses: overhang, bridges, bed area and height, per declared feature")
+    po.add_argument("project", help="Project name (folder under designs_dir) or path")
+    po.add_argument("--up", action="append", metavar="DIR",
+                    help="Compare the part's own pose with this one: the part's direction that points up, an axis (--up=-z) or "
+                         "x,y,z; repeatable (default: the other axes)")
+    po.add_argument("--printer", default=None, help="Compare for this printer instead of the project's")
+    po.add_argument("--json", action="store_true", help="Print the comparison as JSON")
+    po.set_defaults(func=cmd_poses)
 
     pp = subparsers.add_parser("printers", help="The printers QC knows: process, build volume, nozzle, defaults")
     pp.add_argument("--json", action="store_true", help="Print the registry as JSON, with each printer's defaults")

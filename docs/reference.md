@@ -514,7 +514,7 @@ The set covers every command and the practice around them:
 | `viewer` | `viewer`, `check`, `gallery build`, `gallery check` |
 | `probe-recover`, `probe-inspect`, `probe-construction` | `probe section`, `sketches`; `rays`, `knobs`, `inventory`; `fillet`, `draft` |
 | `compare`, `fit` | `compare`; `fit` and `[mates]` |
-| `qc`, `printers`, `targets`, `print-intent` | `qc`, `printers`, `targets`, `stage` |
+| `qc`, `printers`, `targets`, `print-intent` | `qc`, `poses`, `printers`, `targets`, `stage` |
 | `prusaslicer` | the PrusaSlicer target: base configuration, mapping, project file, bed check |
 | `gcode` | every `gcode` command |
 | `printer-hosts` | `printer list`, `files`, `get`, `status`; read-only by contract |

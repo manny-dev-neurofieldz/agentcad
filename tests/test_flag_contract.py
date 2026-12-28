@@ -771,6 +771,13 @@ COMMANDS = (
                                                  "voxelcad": Same("--fixes is refused on this engine: nothing to bound")},
              needs=("--fixes",)),
     )),
+    Command(("poses",), {"build123d": ("{D}/qc/tube",), "openscad": ("{D}/qc/plate",), "voxelcad": ("{D}/qc/lattice",)},
+            engine_kinds=True, cells=(
+        Cell("--json", ("--json",), CHANGES),
+        Cell("--up", ("--up", "0,1,1"), CHANGES),
+        Cell("--up", ("--up", "sideways"), REFUSES),
+        Cell("--printer", ("--printer", "form3"), REFUSES),                   # resin has no overhang limit to compare by
+    )),
     Command(("render",), {"build123d": ("{D}/rx/build123d/box.py",), "openscad": ("{D}/rx/openscad/box.scad",), "voxelcad": ("{D}/rx/voxelcad/box.py",)}, engine_kinds=True, base=("-o", "{D}/out"), cells=(
         Cell("--output-dir", ("--output-dir", "{D}/elsewhere"), CHANGES),
         Cell("--views", ("--views", "top"), CHANGES),

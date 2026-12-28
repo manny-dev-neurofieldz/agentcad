@@ -33,7 +33,7 @@ Run `maceff_agentcad policy navigate NAME` for each policy below. Read its Reach
 ## Workflow
 
 1. `maceff_agentcad printers`, then `maceff_agentcad qc PROJECT`: which warnings and errors stand, and which does the part need settled?
-2. What does the part's `[print]` table state, and is the orientation argued in writing as design-practice asks?
+2. `maceff_agentcad poses PROJECT`: which declared surfaces would hang or lie on the bed in each orientation? What does the part's `[print]` table state, and is the orientation argued in writing as design-practice asks?
 3. `maceff_agentcad session finalize PROJECT`, `maceff_agentcad targets`, then `maceff_agentcad stage PROJECT --target NAME`.
 4. Once sliced: `maceff_agentcad gcode summary FILE`, `maceff_agentcad gcode supports FILE` and `maceff_agentcad gcode check FILE --project PROJECT`; does the file say what the intent asked?
 5. `maceff_agentcad gcode view FILE`: what do the toolpaths show (the render-gate skill)?
