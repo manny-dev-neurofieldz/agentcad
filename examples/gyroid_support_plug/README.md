@@ -18,6 +18,9 @@ which pipeline ran, with the triangle count and time.
 Try: `maceff_agentcad render examples/gyroid_support_plug/source/gyroid_support_plug.py --report`,
 then `-D wall=0.2 -D lattice=0.75` (the original's thinner lattice): the
 report counts the loose slivers a cylinder leaves when it trims a thin
-lattice, ten of them, which the original hid at export with
-`only_largest_component`. A thicker wall and a coarser lattice make the body
-one solid; that is the exercise, and `expected_solids = 1` holds it.
+lattice, which the original hid at export with `only_largest_component`. How
+many depends on where the voxel grid lies: 3 to 10 at four grids from 256 to
+512 cells. The shipped wall and lattice leave a few specks of about a voxel at
+some grids and none at others, and `expected_solids = 1` makes the report warn
+of them. The report counts voxels: such a speck is smoothed away and is not in
+the STL. A larger sliver is.
