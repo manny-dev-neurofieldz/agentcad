@@ -611,13 +611,15 @@ def _crown_across(mesh, target, T) -> Optional[float]:
     for axis in (V[:, 0], V[:, 1]):
         along = (P[:, :2] - c) @ axis
         lo, hi = float(along.min()), float(along.max())
-        ends = []
-        for end, sign in ((lo, -1.0), (hi, 1.0)):
-            rim = np.abs(along - end) <= 0.02 * (hi - lo) + 1e-6
-            z = float(P[rim, 2].min())
+        if not all(covered(c + t * axis) for t in np.linspace(0.98 * lo, 0.98 * hi, 15)):
+            continue
+
+        def stands(end, sign):
+            z = float(P[np.abs(along - end) <= 0.02 * (hi - lo) + 1e-6, 2].min())
             q = c + (end + sign * step) * axis
-            ends.append(z < float(P[:, 2].max()) - 1e-3 and _inside(target, mesh, float(q[0]), float(q[1]), z + 1e-3))
-        if all(ends) and all(covered(c + t * axis) for t in np.linspace(0.98 * lo, 0.98 * hi, 15)):
+            return z < float(P[:, 2].max()) - 1e-3 and _inside(target, mesh, float(q[0]), float(q[1]), z + 1e-3)
+
+        if stands(lo, -1.0) and stands(hi, 1.0):            # the slow question last: each casts a ray through the mesh
             found.append(hi - lo)
     return min(found) if found else None
 
