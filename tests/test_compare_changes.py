@@ -140,10 +140,10 @@ def test_a_countersink_that_grew_a_new_one_and_a_ball_that_went():
     assert gone.startswith("1 ball side, at x 0, y 0, z ") and gone.endswith(": gone")
 
 
-def lobed(turn):
+def lobed(turn, start=0.0):
     b = b3d()
     ring = [(math.cos(a) * (10 + 2 * math.cos(3 * a)), math.sin(a) * (10 + 2 * math.cos(3 * a)))
-            for a in np.arange(72) * math.pi / 36]
+            for a in np.arange(72) * math.pi / 36 + math.radians(start)]
     return b.Rot(0, 0, turn) * b.extrude(b.make_face(b.Spline(*ring, periodic=True)), 8)
 
 
@@ -157,6 +157,19 @@ def test_a_lobed_side_turned_about_its_middle_is_told(hole):
     assert one.startswith("1 free-form side, at x ") and one.endswith(": changed")
     whole = changes.face_changes(was, b.Pos(1, 2, 3) * b.Rot(0, 0, 30) * was)
     assert whole["same_part"] and whole["motion"] == "turned 30 deg about z, then moved by (1, 2, 3)"
+
+
+@pytest.mark.parametrize("holes", [60, 86, 120])
+def test_a_turned_knob_is_told_on_a_plate_of_many_edges(holes):
+    """Only some of the edges are asked then, and the knob's own must be one of them; its first point lies where the
+    turned one crosses it (Bez)."""
+    b = b3d()
+    plate = b.Box(200, 120, 6)
+    places = [b.Pos(-95 + 10 * (i % 20), 55 - 10 * (i // 20) if i < 60 else -55 + 10 * (i // 20 - 3), 0) for i in range(holes)]
+    plate -= [p * b.Cylinder(2, 10) for p in places]
+    was, now = (plate + b.Pos(0, 0, 3) * lobed(a, 15) for a in (0, 30))
+    [one] = said(was, now)
+    assert "free-form side" in one
 
 
 def posts(places):

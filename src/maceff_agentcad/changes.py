@@ -270,7 +270,8 @@ def _rest_words(kind: str, faces, word: str) -> List[Dict[str, Any]]:
 _OTHER = {"cone": "conical", "sphere": "ball", "torus": "ring-shaped"}
 
 
-#: Where along an edge its points are taken, and at most how many of a part are asked for.
+#: Where along an edge its points are taken, and at most how many of a part's curves, and of its lines and
+#: circles, are asked for.
 _ALONG, _ASKED = (0.0, 0.13, 0.31, 0.57, 0.83), 300
 
 
@@ -285,9 +286,14 @@ def _edges_lie_on(shape, sides, R=None, t=None) -> bool:
     can be anywhere."""
     import numpy as np
     from build123d import Vertex
-    points = [_v(e.position_at(s)) for e in shape.edges() for s in _ALONG]
+    plain: Tuple[List, List] = ([], [])                    # the curves, then the lines and circles, which the moments settle
+    for e in shape.edges():
+        plain[str(e.geom_type).split(".")[-1] in ("LINE", "CIRCLE")].append(e)
+    points = []
+    for edges in plain:                                    # whole edges are left out, not places along them
+        some = edges[::max(1, math.ceil(len(edges) * len(_ALONG) / _ASKED))]
+        points += [_v(e.position_at(s)) for e in some for s in _ALONG]
     room = 10 * SAME_MM
-    points = points[::max(1, math.ceil(len(points) / _ASKED))]
     for p in points:
         q = np.array(p) if R is None else np.array(R) @ np.array(p) + np.array(t)
         at = Vertex(*(float(x) for x in q))
