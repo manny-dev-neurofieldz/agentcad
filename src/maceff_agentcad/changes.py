@@ -173,9 +173,18 @@ def _size(f) -> Tuple:
     return "round", f["hollow"], _whole(f), tuple(round(x, 3) + 0.0 for x in _one_way(f["axis"])), round(f["radius"], 3), float(f"{f['area']:.4g}")
 
 
+def _as_a_group(old: List[Tuple], new: List[Tuple]) -> List[Tuple[int, int]]:
+    """Which of as many places each went to: the pairs with the least sum of squared distances. How far the whole group
+    went makes no difference to it, and a group that moved, spread, stretched or shrank keeps its order without a cross."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    a, b = np.array(old, dtype=float), np.array(new, dtype=float)
+    return [(int(i), int(j)) for i, j in zip(*linear_sum_assignment(((a[:, None] - b[None]) ** 2).sum(axis=-1)))]
+
+
 def _far(gone, came) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
-    """The sides that went a long way: as many of one size are gone as are new. They are matched in the order they lie
-    in, so a row that moved on by more than its pitch moves as a row. The flat sides of a pocket or a post, three or
+    """The sides that went a long way: as many of one size are gone as are new. They are matched as a group,
+    so a row that moved on by more than its pitch moves as a row. The flat sides of a pocket or a post, three or
     more that touch, are left to be told together."""
     def by_size(faces):
         whole = {id(f) for g in _together([f for f in faces if f["kind"] == "plane"]) if len(g) >= 3 for f in g}
@@ -193,8 +202,8 @@ def _far(gone, came) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
     for size, i in by_size(gone).items():
         j = new.get(size, [])
         if len(i) == len(j):
-            pairs += zip((gone[k] for k in sorted(i, key=lambda k: place(gone[k]))),
-                         (came[k] for k in sorted(j, key=lambda k: place(came[k]))))
+            i, j = sorted(i, key=lambda k: place(gone[k])), sorted(j, key=lambda k: place(came[k]))
+            pairs += [(gone[i[m]], came[j[n]]) for m, n in _as_a_group([place(gone[k]) for k in i], [place(came[k]) for k in j])]
             left, right = left - set(i), right - set(j)
     return pairs, [gone[k] for k in sorted(left)], [came[k] for k in sorted(right)]
 
