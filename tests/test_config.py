@@ -171,3 +171,24 @@ def test_the_project_above_the_working_folder_is_found_from_a_relative_path(tmp_
     monkeypatch.chdir(tmp_path / "source")
     found = ProjectConfig.discover(Path("part.py").parent)
     assert found is not None and found.engine == "build123d"
+
+
+def test_status_counts_every_format_finds_a_part_and_fails_on_a_wrong_name(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.cli import main
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    main(["new-project", "frame", "-e", "build123d"])
+    toml = tmp_path / "frame" / "maceff-agentcad.toml"
+    toml.write_text(toml.read_text().replace("[project]\n", '[project]\nparts = ["mechanical_designs/*"]\n', 1))
+    main(["new-project", "bar", "-e", "build123d", "-b", str(tmp_path / "frame")])
+    for name in ("bar_v1.stl", "bar_v1.step", "bar_v2.step"):
+        (tmp_path / "frame" / "mechanical_designs" / "bar" / "exports" / name).write_text("x")
+    capsys.readouterr()
+
+    main(["status", "bar"])                                                     # by its own name, as the session finds it
+    out = capsys.readouterr().out
+    assert "Name: bar" in out and "1 STLs, 2 STEPs, 0 manifests" in out
+    assert "[engine.openscad]" not in out or "(not read: the engine is build123d)" in out
+
+    with pytest.raises(SystemExit) as stop:
+        main(["status", "nosuch"])
+    assert stop.value.code == 1 and "project not found: nosuch" in capsys.readouterr().err

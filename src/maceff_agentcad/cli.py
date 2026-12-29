@@ -355,22 +355,10 @@ def cmd_projects(args):
 
 def cmd_status(args):
     """Show project status."""
-    from maceff_agentcad.config import find_project, default_designs_dir
-    from pathlib import Path
+    from maceff_agentcad.engines import all_export_formats
 
-    # Try to find project by name in designs dir
-    designs = default_designs_dir()
-    project_path = designs / args.project
-    if not project_path.exists():
-        project_path = Path(args.project)
-
-    cfg = find_project(project_path)
-    if cfg:
-        print(cfg.show())
-    else:
-        print(f"No maceff-agentcad.toml found in {project_path}")
-        print("Run: maceff_agentcad new-project <name> to create one")
-        return
+    cfg, project_path, _ = _resolve_project(args.project)
+    print(cfg.show())
 
     # File counts
     source_dir = project_path / "source"
@@ -384,9 +372,9 @@ def cmd_status(args):
         renders = list(renders_dir.glob("*.png"))
         print(f"  renders/ : {len(renders)} PNGs")
     if exports_dir.exists():
-        stls = list(exports_dir.glob("*.stl"))
-        jsons = list(exports_dir.glob("*.json"))
-        print(f"  exports/ : {len(stls)} STLs, {len(jsons)} manifests")
+        counts = {fmt: len(list(exports_dir.glob(f"*.{fmt}"))) for fmt in ["stl", *all_export_formats()]}
+        print("  exports/ : " + ", ".join([f"{n} {fmt.upper()}s" for fmt, n in counts.items() if n or fmt == "stl"]
+                                          + [f"{len(list(exports_dir.glob('*.json')))} manifests"]))
     if (project_path / "index.html").exists():
         print(f"  index.html : present")
 

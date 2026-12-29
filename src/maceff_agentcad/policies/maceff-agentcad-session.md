@@ -156,7 +156,7 @@ Finalize also fits every mate the project declares between two parts it can name
 
 ## 5 Session Status
 
-`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with its notes, and where the session was finalized if it was. Per-iteration defines are in the session record and the viewer's Parameters tab; tags are folders under `tags/`.
+`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with the `-D` it was built with and its notes, the tags with the iteration each one froze, and where the session was finalized if it was. The viewer's Parameters tab shows the same `-D`: the Source tab holds only the defaults they replaced.
 
 ## 6 Recipes
 
