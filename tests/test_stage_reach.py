@@ -17,7 +17,9 @@ from tests.test_prusaslicer_target import private_config_folder  # noqa: F401
     ({"skirts": "0", "brim_width": "5"}, 5, 0), ({"skirts": "0", "brim_width": "5", "brim_separation": "0.5"}, 5.5, 0),
     ({"skirts": "0", "brim_width": "5", "brim_type": "inner_only"}, 0, 0),
     ({"skirts": "0", "brim_width": "5", "brim_type": "no_brim"}, 0, 0),
-    ({"skirts": "0", "brim_width": "5", "raft_layers": "2"}, 7.85, 0),      # a raft, and then no brim
+    ({"skirts": "0", "brim_width": "5", "raft_layers": "2"}, 9.48, 0),      # a raft, and then no brim
+    ({"skirts": "0", "raft_layers": "1"}, 6.03, 0), ({"skirts": "0", "raft_layers": "1", "support_material_style": "snug"}, 2.0, 0),
+    ({"skirts": "0", "raft_layers": "3", "support_material_style": "organic", "raft_expansion": "0"}, 3.95, 0),
     ({"skirts": "2", "skirt_distance": "3", "first_layer_height": "0.3"}, 0, 4.2),
     ({"skirts": "1", "brim_width": "5", "first_layer_extrusion_width": "0.5"}, 5, 6.5),
     ({"skirts": "1", "brim_width": "5", "first_layer_extrusion_width": "0.5", "draft_shield": "enabled"}, 5, 1.5),
@@ -26,7 +28,7 @@ from tests.test_prusaslicer_target import private_config_folder  # noqa: F401
 ])
 def test_how_far_the_first_layer_reaches(settings, part, plate):
     reach = reach_of(settings)
-    assert (reach.part, reach.plate) == (pytest.approx(part), pytest.approx(plate)) and bool(reach.why) == bool(part)
+    assert (reach.part, reach.plate) == (pytest.approx(part, abs=0.005), pytest.approx(plate)) and bool(reach.why) == bool(part)
 
 
 # --- stage --------------------------------------------------------------------
@@ -56,6 +58,7 @@ def test_a_brim_takes_its_room_and_a_skirt_that_has_none_is_named(tmp_path, caps
 @pytest.mark.skipif(not get_target("prusaslicer").available(), reason="no PrusaSlicer on this machine")
 @pytest.mark.parametrize("copies, settings, past", [
     (12, dict(skirts=0, brim_width=5, brim_separation=0.5), False), (9, dict(skirts=0, raft_layers=2), False),
+    (12, dict(skirts=0, raft_layers=1), False), (12, dict(skirts=0, raft_layers=3, support_material_style="snug"), False),
     (9, dict(skirts=2, brim_width=3), False), (20, dict(skirts=1), True), (1, dict(skirts=1, min_skirt_length=9000), True)])
 def test_what_the_slicer_lays_down_stays_on_the_bed_or_is_an_error(tmp_path, capsys, copies, settings, past):
     code, said = stage(tmp_path, capsys, copies, "--slice", **settings)

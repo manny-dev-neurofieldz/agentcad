@@ -355,6 +355,7 @@ def _inside(poly: Sequence[Tuple[float, float]], x: float, y: float, eps: float)
 #: PrusaSlicer's value of a first-layer setting that a configuration leaves out.
 FIRST_LAYER_DEFAULTS = {"brim_width": "0", "brim_separation": "0", "brim_type": "outer_only", "raft_layers": "0",
                         "raft_expansion": "1.5", "raft_first_layer_expansion": "3", "support_material_spacing": "2.5",
+                        "support_material_extrusion_width": "0.35",
                         "skirts": "1", "skirt_distance": "6", "skirt_height": "1", "draft_shield": "disabled",
                         "first_layer_extrusion_width": "200%", "first_layer_height": "0.35", "layer_height": "0.3",
                         "nozzle_diameter": "0.4"}
@@ -362,8 +363,10 @@ FIRST_LAYER_DEFAULTS = {"brim_width": "0", "brim_separation": "0", "brim_type": 
 
 def reach_of(settings: Dict[str, str]) -> Reach:
     """How far past the parts the first layer of a slice with these settings goes. The brim is exact. A raft's reach
-    isn't documented: this is a little more than PrusaSlicer 2.9.6 laid in ten trials. A skirt can be longer than
-    it says where ``min_skirt_length`` asks for more loops. A value that is not a number counts as PrusaSlicer's own."""
+    isn't documented: this is what PrusaSlicer 2.9.6 laid at most round 2400 boxes that stand square to the bed. Round
+    a part with a corner towards the bed's edge a raft grows a point, and can go more than twice as far. A skirt can
+    be longer than it says where ``min_skirt_length`` asks for more loops. A value that is not a number counts as
+    PrusaSlicer's own."""
     def value(key: str, of: float = 0.0) -> float:
         for text in (str(settings.get(key, "")), FIRST_LAYER_DEFAULTS[key]):
             text = text.split(",")[0].strip()
@@ -373,9 +376,17 @@ def reach_of(settings: Dict[str, str]) -> Reach:
                 continue
         return 0.0
 
+    first = value("first_layer_height", value("layer_height"))
+    line = value("first_layer_extrusion_width", first) or 1.5 * value("nozzle_diameter")
     brim, why = 0.0, ""
     if value("raft_layers") > 0:                    # then PrusaSlicer lays no brim
-        brim = value("raft_expansion") + value("raft_first_layer_expansion") + value("support_material_spacing") / 2 + 2.1
+        brim = value("raft_expansion") + line / 2 + 0.15
+        if value("raft_layers") > 1:                # a single one is the interface, which gets no wider first layer
+            brim += value("raft_first_layer_expansion") + 0.45
+        if settings.get("support_material_style", "grid") == "grid":        # it fills whole cells: one diagonal more
+            width = value("support_material_extrusion_width", value("layer_height")) or value("nozzle_diameter")
+            brim += math.sqrt(2) * (value("support_material_spacing") + width)
+        brim = round(brim, 2)
         why = f"a raft (raft_layers {settings['raft_layers']})"
     elif value("brim_width") > 0 and settings.get("brim_type", "outer_only") in ("outer_only", "outer_and_inner"):
         brim = value("brim_width") + value("brim_separation")
@@ -383,8 +394,6 @@ def reach_of(settings: Dict[str, str]) -> Reach:
             f", brim_separation {settings['brim_separation']})" if value("brim_separation") else ")")
     if value("skirts") < 1 or value("skirt_height") < 1:
         return Reach(brim, 0.0, why)
-    first = value("first_layer_height", value("layer_height"))
-    line = value("first_layer_extrusion_width", first) or 1.5 * value("nozzle_diameter")
     skirt = value("skirt_distance") + value("skirts") * line
     shield = settings.get("draft_shield", "disabled") not in ("disabled", "0")      # then measured from the part
     return Reach(brim, max(0.0, skirt - brim) if shield else skirt, why)
