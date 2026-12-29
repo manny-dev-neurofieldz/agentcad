@@ -42,8 +42,11 @@ def test_a_twisted_prism_is_told_with_its_angle(angle, faces):
 
 @pytest.mark.parametrize("part", [
     tube, spring, lambda: loft(b3d.Ellipse(12, 5), b3d.Ellipse(9, 6)), lambda: loft(b3d.RegularPolygon(10, 6), b3d.Circle(6)),
-    lambda: loft(b3d.Rectangle(10, 10), b3d.Rectangle(8, 8))], ids=["tube", "spring", "ellipses", "hexagon to circle", "square"])
+    lambda: loft(b3d.Rectangle(10, 10), b3d.Rectangle(8, 8)), lambda: loft(b3d.Rectangle(40, 10), b3d.Circle(10)),
+    lambda: loft(b3d.Rectangle(40, 4), b3d.Circle(8), 80), lambda: loft(b3d.SlotOverall(30, 8), b3d.Circle(6), 15)],
+    ids=["tube", "spring", "ellipses", "hexagon to circle", "square", "duct", "flat duct", "slot to circle"])
 def test_a_face_that_only_bends_is_not_twisted(part):
+    """In a duct from a rectangle to a circle the lines on the two halves of a side turn opposite ways (Bez)."""
     assert _twisted_faces(b3d, part()) == []
 
 

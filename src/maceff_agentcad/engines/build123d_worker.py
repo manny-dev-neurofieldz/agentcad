@@ -323,7 +323,9 @@ def _twisted_faces(b3d, shape, lines: int = 5, steps: int = 12, max_turn_deg: fl
     That is a twisted loft: its sections rotated against each other, and it renders crumpled even though the B-rep is
     valid. Only the turn about the line itself counts. Across a line a round section bends as well, so a swept tube
     turns all the way round without a twist; and a line that winds, as along a spring, says nothing of the kind. The
-    turn is added up over the whole line, for a long loft twists a little at each step."""
+    turn is added up over the whole line, for a long loft twists a little at each step, and averaged with its sign over
+    the lines side by side: where a flat side becomes round, as in a duct from a rectangle to a circle, its two halves
+    turn opposite ways and the side as a whole does not."""
     import numpy as np
 
     found = []
@@ -338,16 +340,19 @@ def _twisted_faces(b3d, shape, lines: int = 5, steps: int = 12, max_turn_deg: fl
             continue
         worst = 0.0
         try:
-            for uv in [[(a, c) for a in along] for c in across] + [[(c, a) for a in along] for c in across]:
-                points = np.array([tuple(f.position_at(u, v)) for u, v in uv])
-                step = np.diff(points, axis=0)
-                length = np.linalg.norm(step, axis=1)
-                if length.min() < 1e-9 or np.linalg.norm(points[-1] - points[0]) < 0.9 * length.sum():
-                    continue
-                normals = np.array([tuple(f.normal_at(u, v)) for u, v in uv])
-                a, b = normals[:-1], normals[1:]
-                about = np.einsum("ij,ij->i", np.cross(a, b), step / length[:, None])
-                worst = max(worst, abs(math.degrees(np.arctan2(about, np.einsum("ij,ij->i", a, b)).sum())))
+            for family in ([[(a, c) for a in along] for c in across], [[(c, a) for a in along] for c in across]):
+                turns = []
+                for uv in family:
+                    points = np.array([tuple(f.position_at(u, v)) for u, v in uv])
+                    step = np.diff(points, axis=0)
+                    length = np.linalg.norm(step, axis=1)
+                    if length.min() < 1e-9 or np.linalg.norm(points[-1] - points[0]) < 0.9 * length.sum():
+                        continue
+                    normals = np.array([tuple(f.normal_at(u, v)) for u, v in uv])
+                    a, b = normals[:-1], normals[1:]
+                    about = np.einsum("ij,ij->i", np.cross(a, b), step / length[:, None])
+                    turns.append(math.degrees(np.arctan2(about, np.einsum("ij,ij->i", a, b)).sum()))
+                worst = max(worst, abs(sum(turns) / len(turns))) if turns else worst
         except Exception:  # a surface that refuses evaluation is not twisted, it is unmeasured
             continue
         if worst > max_turn_deg:
