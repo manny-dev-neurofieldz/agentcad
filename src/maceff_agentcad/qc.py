@@ -421,11 +421,13 @@ LEAST_OVERHANG = 0.01
 ANGLE_TOL = 0.1
 
 
-def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None) -> List[Dict[str, Any]]:
+def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None,
+                     opened: Sequence[Mapping[str, Any]] = ()) -> List[Dict[str, Any]]:
     """Regions of faces turned down further than ``limit_deg`` from vertical (the face on the bed,
     and any face ``exclude`` marks, excepted), joined where they share a vertex: area, worst angle
     and where (the centre of the area). The crown of a sideways hole, an arch or a dome is one region, though
-    an excluded ceiling at its top parts its flanks, and says how far across it is, the ceiling with it."""
+    an excluded ceiling at its top parts its flanks, and says how far across it is, the ceiling with it. A region with one of
+    the ``opened`` ceilings (``measure_bridges``) carries its longest cut strand."""
     import numpy as np
     from maceff_agentcad.rays import MeshTarget
     tri = mesh.tri
@@ -456,10 +458,12 @@ def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=N
         c = tri[idx].reshape(-1, 3)
         # the centre of the area: a mean of the corners goes where the mesh is finest
         at = np.average(tri[idx].mean(axis=1), axis=0, weights=area2[idx])
+        hangs = [o["hangs_mm"] for o in opened if np.isin(o["faces"], idx).any()]
         regions.append({"area_mm2": float(area2[idx].sum() / 2.0), "worst_deg": float(angle[idx].max()),
                         "at": [float(v) for v in at], "min": [float(v) for v in c.min(axis=0)],
                         "max": [float(v) for v in c.max(axis=0)], "faces": int(len(idx)),
-                        **({"across_mm": float(across)} if across is not None else {})})
+                        **({"across_mm": float(across)} if across is not None else {}),
+                        **({"hangs_mm": float(max(hangs))} if hangs else {})})
     return sorted(regions, key=lambda r: -r["area_mm2"])
 
 
@@ -624,12 +628,52 @@ def _crown_across(mesh, target, T) -> Optional[float]:
     return min(found) if found else None
 
 
+#: A ceiling is no bridge when more than this part of it lies on strands that an opening cuts.
+OPEN_SHARE = 0.25
+
+
+def _cut_strands(T2, c, axis, supported, lines: int = 41) -> Tuple[float, float]:
+    """Strands laid along ``axis`` over a ceiling (triangles, their x and y): the part of its area on strands that
+    an opening cuts, and the longest piece that so hangs at one end. A gap where ``supported(point)`` says there
+    is material below, a pillar, cuts nothing."""
+    import numpy as np
+    across = np.array([-axis[1], axis[0]])
+    u, v = (T2 - c) @ axis, (T2 - c) @ across
+    lo, hi = float(v.min()), float(v.max())
+    total = cut = longest = 0.0
+    for at in lo + (np.arange(lines) + 0.5) / lines * (hi - lo):
+        spans = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            crosses = (v[:, a] > at) != (v[:, b] > at)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                spans.append(np.where(crosses, u[:, a] + (at - v[:, a]) * (u[:, b] - u[:, a]) / (v[:, b] - v[:, a]), np.nan))
+        spans = np.array(spans)
+        spans = spans[:, ~np.isnan(spans).all(axis=0)]
+        if not spans.size:
+            continue
+        pieces: List[List[float]] = []
+        for start, end in sorted(zip(np.nanmin(spans, axis=0), np.nanmax(spans, axis=0))):
+            if pieces and start <= pieces[-1][1] + 1e-3:
+                pieces[-1][1] = max(pieces[-1][1], end)
+            else:
+                pieces.append([start, end])
+        lengths = [end - start for start, end in pieces]
+        total += sum(lengths)
+        open_after = [not supported(c + (a[1] + b[0]) / 2.0 * axis + at * across) for a, b in zip(pieces, pieces[1:])]
+        for i, length in enumerate(lengths):
+            if (i > 0 and open_after[i - 1]) or (i < len(open_after) and open_after[i]):
+                cut, longest = cut + length, max(longest, length)
+    return (cut / total if total else 0.0), longest
+
+
 def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
     """Ceilings (faces within ``CEILING_DEG`` of looking straight down, the bed excepted), joined
     where they share a vertex. Along each principal axis of a ceiling's footprint, material just
     beyond both ends means the ceiling is held there: a ceiling held along an axis is a bridge whose
     span is its extent along that axis (the shorter, when held along both, as a roof held all round).
-    A ceiling held at one end or none is a cantilever or a floating roof and stays an overhang.
+    A ceiling held at one end or none is a cantilever or a floating roof and stays an overhang, and so does one
+    with an opening that cuts more than ``OPEN_SHARE`` of its strands along every axis it is held on (the ring
+    round a screw's hole at the bottom of its pocket): ``open`` gives its faces and its longest cut strand.
     Returns the bridges and the mask of the faces they cover."""
     import numpy as np
     from maceff_agentcad.rays import MeshTarget
@@ -639,7 +683,8 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
     mask = np.zeros(len(tri), dtype=bool)
     bridges: List[Dict[str, Any]] = []
     if not len(flagged):
-        return {"bridges": bridges, "mask": mask}
+        return {"bridges": bridges, "mask": mask, "open": []}
+    opened: List[Dict[str, Any]] = []
     points, rows = mesh.welded()
     labels = _clusters_by_vertex(rows[flagged], len(points))
     target = MeshTarget(mesh)
@@ -675,6 +720,13 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
                 held.append((float(s.max() - s.min()), axis))
         if not held:
             continue
+        cuts = [_cut_strands(tri[idx][:, :, :2], c, axis,
+                             lambda p: _inside(target, mesh, float(p[0]), float(p[1]), z - step)) for _, axis in held]
+        whole = [h for h, (share, _) in zip(held, cuts) if share <= OPEN_SHARE]
+        if not whole:
+            opened.append({"faces": idx, "hangs_mm": min(longest for _, longest in cuts)})
+            continue
+        held = whole
         span, axis = min(held, key=lambda h: h[0])
         across = X @ np.array([-axis[1], axis[0]])
         mask[idx] = True
@@ -682,7 +734,7 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
                         "direction": [float(axis[0]), float(axis[1])], "at": [float(c[0]), float(c[1]), z],
                         "area_mm2": float(area2[idx].sum() / 2.0), "faces": int(len(idx)), "uncertainty_mm": step})
     bridges.sort(key=lambda b: -b["span_mm"])
-    return {"bridges": bridges, "mask": mask}
+    return {"bridges": bridges, "mask": mask, "open": opened}
 
 
 # --- floors: thin across the layers ---------------------------------------------------------------
@@ -1046,6 +1098,10 @@ def check_overhang(regions: List[Dict[str, Any]], lim, qs: QCSettings, ann: Opti
             held = f"; it is a crown {r['across_mm']:.1f} mm across, held on both sides"
             fix = ("a small crown may print with a slight droop: drill it out, or draw the hole as a teardrop; "
                    "for a large one re-pose the part or plan supports there")
+        elif r.get("hangs_mm") is not None:
+            held = f"; it is a ceiling with an opening in it, and strands up to {r['hangs_mm']:.1f} mm long end there in the air"
+            fix = ("close the opening with a single layer to cut out after printing, let the ceiling rise to it in steps, or "
+                   "turn the pocket up")
         out.append((Finding(
             "overhang", severity, f"{r['area_mm2']:.0f} mm2 at up to {r['worst_deg']:.0f} deg from vertical",
             f"faces at most {value:g} deg from vertical", "a face turned further down prints in air unless it is "
@@ -1226,18 +1282,18 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             pairs += check_floors(floors, lim, qs, ann, pose, tol, rules, noise)
         elif not unreadable:
             not_measured.setdefault("min_wall", "no wall limit for this process")
-        exclude = None
+        exclude, opened = None, []
         supports = bool((getattr(cfg, "print_intent", None) or {}).get("supports", False))
         if "max_bridge_mm" in lim or any("max_bridge_mm" in f.get("limits", {}) for f in ann.features):
             bridged = measure_bridges(part, layer)
-            exclude = bridged["mask"]
+            exclude, opened = bridged["mask"], bridged["open"]
             found, sampled["bridges"] = check_bridges(bridged["bridges"], lim, qs, ann, pose, tol, supports)
             pairs += found
         angles = ([lim["max_overhang_deg"][0]] if "max_overhang_deg" in lim else []) + \
             [f["limits"]["max_overhang_deg"] for f in ann.features if "max_overhang_deg" in f.get("limits", {})]
         if angles:
             steepest = min(angles)
-            pairs += check_overhang(measure_overhang(part, steepest, layer, exclude), lim, qs, ann, pose, tol)
+            pairs += check_overhang(measure_overhang(part, steepest, layer, exclude, opened), lim, qs, ann, pose, tol)
             if "starts_in_air" not in not_measured:
                 found, sampled["air_starts"] = check_air_starts(measure_air_starts(part, layer), qs, ann, pose, tol, supports)
                 pairs += found

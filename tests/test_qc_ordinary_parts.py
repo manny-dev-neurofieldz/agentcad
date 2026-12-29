@@ -197,3 +197,53 @@ def test_a_width_at_its_limit_is_not_under_it(tmp_path):
     assert not _said(tmp_path, block(0.8998, 20, 10), "min_wall")[0]
     [found], _ = _said(tmp_path, block(0.88, 20, 10), "min_wall")
     assert "0.880 mm" in found["sentence"]
+
+
+# --- ceilings with an opening ------------------------------------------------------------------------------------
+
+def pocket(across, hole, plate=30, deep=4, square=False):
+    """A plate 10 mm thick, the pocket for a screw's head in its underside and the screw's hole through it."""
+    b = _b3d()
+    up = (b.Align.CENTER, b.Align.CENTER, b.Align.MIN)
+    head = b.Box(across, across, deep, align=up) if square else b.Cylinder(across / 2, deep, align=up)
+    part = block(plate, plate, 10) - head
+    return part - b.Cylinder(hole / 2, 40) if hole else part
+
+
+@needs_build123d
+@pytest.mark.parametrize("square", [False, True])
+@pytest.mark.parametrize("across, hole", [(6.5, 3.4), (9, 4.5), (20, 8)])
+def test_the_ring_round_a_screws_hole_is_no_bridge(tmp_path, across, hole, square):
+    part = pocket(across, hole, square=square)
+    [found], rep = _said(tmp_path, part, "max_overhang")
+    assert rep["sampled"]["bridges"] == [] and "an opening in it" in found["sentence"]
+    long = float(found["sentence"].split("strands up to ")[1].split(" mm")[0])
+    # the longest is the one that just meets the hole at its side
+    longest = across / 2 if square else math.sqrt(across ** 2 - hole ** 2) / 2
+    assert 0.55 * longest <= long <= longest + 0.1
+
+
+@needs_build123d
+def test_what_is_still_a_bridge(tmp_path):
+    b = _b3d()
+    closed = pocket(9, 0)
+    vent = block(50, 20, 10) - block(40, 10, 4) - b.Cylinder(1.5, 40)           # one small hole in a wide roof
+    pillar = pocket(20, 0) + b.Pos(0, 0, 2.5) * b.Cylinder(3, 5)
+    for name, part in (("closed", closed), ("vent", vent), ("pillar", pillar)):
+        found, rep = _said(tmp_path, part, "max_overhang")
+        assert not found and len(rep["sampled"]["bridges"]) == 1, name
+
+
+@needs_build123d
+def test_a_pose_says_how_many_pieces_start_in_the_air(tmp_path):
+    from maceff_agentcad import meshprobe, poses, printers
+    lid = block(30, 30, 2)
+    for x, y in ((-8, -8), (8, -8), (0, 8)):
+        lid += block(4, 4, 6, (x, y, 2))
+    mesh = meshprobe.load_mesh(_mesh(tmp_path, lid))
+    mk4 = printers.get("mk4")
+    rows = poses.compare(mesh, [poses.parse_up("z"), poses.parse_up("-z")], mk4, qc.limits(mk4, qc.QCSettings()))
+    assert [r["air_starts"] for r in rows] == [0, 0]                 # turned over it stands on its three posts
+    lid += block(4, 4, 9, (0, 0, 2))
+    rows = poses.compare(meshprobe.load_mesh(_mesh(tmp_path, lid)), [poses.parse_up("-z")], mk4, qc.limits(mk4, qc.QCSettings()))
+    assert rows[0]["air_starts"] == 3
