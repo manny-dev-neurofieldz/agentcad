@@ -36,20 +36,31 @@ def _support_need(stl, pose, part_qs, printer):
     return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
 
 
-def _air_starts(stl, pose, part_qs):
-    """How high above the bed pieces of a part start in the air, in the pose it is placed in (qc.measure_air_starts),
-    the lowest first; none when the part has the rule off or the mesh cannot be read."""
+def _air_starts(stl, pose, part_qs, ann, first_layer):
+    """Where pieces of a part start in the air in the pose it is placed in (qc.measure_air_starts), the lowest first:
+    (height above the bed, whether the part itself lies under it). A start that QC doesn't report, for the rule is off
+    or the program accepts it, is left out; none when the mesh cannot be read."""
     from maceff_agentcad import qc as qcmod
+    from maceff_agentcad import rays
     mesh = qcmod.load_mesh(stl)
-    if part_qs.severity.get("starts_in_air") == "off" or mesh is None:
+    if mesh is None or part_qs.severity.get("starts_in_air") == "off":
         return []
-    part = qcmod.posed(mesh, pose)
-    return sorted(float(s["at"][2] - part.lo[2]) for s in qcmod.measure_air_starts(part))
+    part, tol = qcmod.posed(mesh, pose), 0.05
+    bed, found = float(part.lo[2]), []
+    for start in qcmod.measure_air_starts(part, first_layer):
+        reported, _ = qcmod.check_air_starts([start], part_qs, ann, pose, tol, False, bed)
+        if not qcmod._apply_suppressions(reported, ann, tol)[0]:
+            continue
+        x, y, z = (float(v) for v in start["at"])
+        down = rays.ray_intervals(rays.MeshTarget(part), (x, y, z - 0.01), (0, 0, -1), z - 0.01 - bed)
+        found.append((z - bed, down["material"] > 0.01))
+    return sorted(found)
 
 
 def _say_print(made, air):
     """What a person asks first of a sliced file: how long it prints and what filament it takes. And what no one would
-    want to find on the bed: supports are off, and a piece starts in the air (``air``: a part's name and the heights)."""
+    want to find on the bed: a piece that starts in the air (``air``: a part's name and its _air_starts) where the
+    settings lay no support."""
     from maceff_agentcad.gcode import sliced
     try:
         settings, stated = sliced.settings_and_statistics(made)
@@ -58,12 +69,24 @@ def _say_print(made, air):
     said = sliced.print_words(stated)
     if said:
         print(f"  the slicer reckons {said}")
-    if settings.get("support_material", "").strip() != "0":
+    on = {key: settings.get(f"support_material{key}", "").strip() for key in ("", "_auto", "_buildplate_only")}
+    over_part = False
+    if on[""] == "0":
+        why, fix = "supports are off", "supports = true in [print], "
+    elif on["_auto"] == "0":
+        why, fix = "supports are only where they are painted", "support_material_auto = 1, "
+    elif on["_buildplate_only"] == "1":
+        why, fix, over_part = "supports stand on the build plate only", "support_material_buildplate_only = 0, ", True
+    else:
         return
     for name, starts in air:
-        more = f" and {len(starts) - 1} more" if len(starts) > 1 else ""
-        print(f"  warning: supports are off, and {name} has {len(starts)} piece{'s' * (len(starts) > 1)} starting in the "
-              f"air: z {starts[0]:.2f} above the bed{more}. Fix: supports = true in [print], another pose, or a slope under it")
+        heights = [z for z, above in starts if above or not over_part]
+        if not heights:
+            continue
+        more = f" and {len(heights) - 1} more" if len(heights) > 1 else ""
+        print(f"  warning: {why}, and {name} has {len(heights)} piece{'s' * (len(heights) > 1)} starting in the air"
+              f"{' over the part itself' if over_part else ''}: z {heights[0]:.2f} above the bed{more}. Fix: {fix}another "
+              f"pose, or a slope under it")
 
 
 def _filament_preset(base_config, target):
@@ -289,6 +312,7 @@ def _cmd_stage(args):
     qc_printer = qcmod.printer_for(cfg, qs)
     options = {"base_config": Path(base_config)} if base_config else {}
     folders = [] if record else cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
+    declared = {}                                   # what each part's program declared for QC: its pose, what it accepts
     incomplete = []                                 # what an export's engine found missing from the mesh it wrote
     finalized = list(items)                         # the parts first: "finalize it first" before any target setting
     for folder, part_cfg in folders:
@@ -301,6 +325,7 @@ def _cmd_stage(args):
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
         finalized.append((session.name, stl, part_cfg))
+        declared[session.name] = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
         incomplete += [f"{session.name}: {text}" for text in
                        qcmod.lost_from_mesh(it.metadata, qcmod.settings(part_cfg) or qs)]
     try:
@@ -323,10 +348,12 @@ def _cmd_stage(args):
                            f"file; nothing was staged")
         if not len(V):
             return _refuse(f"{part_name}: {stl} holds no triangles; nothing was staged")
-        T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
+        ann = declared.get(part_name) or qcmod.Annotated()
+        # as QC judged it: the pose the program states comes before the one in the project's file
+        pose = next((p for p in (ann.pose, part_qc.pose, qs.pose) if p is not None), None)
+        T, extent = bed_transform(V, pose, centre)
         copies = args.copies if args.copies is not None else int(part_cfg.quantity or 1)
         placed.append((part_name, stl, T, (float(extent[0]), float(extent[1]), copies)))
-        pose = part_qc.pose if part_qc.pose is not None else qs.pose
         from maceff_agentcad import stagecheck
         if part_cfg.engine in stagecheck.GRID_ENGINES:
             grid_parts.setdefault(part_cfg.engine, []).append(part_name)
@@ -336,7 +363,7 @@ def _cmd_stage(args):
         if need is not None:
             needs.append((part_name, need))
         if args.slice and part_cfg.engine not in stagecheck.GRID_ENGINES:
-            starts = _air_starts(stl, pose, part_qc)
+            starts = _air_starts(stl, pose, part_qc, ann, float(getattr(getattr(cfg, "print", None), "layer_height", 0.2) or 0.2))
             air += [(part_name, starts)] if starts else []
     parts = [targets.JobPart(part_name, stl, copies=size[2], transform=T) for part_name, stl, T, size in placed]
     native = targets.native_tables(cfg, target.name)
