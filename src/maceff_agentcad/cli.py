@@ -343,27 +343,31 @@ def cmd_config_show(args):
         print("No maceff-agentcad.toml found in current directory or parents.")
 
 
+def _project_path(project_arg):
+    """Where a project named on the command line is: under the designs folder, at that path, or a part subproject of
+    any design there. A path that doesn't exist when there is none."""
+    from maceff_agentcad.config import default_designs_dir, find_project
+
+    designs = default_designs_dir()
+    for path in (designs / project_arg, Path(project_arg)):
+        if path.exists():
+            return path
+    for parent in sorted(designs.iterdir()) if designs.exists() else []:
+        parent_cfg = find_project(parent) if parent.is_dir() else None
+        for folder, _ in (parent_cfg.part_projects() if parent_cfg else []):
+            if folder.name == project_arg:
+                return folder
+    return designs / project_arg
+
+
 def _resolve_project(project_arg):
     """Resolve project name/path -> (ProjectConfig, project_dir, project_name).
 
     Returns (cfg, project_dir, project_name). Exits if project not found.
     """
-    from maceff_agentcad.config import default_designs_dir, find_project
+    from maceff_agentcad.config import find_project
 
-    designs = default_designs_dir()
-    project_path = designs / project_arg
-    if not project_path.exists():
-        project_path = Path(project_arg)
-    if not project_path.exists():
-        # a part subproject named on its own: look under every parent's parts
-        for parent in sorted(designs.iterdir()) if designs.exists() else []:
-            parent_cfg = find_project(parent) if parent.is_dir() else None
-            for folder, _ in (parent_cfg.part_projects() if parent_cfg else []):
-                if folder.name == project_arg:
-                    project_path = folder
-                    break
-            if project_path.exists():
-                break
+    project_path = _project_path(project_arg)
     if not project_path.exists():
         print(f"Error: project not found: {project_arg}", file=sys.stderr)
         sys.exit(1)

@@ -184,3 +184,44 @@ def test_a_folder_with_a_project_file_is_a_project_even_beside_a_job_record(job)
     (job / "maceff-agentcad.toml").write_text('[project]\nname = "clips"\n')
     assert _job_file(str(job)) is None and _job_file(str(job / "maceff-agentcad.toml")) is None
     assert _job_file(str(job / "job.toml")) == job / "job.toml" and _job_file("nowhere") is None
+
+
+@pytest.mark.parametrize("program, in_file, item, says", [
+    ("print_pose(up=(1, 0, 0))", "", "", "pose = { up = [1.0, 0.0, 0.0] } in its [[item]]"),
+    ("print_pose(up=(0, 1, 0), spin_deg=30)", "", "", "pose = { up = [0.0, 1.0, 0.0], spin_deg = 30.0 } in its [[item]]"),
+    ("print_pose(matrix=((0, 0, -1), (0, 1, 0), (1, 0, 0)))", "", "",
+     "pose = { matrix = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]] } in its [[item]]"),
+    ("", "pose = { up = [0, 1, 0] }", "", "[qc] pose of bar); it is placed as modelled"),
+    ("", "", "", None),
+    ("print_pose(up=(0, 0, 1))", "", "", None),
+    ("print_pose(up=(1, 0, 0))", "", "pose = { up = [1, 0, 0] }", None),
+    ("print_pose(up=(1, 0, 0))", "", "turned", None),
+])
+def test_an_unturned_export_of_a_part_judged_in_a_pose_is_warned_of(tmp_path, monkeypatch, capsys, program, in_file, item, says):
+    """A job's item without a pose lay as modelled and nothing said so, though QC had judged the part in another pose."""
+    from maceff_agentcad import cli
+    from maceff_agentcad.engines import get_engine, list_engines
+    if "build123d" not in list_engines() or not get_engine("build123d").available():
+        pytest.skip("build123d backend not available")
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    proj, folder = tmp_path / "bar", tmp_path / "2026-03-01_bars"
+    proj.mkdir(), folder.mkdir()
+    (proj / "maceff-agentcad.toml").write_text(
+        f'[project]\nname = "bar"\nengine = "build123d"\n[output]\nbase_dir = "{tmp_path}"\nsub_dir = "."\n'
+        f'default_views = ["iso"]\nimage_size = 64\n[qc]\nprinter = "mk4"\n{in_file}\n')
+    (proj / "bar.py").write_text("from build123d import *\nfrom maceff_agentcad.annotate import print_pose\n"
+                                 f"{program}\nresult = Box(10, 20, 40)\n")
+    for argv in (["session", "start", "bar"], ["session", "iterate", "bar", str(proj / "bar.py")], ["session", "finalize", "bar"]):
+        cli.main(argv)
+    data = (proj / "exports" / "bar_v1.stl").read_bytes()
+    if item == "turned":                                          # a mesh of the job's own: it may lie as it should
+        _write_box_stl(folder / "bar.stl", (0, 0, 0), (40, 20, 10))
+        item = ""
+    else:
+        (folder / "bar.stl").write_bytes(data)
+    (folder / "job.toml").write_text(f'[qc]\nprinter = "mk4"\n[[item]]\npart = "bar"\nstl = "bar.stl"\n{item}\n')
+    capsys.readouterr()
+    rc, out, err = run_cli(capsys, "stage", folder, "--target", "generic", "-o", tmp_path / "out")
+    assert rc == 0, err
+    assert ("warning: [[item]] 1: bar.stl is bar_v1.stl as it was modelled" in out) is bool(says)
+    assert not says or says in out

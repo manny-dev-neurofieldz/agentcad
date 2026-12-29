@@ -77,7 +77,7 @@ It prints which printer placed the parts and where its bed came from, the files 
 
 `maceff_agentcad stage JOB --target NAME`, where JOB is a print job's `job.toml` or the folder that holds it (and no `maceff-agentcad.toml`), stages what the record lists, from the files kept beside it, with no project at hand. What it reads:
 
-- each `[[item]]`: `stl` (required here, relative to the record), `quantity` (default 1) and `pose` (the form of `[qc] pose`); an item without a pose takes the job's `[qc] pose`, else it lies as its mesh does;
+- each `[[item]]`: `stl` (required here, relative to the record), `quantity` (default 1) and `pose` (the form of `[qc] pose`); an item without a pose takes the job's `[qc] pose`, else it lies as its mesh does. Where that mesh is byte for byte an export of the part's own project, which QC judged in another pose, a warning names the pose to write into the item; the mesh is never turned unasked, for a record is staged as it was written;
 - `[print]`, `[slice.<target>]`, `[qc]` and `[printers.<name>]`, as in a project (sections 1 and 2);
 - `[stage] base_config`: the configuration the job was staged with, a file relative to the record. `--base-config` comes before it, as `--copies` comes before every quantity.
 
