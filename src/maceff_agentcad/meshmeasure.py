@@ -43,19 +43,31 @@ def _looks_binary(data: bytes) -> bool:
     return len(data) == 84 + 50 * count
 
 
-def _cavities(V, tri, F, label, count: int) -> int:
+def _cavities(V, tri, label, count: int) -> int:
     """How many of the connected surfaces are walls of a hollow: wound the other way round than the mesh as a whole,
     and inside the box of a surface that isn't."""
     import numpy as np
-    of = label[tri[:, 0]]
-    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
-    volume = np.bincount(of, np.einsum("ij,ij->i", a, np.cross(b, c)), minlength=count)
-    corners = np.stack([a, b, c], axis=1)
+    of, corners = label[tri[:, 0]], V[tri]
+    volume = np.bincount(of, np.einsum("ij,ij->i", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])), minlength=count)
     lo, hi = np.full((count, 3), np.inf), np.full((count, 3), -np.inf)
     np.minimum.at(lo, of, corners.min(axis=1))
     np.maximum.at(hi, of, corners.max(axis=1))
     inner = volume * np.sign(volume.sum()) < 0
     return sum(bool(np.any(~inner & np.all(lo <= lo[k], axis=1) & np.all(hi >= hi[k], axis=1))) for k in np.nonzero(inner)[0])
+
+
+def count_bodies(V, tri) -> int:
+    """The bodies of a mesh: its connected surfaces, less those that are walls of a hollow. ``tri`` holds the
+    three vertex numbers of each triangle, a corner that triangles share having one number."""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    used, tri = np.unique(tri, return_inverse=True)     # a vertex no triangle uses is no body
+    V, tri = V[used], tri.reshape(-1, 3)
+    rows, cols = np.concatenate([tri[:, 0], tri[:, 1]]), np.concatenate([tri[:, 1], tri[:, 2]])
+    graph = coo_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(len(V), len(V)))
+    count, label = connected_components(graph, directed=False)
+    return int(count) - _cavities(V, tri, label, count)
 
 
 def measure_stl(path: Path) -> Dict[str, Any]:
@@ -83,22 +95,12 @@ def measure_stl(path: Path) -> Dict[str, Any]:
     md["volume"] = float(abs(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0)
 
     try:
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
         # Merge coincident vertices (STL repeats them per triangle) by
-        # quantising to a fraction of the bounding box, then count the
-        # connected components of the triangle-vertex graph.
+        # quantising to a fraction of the bounding box, then count.
         scale = max(float((hi - lo).max()), 1e-9) * 1e-7
         keys = np.round(V / scale).astype(np.int64)
-        _, inv = np.unique(keys, axis=0, return_inverse=True)
-        inv = inv.reshape(-1)
-        tri = inv.reshape(-1, 3)
-        rows = np.concatenate([tri[:, 0], tri[:, 1], tri[:, 2]])
-        cols = np.concatenate([tri[:, 1], tri[:, 2], tri[:, 0]])
-        n = int(inv.max()) + 1
-        graph = coo_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n, n))
-        count, label = connected_components(graph, directed=False)
-        md["counts"] = {"solids": int(count) - _cavities(V, tri, F, label, count)}
+        _, first, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
+        md["counts"] = {"solids": count_bodies(V[first], inv.reshape(-1, 3))}
     except ImportError as e:
         md["counts_error"] = f"scipy unavailable for connectivity: {e}"
     except (ValueError, MemoryError) as e:

@@ -41,7 +41,7 @@ and which export formats it supports.
 - Every build runs in a subprocess with a configurable timeout, so an
   oversize grid or an out-of-memory kill is an error result, not a stuck CLI
 - Measured facts (grid resolution, voxel size, bounding box, occupied cells,
-  volume, solid count by connectivity) travel back in `RenderResult.metadata`
+  volume, solid count of the mesh, pieces on the grid) travel back in `RenderResult.metadata`
   / `ExportResult.metadata`
 - Install the backend with `pip install -e ".[voxelcad]"` (from the VoxelCAD
   repository; it is not on PyPI)

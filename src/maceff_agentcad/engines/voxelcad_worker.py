@@ -236,12 +236,11 @@ def _measure(model, voxel: float, spec: Dict[str, Any]) -> Dict[str, Any]:
 
     try:
         from scipy import ndimage
-        _, count = ndimage.label(vol)
-        md["counts"] = {"solids": int(count)}
+        md["voxel_pieces"] = int(ndimage.label(vol)[1])
     except ImportError as e:
-        md["counts_error"] = f"scipy unavailable for connectivity: {e}"
+        md["voxel_pieces_error"] = f"scipy unavailable for connectivity: {e}"
     except (TypeError, ValueError) as e:
-        md["counts_error"] = _last_line(e)
+        md["voxel_pieces_error"] = _last_line(e)
     return md
 
 
@@ -259,6 +258,11 @@ def _render(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     t0 = time.time()
     mesh = model.render_surface_mesh(**_surface_kwargs(job, model))
     out["metadata"]["surface"] = _surface_record(job, model, triangles=int(mesh.n_cells), seconds=round(time.time() - t0, 3))
+    from maceff_agentcad.meshmeasure import count_bodies
+    try:                # the bodies of the mesh: what the file holds and a printer builds, not the voxels' pieces
+        out["metadata"]["counts"] = {"solids": count_bodies(mesh.points.astype(float), mesh.faces.reshape(-1, 4)[:, 1:])}
+    except (ImportError, TypeError, ValueError, MemoryError) as e:
+        out["metadata"]["counts_error"] = _last_line(e)
     xmin, xmax, ymin, ymax, zmin, zmax = mesh.bounds
     center = ((xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2)
     radius = max(0.5 * math.sqrt((xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2), 1e-9)
@@ -364,6 +368,12 @@ def _export(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["output_path"] = path
         out["facet_count"] = _stl_facets(path)
         out["metadata"]["surface"] = _surface_record(job, model, triangles=out["facet_count"], seconds=round(time.time() - t0, 3))
+        from maceff_agentcad.meshmeasure import measure_stl
+        stl = measure_stl(path)
+        if "counts" in stl:
+            out["metadata"]["counts"] = stl["counts"]
+        else:
+            out["metadata"]["counts_error"] = stl.get("counts_error") or stl.get("mesh_error") or "the STL was not counted"
         # a VoxelCAD that has the warning compares every mesh it exports with the voxels
         out["metadata"]["mesh_checked"] = hasattr(sys.modules.get("voxelcad"), "ThinWallWarning")
     else:

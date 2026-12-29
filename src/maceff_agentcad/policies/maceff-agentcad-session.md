@@ -119,7 +119,7 @@ The tray is the measured report printed by iterate (and by `maceff_agentcad rend
 
 Its warnings each name a defect a render does not show:
 
-- the solid count differs from the expected count (one, unless the engine's `expected_solids` setting says otherwise): parts that should be one body are touching or apart;
+- the solid count differs from the expected count (one, unless the engine's `expected_solids` setting says otherwise): parts that should be one body are touching or apart (for a voxel part this is the count of the mesh; a line `pieces` names the grid's where it differs, `maceff-agentcad-engines`, section 5);
 - short edges, with the shortest length: slivers that break fillets and slicers;
 - the kernel reports the shape invalid;
 - twisted faces: a free-form face whose normal turns sharply along a ruling (a twisted loft);
