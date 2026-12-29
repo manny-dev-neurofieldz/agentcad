@@ -401,12 +401,32 @@ def width_below(point, mesh, axes=None, reach: float = 200.0) -> float:
     return min([widths[-1][1]] + [w for d, w in widths if d >= w / 4])
 
 
-def under_part(points, mesh, axes=None, near: float = 2.0) -> bool:
-    """Whether contact points lie under the part, as they must: nine in ten have it within ``near`` mm above (on plates
-    staged and sliced it was 99.7 % and more). Where they don't, the part was printed somewhere else than its placement
-    says."""
+def under_part(points, mesh, axes=None, near: float = 2.0, beside: float = 0.5) -> bool:
+    """Whether contact points lie under the part, as they must: nine in ten have it within ``near`` mm above, straight
+    up or ``beside`` mm to a side. A support's outer line runs along the part's edge with half of it outside, which under
+    a thin ledge is half of all contacts. Where they don't, the part was printed somewhere else than its placement says."""
     import numpy as np
 
-    z, mesh = _bed_axes(axes)[2], Rays.of(mesh)
-    found = [mesh.first(q - 0.3 * z, q + near * z) is not None for q in (np.asarray(p, float) for p in points)]
+    (x, y, z), mesh = _bed_axes(axes), Rays.of(mesh)
+    aside = [0 * x] + [beside * (math.cos(k * math.pi / 4) * x + math.sin(k * math.pi / 4) * y) for k in range(8)]
+    found = [any(mesh.first(q + a - 0.3 * z, q + a + near * z) is not None for a in aside)
+             for q in (np.asarray(p, float) for p in points)]
     return sum(found) >= 0.9 * len(found)
+
+
+class WaysDown:
+    """``width_below`` for the thousands of strips a dome is touched in: contacts within ``cube`` mm share one width when
+    nothing of the part lies between them, so a screw hole, or a pocket behind a thin wall, never takes its
+    neighbour's."""
+
+    def __init__(self, mesh, axes=None, cube: float = 3.0):
+        self.mesh, self.axes, self.cube = Rays.of(mesh), axes, cube
+        self._known: Dict[Tuple[int, ...], List[Tuple[Tuple[float, ...], float]]] = {}
+
+    def width(self, point) -> float:
+        known = self._known.setdefault(tuple(int(v // self.cube) for v in point), [])
+        for other, wide in known:
+            if self.mesh.first(point, other) is None:
+                return wide
+        known.append((tuple(point), width_below(point, self.mesh, self.axes)))
+        return known[-1][1]

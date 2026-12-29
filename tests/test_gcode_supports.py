@@ -613,3 +613,34 @@ def test_the_toolpath_page_tells_the_same_regions(tmp_path):
     r = _cli("gcode", "view", f, "--placement", p, "-o", tmp_path / "page.html")
     assert r.returncode == 0 and "ledge: its supports don't lie under the part" in r.stderr, r.stdout + r.stderr
     assert kinds() == {"unchecked"}
+
+
+@pytest.mark.parametrize("wide,deep,errors", [(4, 2, 1), (8, 3, 1), (16, 3, 0)])
+def test_a_shallow_screw_hole_is_not_lost_in_the_ceiling_round_it(tmp_path, wide, deep, errors):
+    """Its supports lie within a band's reach of the ceiling's. A recess shallower than a quarter of its width hides nothing."""
+    f, p = _plate(tmp_path, f"Pos(0,0,10)*Box(76,76,20) - Pos(0,0,3.5)*Box(70,70,7) - Pos(0,0,7)*Cylinder({wide / 2},{2 * deep})",
+                  [(-30, -wide / 2 - 0.5, 0), (wide / 2 + 0.5, 30, 0)], z=6.65)
+    body = f"G1 X{-wide / 2 + 0.5} Y0\nG1 X{wide / 2 - 0.5} Y0 E1\n"
+    f.write_text(f.read_text() + _layer(6.65 + deep, UNDER + body) + _layer(7.1 + deep, OVER + body))
+    r = _supports(f, "--placement", p)
+    assert r.returncode == errors and r.stdout.count(f"open only towards the bed, {wide} mm wide") == errors, r.stdout + r.stderr
+    assert "open towards the bed, 70 mm wide" in r.stdout
+
+
+def test_contacts_share_a_width_only_where_nothing_lies_between_them(monkeypatch):
+    """A cup of 40 mm and a pocket of 8, half a millimetre of wall between them."""
+    mesh = _solid("Pos(0,0,10)*Box(70,46,20) - Pos(-12,0,7)*Box(40,40,14) - Pos(12.5,0,7)*Box(8,30,14)")
+    asked = []
+    real = sp.width_below
+    monkeypatch.setattr(sp, "width_below", lambda *a, **k: asked.append(a) or real(*a, **k))
+    down = sp.WaysDown(mesh)
+    assert [round(down.width((x, 0.1, 13.8))) for x in (7.0, 7.8, 8.7, 8.9, 7.5)] == [40, 40, 8, 8, 40]
+    assert len(asked) == 2
+
+
+@pytest.mark.parametrize("program,point", [("Pos(0,0,10)*Box(40,0.6,2) + Pos(0,5,5)*Box(40,9.4,12)", (0, -0.45, 8.8)),
+                                           ("Pos(0,0,20)*Box(60,60,3) + Pos(0,0,10)*Box(8,8,20)", (30.2, 0, 18.3))])
+def test_a_support_line_along_the_edge_of_a_part_lies_under_it(program, point):
+    mesh = _solid(program)
+    assert sp.under_part([point], mesh, axes=_turned(20))
+    assert not sp.under_part([(point[0] + 8, point[1] - 8, point[2])], mesh)
