@@ -152,6 +152,16 @@ def test_a_printer_of_the_record_is_said_to_come_from_it(job):
     assert printers.registry(intent_facts(job / "job.toml")[3])["synth"].source == str(job / "job.toml")
 
 
+def test_eight_copies_that_ran_off_the_bed_from_its_middle_are_laid_in_rows(job, tmp_path, capsys):
+    from maceff_agentcad.targets.generic import read_plate
+    record(job, items='[[item]]\npart = "clip"\nstl = "clip_a.stl"\nquantity = 16\n')
+    rc, out, err = run_cli(capsys, "stage", job, "--target", PRUSA, "-o", tmp_path / "s")
+    assert rc == 0 and "16 instance(s)" in out, err
+    corners = [i["transform"] for i in read_plate(tmp_path / "s" / f"{job.name}.3mf")]
+    assert (min(T[0][3] for T in corners) + max(T[0][3] for T in corners) + 20) / 2 == pytest.approx(100)
+    assert (min(T[1][3] for T in corners) + max(T[1][3] for T in corners) + 10) / 2 == pytest.approx(90)
+
+
 def test_the_command_lines_base_and_copies_come_before_the_records(job, tmp_path, capsys):
     record(job, settings=SETTINGS.replace("base.ini", "as in January").replace('"Synthetic printer"', '"MK4"'))
     other = tf.write_ini(tmp_path / "other.ini", tf.synthetic_config(fill_pattern="gyroid"))

@@ -18,13 +18,13 @@ from typing import Any, Dict, List, Optional, Sequence
 from xml.etree import ElementTree as ET
 
 from maceff_agentcad.targets import Job, OutputTarget, TargetError
+from maceff_agentcad.targets.layout import COPY_GAP_MM
 
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 CONVENTION = ("transform: row-major 4x4 acting on column vectors (p_bed = T p_model), translation in the last "
               "column; a 3MF build item stores it as 12 numbers in the row vector convention (p_bed = p_model M, "
               "M the transpose), translation last")
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)            # every member stamped alike: the same job writes the same bytes
-_GAP_MM = 5.0                                  # between copies laid out along x
 
 
 def to_3mf(T: Sequence[Sequence[float]]) -> str:
@@ -60,20 +60,22 @@ def mesh_of(stl: Path):
 
 
 def instances(job: Job, meshes: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """Every copy of every part with its transform: copies after the first sit along +x, each the
-    part's width as posed (its extent along the bed's x) plus a gap from the last. ``meshes`` maps a
+    """Every copy of every part with its transform: where the part's ``places`` say, else the copies after the
+    first along +x, each the part's width as posed (its extent along the bed's x) plus a gap from the last. ``meshes`` maps a
     part's name to its ``mesh_of`` result when the caller has loaded them already."""
     import numpy as np
     out = []
     for part in job.parts:
         width = 0.0
-        if part.copies > 1:
+        if part.copies > 1 and part.places is None:
             points = (meshes[part.name] if meshes and part.name in meshes else _mesh(part.stl))[0]
             across = points @ np.asarray(part.transform, dtype=float)[0, :3]      # each vertex's bed x, less the offset
             width = float(across.max() - across.min())
         for k in range(max(1, int(part.copies))):
             T = [list(map(float, row)) for row in part.transform]
-            T[0][3] += k * (width + _GAP_MM)
+            dx, dy = part.places[k] if part.places is not None else (k * (width + COPY_GAP_MM), 0.0)
+            T[0][3] += dx
+            T[1][3] += dy
             out.append({"part": part.name, "copy": k + 1, "stl": Path(part.stl).name, "transform": T,
                         "sha256": _sha256(part.stl)})
     return out

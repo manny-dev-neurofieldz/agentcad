@@ -651,12 +651,13 @@ def test_an_assemblys_row_is_laid_edge_to_edge_and_centred_on_the_bed(tmp_path, 
     assert 0.0 <= lid0 and peg1 <= 180.0
 
 
-def test_a_row_deeper_than_the_bed_is_refused_before_anything_is_written(tmp_path, monkeypatch, capsys, base):
-    """150 + 10 + 25 = 185 mm of row on the 180 mm deep bed: refused by its numbers, and no job folder written."""
-    parent = staged_assembly(tmp_path, monkeypatch, capsys, (("lid", "30, 150, 5", 1), ("peg", "8, 25, 20", 1)))
+def test_rows_deeper_than_the_bed_are_refused_before_anything_is_written(tmp_path, monkeypatch, capsys, base):
+    """150 + 10 + 25 = 185 mm of rows on the 180 mm deep bed, and too wide to share one (195 + 10 + 8 mm of 200):
+    refused by its numbers, and no job folder written."""
+    parent = staged_assembly(tmp_path, monkeypatch, capsys, (("lid", "195, 150, 5", 1), ("peg", "8, 25, 20", 1)))
     rc, out, err = run_cli(capsys, "stage", parent, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged")
     assert rc == 2 and out == ""
-    assert "the row of 2 part(s) is 185 mm deep" in err and "deeper than the 180 mm bed of SYNTHPRINTER" in err
+    assert "2 instance(s) of 2 part(s) take rows 185 mm deep in all" in err and "deeper than the 180 mm bed of SYNTHPRINTER" in err
     assert not (tmp_path / "staged").exists()
 
 
@@ -671,8 +672,8 @@ def test_stage_refuses_in_one_line_and_exit_status_2(tmp_path, monkeypatch, caps
     ]
     typo_fixed = (proj / "maceff-agentcad.toml").read_text().replace("perimeterz", "perimeters")
     for fix, argv, said in [(False,) + r for r in refusals] + [
-            (True, ["--target", PRUSA, "--base-config", base, "--copies", "30", "-o", out_dir],
-             "does not fit the bed of SYNTHPRINTER")]:
+            (True, ["--target", PRUSA, "--base-config", base, "--copies", "300", "-o", out_dir],
+             "deeper than the 180 mm bed of SYNTHPRINTER")]:
         if fix:
             (proj / "maceff-agentcad.toml").write_text(typo_fixed)
         rc, out, err = run_cli(capsys, "stage", proj, *argv)
