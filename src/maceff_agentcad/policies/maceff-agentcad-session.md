@@ -122,7 +122,7 @@ For a build123d part the lines headed `changed` say what the change was, face by
 Its warnings each name a defect a render does not show:
 
 - the solid count differs from the expected count (one, unless the engine's `expected_solids` setting says otherwise): parts that should be one body are touching or apart (for a voxel part this is the count of the mesh; a line `pieces` names the grid's where it differs, `maceff-agentcad-engines`, section 5);
-- the through holes differ from the number stated in `expected_through_holes` (nothing is judged until it is set): one ends blind, was missed by its cutter, or was closed by a voxel mesh. A blind hole counts for none, a tube for one, and two holes that cross for three;
+- the through holes differ from the number stated in `expected_through_holes` (nothing is judged until it is set): one ends blind, was missed by its cutter, or was closed by a voxel mesh. A blind hole counts for none, a tube for one, and two holes that cross for three. They are not counted in a part that touches itself along an edge (a round post against a wall): move the post, or let it overlap;
 - short edges, with the shortest length: slivers that break fillets and slicers;
 - the kernel reports the shape invalid;
 - twisted faces: a free-form face whose nearly straight lines turn the same way by more than 60 degrees in the mean (a twisted loft, or a twist that is the design); a swept tube, a coil and a duct from a rectangle to a circle have none;

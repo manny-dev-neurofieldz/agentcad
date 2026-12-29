@@ -301,13 +301,21 @@ def _face_census(b3d, shape) -> Dict[str, int]:
 def _through_holes(shape) -> Optional[int]:
     """The ways through the solids: one for a tube, none for a cup or a hollow ball, three where two drilled holes
     cross. From each shell's Euler number: points less edges plus faces, a face with a hole in it counting one less for
-    each. None for a shell that isn't closed, and for a part with no shell."""
+    each. None for a shell that isn't closed or that touches itself along an edge (a post against a wall), where the
+    number says something else, and for a part with no shell."""
     from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
 
     shells = shape.shells()
     twice = 0
     for shell in shells:
         if not BRep_Tool.IsClosed_s(shell.wrapped):
+            return None
+        sides = TopTools_IndexedDataMapOfShapeListOfShape()
+        TopExp.MapShapesAndAncestors_s(shell.wrapped, TopAbs_EDGE, TopAbs_FACE, sides)
+        if any(sides.FindFromIndex(i).Extent() > 2 for i in range(1, sides.Extent() + 1)):
             return None
         # build123d leaves out edges without length: the pole of a sphere, the tip of a cone
         points, edges, faces, loops = (len(found) for found in (shell.vertices(), shell.edges(), shell.faces(), shell.wires()))

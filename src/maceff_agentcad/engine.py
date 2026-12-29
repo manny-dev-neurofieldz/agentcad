@@ -31,7 +31,8 @@ Defines = Optional[Mapping[str, str]]
 #:   counts                {solids, through_holes, faces, edges, vertices}; solids is the
 #:                         connectivity gate (a part in three pieces renders whole). An engine
 #:                         that makes a mesh counts the bodies of the mesh, and the
-#:                         ways through them (none for a blind hole; left out where the mesh isn't closed)
+#:                         ways through them (none for a blind hole; left out where the surface isn't closed
+#:                         or touches itself along an edge)
 #:   is_valid              kernel validity (B-rep engines)
 #:   face_census           {plane, cylinder, cone, sphere, torus, bspline, other: n}
 #:   short_edges           edges shorter than the ``short_edge_mm`` setting

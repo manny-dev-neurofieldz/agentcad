@@ -77,6 +77,8 @@ SHAPES = {
     "a hollow ball": ("Sphere(5) - Sphere(3)", 0),
     "a ball drilled aslant": ("Sphere(10) - Rot(20, 30, 0) * Cylinder(2, 40)", 1),
     "a cone": ("Cone(5, 0, 8)", 0),
+    "a drilled post that touches two walls": ("Box(20, 20, 10) - Pos(0, 0, 2) * Box(16, 16, 10) + Pos(4, 4, 1) * "
+                                              "(Cylinder(4, 8) - Cylinder(2, 8))", None),
     "a drilled torus": ("Torus(10, 3) - Pos(10, 0, 0) * Cylinder(1, 20)", 2),
     "two bodies": ("Compound([Box(1, 1, 1), Pos(9, 0, 0) * (Cylinder(3, 2) - Cylinder(1, 9))])", 1),
 }
