@@ -44,11 +44,20 @@ def test_a_feature_gets_the_share_of_a_face_that_is_in_its_box(table):
     seal = {"name": "seal", "box": [20, 0, 19.9, 30, 10, 20.1], "limits": {}}
     lens = {"name": "lens", "box": [0, 0, 23.9, 40, 5, 24.1], "limits": {}}
     up, down = _compare(table, ["z", "-z"], [seal, lens])
-    tol = 1.1                                                      # the box is taken 0.05 mm larger all round
-    assert up["features"][0]["overhang_mm2"] == pytest.approx(100, abs=tol) and up["features"][0]["bed_mm2"] == 0
+    assert up["features"][0]["overhang_mm2"] == pytest.approx(100) and up["features"][0]["bed_mm2"] == 0
     assert up["features"][1] == {"name": "lens", "bed_mm2": 0, "overhang_mm2": 0}
     assert down["features"][0]["overhang_mm2"] == 0
-    assert down["features"][1]["bed_mm2"] == pytest.approx(200, abs=2.1)
+    assert down["features"][1]["bed_mm2"] == pytest.approx(200)
+
+
+def test_a_face_that_stands_on_its_edge_is_not_on_the_bed():
+    plate = _boxes((0, 0, 0, 40, 40, 5))
+    face = {"name": "face", "box": [0, 0, 5, 40, 40, 5], "limits": {}}
+    side, flat = _compare(plate, ["x", "-z"], [face])
+    assert side["features"] == [{"name": "face", "bed_mm2": 0, "overhang_mm2": 0}]
+    assert flat["features"][0]["bed_mm2"] == pytest.approx(1600)
+    off = {**face, "box": [0, 0, 5.04, 40, 40, 5.04]}               # a box a little beside its face still has it
+    assert _compare(plate, ["-z"], [off])[0]["features"][0]["bed_mm2"] == pytest.approx(1600)
 
 
 def test_a_features_own_limit_is_its_limit():
@@ -142,6 +151,8 @@ def test_the_command_starts_from_the_programs_pose_and_places_its_features(run):
     assert rows[0]["features"] == [{"name": "seal", "bed_mm2": pytest.approx(400), "overhang_mm2": 0}]
     assert [r["features"][0]["bed_mm2"] for r in rows[1:]] == pytest.approx([0, 0, 0, 0, 0], abs=5)
     assert [r["fits"] for r in rows] == [False, True, True, True, True, False]
+    same = [run("--up", "-y", "--up", "-1,0,0"), run("--up=-y", "--up=-1,0,0")]
+    assert same[0] == same[1] and same[0][0] == 0 and "up -x" in same[0][1] and "up -y" in same[0][1]
     code, out, _ = run("--up", "x")
     assert "230.0 (too large)" in out and "seal: 400 mm2 on the bed, 0 mm2 overhang" in out and "up y" not in out
 

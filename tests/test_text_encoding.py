@@ -179,3 +179,20 @@ def test_every_toml_file_is_read_through_the_one_function():
     readers = {str(p.relative_to(PACKAGE)) for p in PACKAGE.rglob("*.py")
                if "tomllib.load" in p.read_text(encoding="utf-8")}
     assert readers == {"textfile.py", "flex.py", str(Path("hosts", "credentials.py"))}
+
+
+def test_a_project_file_that_may_not_be_read_is_left_out_of_the_list(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad import config
+    for name in ("mine", "theirs"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\n', encoding="utf-8")
+    find = config.find_project
+
+    def refused(folder):                                      # as a file without read permission does; root may read any
+        if folder.name == "theirs":
+            raise PermissionError(13, "Permission denied", str(folder / "maceff-agentcad.toml"))
+        return find(folder)
+    monkeypatch.setattr(config, "find_project", refused)
+    assert [p.name for p in config.list_projects(tmp_path)] == ["mine"]
+    said = capsys.readouterr().err
+    assert "Permission denied" in said and "theirs" in said and "left out" in said

@@ -63,17 +63,21 @@ def _clipped(polygon, axis: int, at: float, sign: float):
 
 def share_in_box(tri, box: Sequence[float], tol: float = 0.0):
     """Per triangle, how much of its area lies in ``box`` (0 to 1): a flat face can be two triangles, far larger
-    than the feature on it, so asking where a triangle's centre is would give the feature all of it or nothing."""
+    than the feature on it, so asking where a triangle's centre is would give the feature all of it or nothing.
+
+    ``tol`` is for a face that lies on a side of the box, and widens the box only across that face. Taken all round
+    it would give a face that stands on its edge a strip of its neighbour."""
     import numpy as np
-    lo, hi = np.asarray(box[:3], dtype=float) - tol, np.asarray(box[3:], dtype=float) + tol
     low, high = tri.min(axis=1), tri.max(axis=1)
+    room = np.where(high - low <= 2 * tol, tol, 0.0)
+    lo, hi = np.asarray(box[:3], dtype=float) - room, np.asarray(box[3:], dtype=float) + room
     share = np.all((low >= lo) & (high <= hi), axis=1).astype(float)
     crossing = np.all((high >= lo) & (low <= hi), axis=1) & (share == 0)
     for i in np.nonzero(crossing)[0]:
         polygon = [tuple(p) for p in tri[i]]
         for axis in range(3):
-            polygon = _clipped(polygon, axis, lo[axis], 1.0)
-            polygon = _clipped(polygon, axis, hi[axis], -1.0)
+            polygon = _clipped(polygon, axis, lo[i, axis], 1.0)
+            polygon = _clipped(polygon, axis, hi[i, axis], -1.0)
         if len(polygon) > 2:
             p = np.asarray(polygon)
             inside = np.linalg.norm(np.cross(p[1:-1] - p[0], p[2:] - p[0]).sum(axis=0))
