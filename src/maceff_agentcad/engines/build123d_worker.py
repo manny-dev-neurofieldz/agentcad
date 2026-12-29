@@ -32,6 +32,7 @@ import struct
 import sys
 import time
 import traceback
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 
@@ -304,18 +305,14 @@ def _through_holes(shape) -> Optional[int]:
     each. None for a shell that isn't closed or that touches itself along an edge (a post against a wall), where the
     number says something else, and for a part with no shell."""
     from OCP.BRep import BRep_Tool
-    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-    from OCP.TopExp import TopExp
-    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
 
     shells = shape.shells()
     twice = 0
     for shell in shells:
         if not BRep_Tool.IsClosed_s(shell.wrapped):
             return None
-        sides = TopTools_IndexedDataMapOfShapeListOfShape()
-        TopExp.MapShapesAndAncestors_s(shell.wrapped, TopAbs_EDGE, TopAbs_FACE, sides)
-        if any(sides.FindFromIndex(i).Extent() > 2 for i in range(1, sides.Extent() + 1)):
+        # counted here, since the kernel's own map of them has another name in OpenCASCADE 8
+        if any(n > 2 for n in Counter(edge for face in shell.faces() for edge in face.edges()).values()):
             return None
         # build123d leaves out edges without length: the pole of a sphere, the tip of a cone
         points, edges, faces, loops = (len(found) for found in (shell.vertices(), shell.edges(), shell.faces(), shell.wires()))
