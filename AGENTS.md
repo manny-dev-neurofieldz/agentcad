@@ -1052,6 +1052,7 @@ Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 
 **1.1 Bridges and Floors**
 - When is a ceiling a bridge, and how is its span measured?
+- What does an opening in a ceiling change, such as a screw's hole in the bottom of its pocket?
 - How is a floor too thin across the layers found?
 
 **1.2 A Mesh That Is Not All of the Part**
