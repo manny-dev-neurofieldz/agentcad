@@ -80,7 +80,7 @@ def _measure(shape) -> Dict[str, Any]:
     the three moments Ixx, Iyy, Izz and the three products Ixy, Ixz, Iyz. The last two see a feature that moves
     without changing any aggregate; the products see a move the moments cannot (two holes moved from one
     diagonal of a plate to the other change only Ixy)."""
-    bb = shape.bounding_box()
+    from maceff_agentcad.extent import part_box
     c = shape.center()
     try:
         m = shape.matrix_of_inertia
@@ -88,7 +88,7 @@ def _measure(shape) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - a shape without mass properties keeps the other measures
         inertia = None
     return {"volume": float(shape.volume), "area": float(shape.area),
-            "bbox_size": [float(bb.size.X), float(bb.size.Y), float(bb.size.Z)], "solids": len(shape.solids()),
+            "bbox_size": part_box(shape)[1], "solids": len(shape.solids()),
             "centroid": [float(c.X), float(c.Y), float(c.Z)], "inertia": inertia}
 
 

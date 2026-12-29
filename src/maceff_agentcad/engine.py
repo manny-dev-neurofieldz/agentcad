@@ -25,7 +25,7 @@ Defines = Optional[Mapping[str, str]]
 #: keys of their own, but the report layer (``maceff_agentcad.report``) reads only
 #: these, so a number an engine wants on the tray goes under one of them.
 #:
-#:   bbox_min, bbox_size   [x, y, z] in model units
+#:   bbox_min, bbox_size   [x, y, z] in model units, of the part itself (``maceff_agentcad.extent`` for build123d)
 #:   volume, area          model units cubed / squared
 #:   center_of_mass        [x, y, z]
 #:   counts                {solids, through_holes, faces, edges, vertices}; solids is the
