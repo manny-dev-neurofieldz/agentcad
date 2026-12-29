@@ -47,6 +47,7 @@ error; suppressions and loosened limits are listed with their reasons.
 """
 
 import math
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -54,6 +55,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from maceff_agentcad import printers
 from maceff_agentcad.engine import warning_text
 from maceff_agentcad.findings import Finding
+from maceff_agentcad.textfile import FileError
 
 #: Rules QC measures, with their default severity.
 RULES = {"build_volume": "error", "min_feature": "error", "min_wall": "warning", "max_overhang": "warning",
@@ -84,26 +86,46 @@ class QCSettings:
         bad = {k: v for k, v in severity.items() if v not in SEVERITIES}
         if bad:
             raise ValueError(f"[qc] severity: each rule is one of {', '.join(SEVERITIES)}, not {bad}")
+        if table.get("pose") and not isinstance(table["pose"], dict):
+            raise ValueError(f"pose is a table, such as {{ up = [1, 0, 0] }}, not {table['pose']!r}")
         return cls(gate=bool(table.get("gate", False)), printer=table.get("printer"),
                    limits={str(k): float(v) for k, v in (table.get("limits") or {}).items()},
                    severity=severity, pose=dict(table["pose"]) if table.get("pose") else None)
 
 
 def settings(cfg) -> Optional[QCSettings]:
-    """The project's QC settings, or None when it declares no ``[qc]`` table."""
+    """The project's QC settings, or None when it declares no ``[qc]`` table. A table that can't be used is a
+    FileError with the name of its file."""
     table = getattr(cfg, "qc", None)
-    return QCSettings.from_table(table) if table is not None else None
+    if table is None:
+        return None
+    try:
+        found = QCSettings.from_table(table)
+        pose_rotation(found.pose)
+        return found
+    except (ValueError, TypeError, AttributeError) as e:
+        where = f"{cfg.source_file}: " if getattr(cfg, "source_file", None) else ""
+        raise FileError(where + (str(e) if str(e).startswith("[qc]") else f"[qc] can't be used: {e}")) from e
 
 
 def settings_with_assembly(cfg) -> Optional[QCSettings]:
     """The settings a part is judged and staged by: its own, with the pose of the assembly it belongs to when it
-    states none; the assembly's when it has no ``[qc]`` at all; None when neither has. A plate of the assembly is
-    laid out by the same rule, so a part is judged in the pose it is printed in."""
-    own, assembly = settings(cfg), cfg.assembly() if hasattr(cfg, "assembly") else None
-    above = settings(assembly) if assembly is not None else None
-    if above is None or (own is not None and (own.pose or not above.pose)):
+    states none; the assembly's when it has no ``[qc]`` at all; None when neither has. The assembly asks its own
+    assembly by the same rule, and so does ``stage`` for a plate, so a part is judged in the pose it is printed in.
+    An assembly whose ``[qc]`` can't be used is passed over with a warning: its mistake is not the part's."""
+    own = settings(cfg)
+    if own is not None and own.pose:
         return own
-    where = f"[qc] pose of the assembly {assembly.name or assembly.project_dir.name}"
+    assembly = cfg.assembly() if hasattr(cfg, "assembly") else None
+    try:
+        above = settings_with_assembly(assembly) if assembly is not None else None
+    except FileError as e:
+        print(f"Warning: {e}; its parts are judged without it", file=sys.stderr)
+        above = None
+    if above is None or (own is not None and not above.pose):
+        return own
+    where = above.pose_from if above.pose_from != QCSettings.pose_from else \
+        f"[qc] pose of the assembly {assembly.name or assembly.project_dir.name}"
     return replace(above, pose_from=where) if own is None else replace(own, pose=above.pose, pose_from=where)
 
 
