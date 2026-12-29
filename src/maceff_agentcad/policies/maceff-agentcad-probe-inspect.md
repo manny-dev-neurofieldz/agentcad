@@ -188,7 +188,7 @@ Every mesh loop, and each plane over all its loops (including any a cap dropped)
 
 Each run is measured six ways: volume, area, bounding-box size, solid count, the centroid, and the inertia tensor about the centroid (unit density: the three moments and the three products), and each side reports its change against the base. The centroid sees a feature moved one way; the moments of inertia see features spread apart or drawn together symmetrically, which leave every other measure as it was; the products see a symmetric move the moments cannot, such as two holes moved from one diagonal of a plate to the other.
 
-Under each side's numbers the faces say what moved, as `maceff_agentcad compare` does (`changed` in the record): `4 x hole d 3.2 -> 3.5 along z, at ...`, `flat side towards +z: z 2 -> 2.4`. At most six lines, round sides that changed alike on one. Read them for what is missing or too much: a wall's knob that leaves the screw posts standing off the wall, a hole's knob that moves an edge.
+Under each side's numbers the faces say what moved, as `maceff_agentcad compare` does (`changed` in the record): `4 x hole d 3.2 -> 3.5 along z, at ...`, `flat side towards +z: z 2 -> 2.4`. At most six lines, round sides that changed alike on one, with the way they moved (`towards +x`: a pattern shifted; `not all one way`: one that spread). Read them for what is missing or too much: a wall's knob that leaves the screw posts standing off the wall, a hole's knob that moves an edge.
 
 A knob is a number: an integer's delta must be a whole number, and a boolean or a string is refused with a message. A run that does not build is recorded with its error, not hidden; a base that does not build stops the sweep.
 
@@ -237,7 +237,7 @@ Which knobs of a program move the part, and where a live knob moves it:
 $ maceff_agentcad probe knobs examples/peg_plate/source/peg_plate.py -D part=plate --knob pitch=2 --knob hole_d=0.5
 knob pitch: base 15, delta 2
 +2 -> 17: volume +0 (+0%), area +0 (+0%), bbox +0 +0 +0, solids +0, inertia +0 -1.508e+04 -1.508e+04
-2 x hole d 5 along z: moved 2 mm, at x -15, y 0; x 15, y 0
+2 x hole d 5 along z: moved 2 mm, not all one way, at x -15, y 0; x 15, y 0
 live: both sides change the part
 knob hole_d: base 5, delta 0.5
 3 x hole d 5 -> 5.5 along z, at x -15, y 0; x 0, y 0; x 15, y 0

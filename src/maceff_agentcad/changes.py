@@ -244,7 +244,11 @@ def _alike(f, g=None, word: str = "") -> Dict[str, str]:
             what = f"{_round_words(f)} -> {_n(2 * g['radius'] if _whole(g) else g['radius'])} along {'xyz'[i]}"
         if _moved(f, g):
             end = f": moved {_n(math.dist(f['foot'], g['foot']))} mm"
-    return {"alike": what, "place": _named(f["foot"], i), "end": end}
+    said = {"alike": what, "place": _named(f["foot"], i), "end": end}
+    if g is not None and _whole(f) == _whole(g) and _moved(f, g):
+        far = math.dist(f["foot"], g["foot"])
+        said["way"] = _way([(y - x) / far for x, y in zip(f["foot"], g["foot"])])[0]
+    return said
 
 
 def _moved(f, g) -> bool:
@@ -526,6 +530,12 @@ def face_changes(original, candidate) -> Dict[str, Any]:
     return {"same_part": False, "changes": said}
 
 
+def _shared_way(group) -> str:
+    """Which way sides that moved alike went: a pattern shifted, or one that spread."""
+    ways = {c.get("way") for c in group}
+    return "" if None in ways else f" towards {ways.pop()}" if len(ways) == 1 else ", not all one way"
+
+
 def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
     """The sentences of ``face_changes`` for a report, round sides that changed alike as one: the first ``shown``, and
     how many more there are."""
@@ -537,7 +547,7 @@ def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
     for n, c in enumerate(found.get("changes", [])):
         groups.setdefault((c["alike"], c["end"]) if "alike" in c else n, []).append(c)
     said = [g[0]["sentence"] if len(g) == 1 else
-            f"{len(g)} x {g[0]['alike']}{g[0]['end']}, at " + "; ".join(sorted(c["place"] for c in g)[:4])
+            f"{len(g)} x {g[0]['alike']}{g[0]['end']}{_shared_way(g)}, at " + "; ".join(sorted(c["place"] for c in g)[:4])
             + (f"; and {len(g) - 4} more" if len(g) > 4 else "") for g in groups.values()]
     return said[:shown] + ([f"and {len(said) - shown} more"] if len(said) > shown else [])
 

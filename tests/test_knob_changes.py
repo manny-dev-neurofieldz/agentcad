@@ -11,10 +11,10 @@ pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_eng
 
 PLATE = """from build123d import *
 
-def build(d=4.0, pitch=20.0, t=5.0, tag=1.0):
+def build(d=4.0, pitch=20.0, t=5.0, x=0.0, tag=1.0):
     plate = Box(40, 30, t)
-    for x in (-pitch / 2, pitch / 2):
-        plate = plate - Pos(x, 0, 0) * Cylinder(d / 2, 20)
+    for at in (x - pitch / 2, x + pitch / 2):
+        plate = plate - Pos(at, 0, 0) * Cylinder(d / 2, 20)
     return plate
 """
 
@@ -38,8 +38,11 @@ def test_holes_that_grow_alike_share_a_line(sweep):
     assert knob["minus"]["changed"] == ["2 x hole d 4 -> 3.5 along z, at x -10, y 0; x 10, y 0"]
 
 
-def test_holes_that_move_alike_share_a_line(sweep):
-    assert sweep("pitch=2")["plus"]["changed"] == ["2 x hole d 4 along z: moved 1 mm, at x -10, y 0; x 10, y 0"]
+def test_holes_that_spread_are_told_from_holes_that_shift(sweep):
+    assert sweep("pitch=2")["plus"]["changed"] == ["2 x hole d 4 along z: moved 1 mm, not all one way, at x -10, y 0; x 10, y 0"]
+    knob = sweep("x=1")
+    assert knob["plus"]["changed"] == ["2 x hole d 4 along z: moved 1 mm towards +x, at x -10, y 0; x 10, y 0"]
+    assert knob["minus"]["changed"] == ["2 x hole d 4 along z: moved 1 mm towards -x, at x -10, y 0; x 10, y 0"]
 
 
 def test_a_thickness_moves_its_sides(sweep):
