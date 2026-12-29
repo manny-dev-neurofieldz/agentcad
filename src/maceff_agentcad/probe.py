@@ -247,6 +247,7 @@ def fit_polyline_loop(loop: Dict[str, Any], min_edges: int = 12) -> Optional[Dic
 def inventory(shape, planes: Sequence[str] = (), max_loops: Optional[int] = None) -> Dict[str, Any]:
     """bbox, volume, face census, holes and round bodies, cylinder axes, and section loops on named planes."""
     from maceff_agentcad import holes
+    from maceff_agentcad.changes import radius_of
     from maceff_agentcad.engines.build123d_worker import _face_census, _measure
 
     b3d = _b3d()
@@ -265,7 +266,7 @@ def inventory(shape, planes: Sequence[str] = (), max_loops: Optional[int] = None
         except Exception as e:  # a face without an axis is reported as such, never by its centroid
             rec["axis_error"] = str(e).splitlines()[-1] if str(e) else type(e).__name__
         try:
-            rec["radius"] = float(f.radius) if hasattr(f, "radius") else None
+            rec["radius"] = radius_of(f) if kind == "cylinder" else None
         except Exception:
             rec["radius"] = None
         cylinders.append(rec)
