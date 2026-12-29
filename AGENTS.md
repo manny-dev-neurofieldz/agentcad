@@ -60,7 +60,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
 - `maceff_agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
 - `maceff_agentcad probe flex`: Strain, stops and pins of a flat compliant part: linear plane stress on a pixel grid, unilateral gaps, rigid pins on a path; 'not settled' when the model cannot say
-- `maceff_agentcad probe inventory`: bbox, volume, census, cylinder axes, loops on planes
+- `maceff_agentcad probe inventory`: bbox, volume, census, holes (through or blind, steps), cylinder axes, loops on planes
 - `maceff_agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
 - `maceff_agentcad probe mates`: The census: each bore and window of a part with the member that occupies it, or 'no counterpart found'; interference, layers, unposed members
 - `maceff_agentcad probe rays`: Material and void intervals along lines and radial fans: wall thickness, bore depth, gaps
@@ -797,6 +797,10 @@ Commands: `maceff_agentcad probe rays`, `maceff_agentcad probe knobs`, `maceff_a
 **3.1 When the Census Cannot See Analytic Types**
 - When do inventory and the iteration tray say the representation hides analytic types?
 - What follows from that warning?
+
+**3.2 Holes in Words**
+- Which holes are through and which blind, how deep are they, and what steps do they have?
+- What counts as open, as a slot or as a groove, and which holes can the inventory not name?
 
 **4 Meshes in probe section**
 - What changes when probe section is given an STL?

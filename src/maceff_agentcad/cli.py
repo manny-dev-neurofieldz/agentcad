@@ -929,7 +929,7 @@ def cmd_probe_section(args):
 
 
 def cmd_probe_inventory(args):
-    """bbox, volume, census, cylinder axes and section loops of a shape."""
+    """bbox, volume, census, holes, cylinder axes and section loops of a shape."""
     from maceff_agentcad import probe
 
     try:
@@ -944,6 +944,17 @@ def cmd_probe_inventory(args):
     notes = inv.get("census_notes") or []
     for note in notes:
         print(f"warning: {note}")
+    lines = inv.get("hole_lines") or []
+    if inv.get("holes") is None:
+        print("holes: not told one by one, the part has too many faces")
+    elif lines:
+        print("holes and round bodies:")
+        for line in lines[: args.show]:
+            print(f"  {line}")
+        if len(lines) > args.show:
+            print(f"  and {len(lines) - args.show} more kinds (--show N)")
+    elif not notes:
+        print("holes and round bodies: none")
     cyl = inv.get("cylinders") or []
     if notes and not cyl:
         print("cylindrical/conical faces with axes: none readable (see the warning above)")
@@ -1818,7 +1829,7 @@ def _register_probe(sub, groups):
     for name, func, hlp, source_help in (
             ("section", cmd_probe_section, "Closed loops of exact edges on named planes (loops.json); an STL gives polylines with extents",
              "STEP file, build123d program or STL mesh (loops from triangle-plane intersection)"),
-            ("inventory", cmd_probe_inventory, "bbox, volume, census, cylinder axes, loops on planes", "STEP file or build123d program")):
+            ("inventory", cmd_probe_inventory, "bbox, volume, census, holes (through or blind, steps), cylinder axes, loops on planes", "STEP file or build123d program")):
         pp = sub_probe.add_parser(name, help=hlp)
         pp.add_argument("source", help=source_help)
         pp.add_argument("--planes", nargs="*", default=None, help="x=|y=|z= followed by a number or mid")

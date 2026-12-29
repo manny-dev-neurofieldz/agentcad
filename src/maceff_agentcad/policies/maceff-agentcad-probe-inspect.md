@@ -12,7 +12,7 @@ A render shows a silhouette; it does not show how thick a wall is, how deep a bo
 ## Reaching for It
 
 - How thick a wall is, how wide a slot, where a cavity narrows: `maceff_agentcad probe rays`, along a line or a fan of lines.
-- How a part was made, and where its axes are: `maceff_agentcad probe inventory` (the face census and every cylinder's and cone's axis).
+- Which holes a part has, through or blind and how deep, how it was made, and where its axes are: `maceff_agentcad probe inventory`.
 - Which parameters of a program matter, and which are dead: `maceff_agentcad probe knobs`.
 - How one parameter moves the part across a range, before variants are exported or printed: `maceff_agentcad variants` (then `maceff_agentcad export --variants` writes them).
 - A part's sections as loops, arcs and lines: `maceff_agentcad probe section` (`maceff-agentcad-probe-recover`); why a fillet fails, or a face's draft: `maceff-agentcad-probe-construction`.
@@ -52,6 +52,10 @@ A render shows a silhouette; it does not show how thick a wall is, how deep a bo
 **3.1 When the Census Cannot See Analytic Types**
 - When do inventory and the iteration tray say the representation hides analytic types?
 - What follows from that warning?
+
+**3.2 Holes in Words**
+- Which holes are through and which blind, how deep are they, and what steps do they have?
+- What counts as open, as a slot or as a groove, and which holes can the inventory not name?
 
 **4 Meshes in probe section**
 - What changes when probe section is given an STL?
@@ -97,7 +101,7 @@ A render shows a silhouette; it does not show how thick a wall is, how deep a bo
 
 - A wall, a floor, a bore, a gap or a rib along a direction: `maceff_agentcad probe rays`. It returns lengths, which a render cannot.
 - Whether a parameter is worth tuning, and which ones the part ignores: `maceff_agentcad probe knobs`.
-- What the whole part is made of (bounding box, volume, area, solid and face counts, face types, cylinder axes, loops on planes): `maceff_agentcad probe inventory`.
+- What the whole part is made of (bounding box, volume, area, solid and face counts, face types, holes and round bodies, cylinder axes, loops on planes): `maceff_agentcad probe inventory`.
 - The outline of the part on a plane: `maceff_agentcad probe section`, governed by the recover policy; section 4 covers an STL source.
 
 A render is evidence of silhouette, orientation and gross error only. A number that a feature must meet (a wall of at least so much) is read from a ray or an inventory, never from a picture.
@@ -141,13 +145,24 @@ Each interval has a `kind` (`material` or `void`), an `entry` and an `exit` (dis
 
 ## 3 Inventory and the Census
 
-`maceff_agentcad probe inventory SOURCE` measures a build123d program or a STEP file exactly: bounding box, volume, area, validity, the solid, face, edge and vertex counts, the face census by surface type, every cylindrical and conical face with its axis (origin and direction, never a centroid) and radius, and with `--planes` (x=, y= or z= followed by a number or `mid`) the closed loops where each named plane cuts the part. `--max-loops N` keeps at most N loops per plane, and each plane's count says how many were kept when it applies; without `--planes` there are no loops to cap, and it is named on stderr as ignored. `--show N` caps the printed face list. `-o FILE` (`--output`) writes the record as JSON, and `-D VAR=VAL` (`--define`) overrides a program's parameter; for a STEP file, which has none, it is named on stderr as ignored (and so in `probe rays`, where an STL's warning says the same).
+`maceff_agentcad probe inventory SOURCE` measures a build123d program or a STEP file exactly: bounding box, volume, area, validity, the solid, face, edge and vertex counts, the face census by surface type, its holes and round bodies in words (section 3.2), every cylindrical and conical face with its axis (origin and direction, never a centroid) and radius, and with `--planes` (x=, y= or z= followed by a number or `mid`) the closed loops where each named plane cuts the part. `--max-loops N` keeps at most N loops per plane, and each plane's count says how many were kept when it applies; without `--planes` there are no loops to cap, and it is named on stderr as ignored. `--show N` caps the printed face list. `-o FILE` (`--output`) writes the record as JSON, and `-D VAR=VAL` (`--define`) overrides a program's parameter; for a STEP file, which has none, it is named on stderr as ignored (and so in `probe rays`, where an STL's warning says the same).
 
 ### 3.1 When the Census Cannot See Analytic Types
 
 A body converted to splines (a STEP written from a spline export, a mesh-to-solid result, many swept or lofted bodies) describes every surface as a BSpline. The census then counts no cylinders, cones, spheres or tori, and the cylinder list is empty, which looks like a finding and is the representation talking.
 
 When 90 percent or more of the counted faces are BSpline, `probe inventory` prints a warning and records it in `census_notes` (for a compound it checks the whole shape, then each solid), and the iteration tray prints the same sentence in its warnings. Read the zero as unknown, not as none. To learn whether the part has a round feature, measure it: a fan of rays about the suspected axis (a bore shows as a constant radius in every direction), or the section loops on a plane across it.
+
+### 3.2 Holes in Words
+
+Under `holes and round bodies` the inventory names each hole once, and holes that differ in their place alone on one line with their number: `4 x hole d 3.2 along z, through, 10 long: at ...`. The record (`-o`) has the same as numbers under `holes`.
+
+- **Steps.** Hollow round faces on one axis that meet end to end are one hole, its steps in order from the open end, or from the top: `d 6 for 8, then d 3.2 for 2` is a counterbore, `d 10 narrowing to 5 in 2.5` a countersink, `a point 2 deep` a drill's tip, `a ball` or `a rounding` a rounded end or rim.
+- **Through or blind.** An end is open when there is no material 0.01 mm past it on the hole's axis. So `through` means open at both ends, also for a hole that ends in a cavity of the part, and each wall of a tube that a drill crosses has a hole of its own. A blind hole's depth includes its tip, and is counted from the side it is open to.
+- **Slots.** Two half-round ends of one radius that face each other with nothing between them are a slot, with its width, its overall length and its depth.
+- **The rest.** `round` is a pin, a boss or the outside of a turned part; `groove ... round a core` goes round material; `open at its side` is a hole whose wall is slit, with how far round it goes.
+
+What it can't name: a hole that isn't round (a hexagon, a rectangle), a slot with steps, and a hole in a body of splines (section 3.1). `none` means no round ones. Whether a screw or a pin fits is not said here either; `maceff_agentcad fit` checks that against the other part.
 
 ## 4 Meshes in probe section
 
@@ -198,6 +213,7 @@ $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=
 Exported:
 $ maceff_agentcad probe inventory plate.step
 census {'plane': 6, 'cylinder': 3
+3 x hole d 5 along z, through, 6 long: at x -15, y 0, z -4 to 2
 cylinder r 2.5: axis through (0, 0, -4) along (0, 0, 1)
 $ maceff_agentcad probe rays plate.step --fan 0,0,0:0,0,1:90 --length 12
 brep, exact face crossings
