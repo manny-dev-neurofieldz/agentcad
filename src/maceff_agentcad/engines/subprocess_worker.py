@@ -34,6 +34,20 @@ def failed(message: str) -> Dict[str, Any]:
             "facet_count": 0, "metadata": {}}
 
 
+def users_file(path: str, folder: str) -> Optional[str]:
+    """``path`` as the user of a program in ``folder`` knows it, relative to that folder, when it is a file of theirs:
+    beside the program or below it, and in no installed package or checkout of the CAD packages. Else None."""
+    path = os.path.abspath(path)
+    if not path.startswith(os.path.join(folder, "")) or not os.path.isfile(path):
+        return None
+    below = os.path.relpath(path, folder)
+    known = [os.path.dirname(os.path.abspath(sys.modules[name].__file__)) for name in ("maceff_agentcad", "build123d", "voxelcad")
+             if getattr(sys.modules.get(name), "__file__", None)]
+    if "site-packages" in below.split(os.sep) or any(path.startswith(k + os.sep) for k in known):
+        return None
+    return below
+
+
 def place_in_source(exc: BaseException, source: Optional[str]) -> str:
     """Where in the user's program an exception came from, as " (part.py line 7: p = fillet(p.edges(), 3))"; "" when
     it was not raised from there. A kernel's own words ("Standard_ConstructionError") name no operation, and a
@@ -45,16 +59,9 @@ def place_in_source(exc: BaseException, source: Optional[str]) -> str:
     places = [(f.filename, f.lineno, f.line) for f in traceback.extract_tb(exc.__traceback__)]
     if isinstance(exc, SyntaxError) and exc.filename and exc.lineno:
         places.append((exc.filename, exc.lineno, exc.text))
-    # not the user's, though they may lie below the program's folder: an environment's packages, a checkout's
-    known = [os.path.dirname(os.path.abspath(sys.modules[name].__file__)) for name in ("maceff_agentcad", "build123d", "voxelcad")
-             if getattr(sys.modules.get(name), "__file__", None)]
     for name, number, text in reversed(places):
-        path = os.path.abspath(name)
-        if not path.startswith(os.path.join(folder, "")):
-            continue
-        below = os.path.relpath(path, folder)
-        if (os.path.isfile(path) and "site-packages" not in below.split(os.sep)
-                and not any(path.startswith(k + os.sep) for k in known)):
+        below = users_file(name, folder)
+        if below:
             line = " ".join((text or "").split())
             line = "" if line.startswith("raise ") else line            # the message is already in the error
             line = line if len(line) <= 100 else line[:97] + "..."

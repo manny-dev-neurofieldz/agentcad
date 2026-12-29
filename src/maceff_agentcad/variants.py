@@ -84,6 +84,7 @@ def sweep(source: Path, spec: str, defines: Optional[Dict[str, str]] = None,
           measures: Sequence[str] = MEASURES) -> Dict[str, Any]:
     """Build ``source`` at each value of the swept parameter and measure each build."""
     from maceff_agentcad.engines.build123d_worker import _execute
+    from maceff_agentcad.probe import naming_the_line
     from maceff_agentcad.knobs import _base_values, _build
 
     source = Path(source)
@@ -96,7 +97,8 @@ def sweep(source: Path, spec: str, defines: Optional[Dict[str, str]] = None,
     defines = dict(defines or {})
     if name in defines:
         raise ValueError(f"-D {name}: the swept parameter is set by --sweep, not -D")
-    build = _execute(str(source)).get("build")
+    with naming_the_line(str(source.absolute())):
+        build = _execute(str(source)).get("build")
     if not callable(build):
         raise ValueError(f"{source}: a sweep needs a parametric build(**params); this source defines none")
     _base_values(build, [name], {name: texts[0], **defines})       # the parameter exists and is a number
