@@ -309,3 +309,53 @@ def test_a_gap_filled_between_two_posts_is_a_change():
     apart, filled = cubes(*posts), cubes(*posts, (1, 0, 0))
     for one, other in ((apart, filled), (filled, apart)):
         assert said(one, other) == ["no side moved, came or went, but some are larger, smaller or joined"]
+
+
+def _lobed(lobes, rim=0.0, deep=1.5):
+    """A knob whose sides' centres all lie on its axis, though it isn't round about it."""
+    from build123d import Axis, BuildLine, BuildPart, BuildSketch, Spline, extrude, fillet, make_face
+    around = [2 * math.pi * k / 60 for k in range(60)]
+    far = [10 + deep * math.cos(lobes * a) for a in around]
+    with BuildPart() as made:
+        with BuildSketch():
+            with BuildLine():
+                Spline(*((r * math.cos(a), r * math.sin(a)) for r, a in zip(far, around)), periodic=True)
+            make_face()
+        extrude(amount=8)
+        if rim:
+            fillet(made.edges().group_by(Axis.Z)[-1], rim)
+    return made.part
+
+
+@pytest.mark.parametrize("name", ["lobed", "lobed with a rounded rim", "two scaled balls", "a scaled ball", "an elliptic rod"])
+def test_a_part_with_its_centres_on_one_line_is_known_when_turned(name):
+    """Found by Bez: the line gives the axis, and nothing gave the angle about it."""
+    from build123d import Ellipse, Pos, Rot, Sphere, extrude, scale
+    part = {"lobed": lambda: _lobed(3), "lobed with a rounded rim": lambda: _lobed(3, 1),
+            "two scaled balls": lambda: scale(Sphere(5), (1, 1.4, 1)) + Pos(0, 0, 7) * scale(Sphere(5), (1.3, 1, 1)),
+            "a scaled ball": lambda: scale(Sphere(5), (1, 1.4, 1.9)), "an elliptic rod": lambda: extrude(Ellipse(8, 5), 12)}[name]()
+    assert changes.face_changes(part, Rot(0, 25, 0) * part)["motion"] == "turned 25 deg about y"
+    assert changes.face_changes(part, Rot(0, 0, 37.3) * part)["motion"] == "turned 37.3 deg about z"
+    assert changes.face_changes(part, Pos(3, -2, 7) * Rot(200, 71, 133) * part)["same_part"]
+
+
+def test_a_lobed_knob_turned_on_its_plate_is_still_another_part():
+    from build123d import Box, Pos, Rot
+    knob = Pos(0, 0, 2) * _lobed(3)
+    assert not changes.face_changes(Box(40, 40, 4) + knob, Box(40, 40, 4) + Rot(0, 0, 17) * knob)["same_part"]
+
+
+@pytest.mark.parametrize("lobes, deep", [(3, 1.5), (6, 1.0)])
+def test_a_knob_turned_and_then_bored_is_known(lobes, deep):
+    """Found by Bez: the bore's seam stays where it was, and gives the wrong angle; and of six lobes, turned, the kernel
+    gives another volume."""
+    from build123d import Cylinder, Rot
+    knob, bore = _lobed(lobes, deep=deep), Cylinder(3, 40)
+    assert changes.face_changes(knob - bore, Rot(0, 0, 37.3) * knob - bore)["same_part"]
+
+
+def test_a_hollow_is_not_a_loose_ball():
+    from build123d import Box, Compound, Sphere
+    hollow = Box(24, 24, 24) - Sphere(1)
+    assert not changes.face_changes(hollow, Compound([hollow.solids()[0], Sphere(1)]))["same_part"]
+    assert not changes.face_changes(hollow, Compound([Box(24, 24, 24), Sphere(1)]))["same_part"]
