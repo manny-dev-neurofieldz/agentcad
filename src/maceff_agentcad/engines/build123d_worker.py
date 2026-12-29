@@ -234,9 +234,8 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
     """Measured facts; each item is best-effort and reports its own failure."""
     m: Dict[str, Any] = {"build123d_version": getattr(b3d, "__version__", None), "kind": _kind(shape)}
     try:
-        bb = shape.bounding_box()
-        m["bbox_min"] = [bb.min.X, bb.min.Y, bb.min.Z]
-        m["bbox_size"] = [bb.size.X, bb.size.Y, bb.size.Z]
+        from maceff_agentcad.extent import part_box
+        m["bbox_min"], m["bbox_size"], _ = part_box(shape)
     except Exception as e:  # kernel call on user geometry: anything can come back
         m["bbox_error"] = _last_line(e)
     for name in ("volume", "area"):
