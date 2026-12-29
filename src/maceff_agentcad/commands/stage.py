@@ -200,9 +200,44 @@ def _job_file(arg):
     return path if path.is_file() and path.suffix == ".toml" and path.name != CONFIG_FILENAME else None
 
 
+def _unturned(part, stl):
+    """A warning when a job's item gives no pose, its mesh is byte for byte an export of the part's own project, and QC
+    judged that export in a pose: the mesh then lies as it was modelled. None when that isn't certain: a mesh of the
+    job's own may have been turned already, and a project that cannot be read says nothing."""
+    import json
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad.cli import _engine_for, _project_path
+    from maceff_agentcad.config import find_project
+    from maceff_agentcad.session import DesignSession
+    try:
+        folder = _project_path(str(part))
+        cfg = find_project(folder) if folder.is_dir() else None
+        if cfg is None:
+            return None
+        session = DesignSession.load_state(folder.name, engine=_engine_for(None, cfg), config=cfg)
+        data = Path(stl).read_bytes()
+        for it in reversed(session.iterations):
+            export = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
+            if not (export.is_file() and export.stat().st_size == len(data) and export.read_bytes() == data):
+                continue
+            ann = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
+            settings = qcmod.settings(cfg)
+            pose, where = (ann.pose, ann.pose_source) if ann.pose is not None else \
+                (settings.pose if settings else None, f"[qc] pose of {folder.name}")
+            if pose is None or abs(qcmod.pose_rotation(pose) - qcmod.pose_rotation(None)).max() < 1e-9:
+                return None
+            keys = ("matrix",) if pose.get("matrix") is not None else ("up", "spin_deg")
+            said = "{ " + ", ".join(f"{k} = {json.dumps(pose[k])}" for k in keys if pose.get(k)) + " }"
+            return (f"{Path(stl).name} is {export.name} as it was modelled, and QC judged that in another pose ({where}); it is "
+                    f"placed as modelled. Fix: pose = {said} in its [[item]]")
+    except (Exception, SystemExit):                 # advisory: the job is staged as it is written
+        return None
+    return None
+
+
 def _job_items(path):
     """What a job record stages: (its settings, [(name, stl, settings of the item)], its [stage] base_config or
-    None, notes). The items' settings are the job's with the item's own quantity and pose. ValueError names the
+    None, notes, warnings of _unturned). The items' settings are the job's with the item's own quantity and pose. ValueError names the
     first thing that keeps the job from being staged as it is written."""
     from dataclasses import replace
     from maceff_agentcad import qc as qcmod
@@ -215,7 +250,7 @@ def _job_items(path):
     items, stage, outcome = data.get("item"), data.get("stage") or {}, data.get("outcome") or {}
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         raise ValueError(f"{path} lists no [[item]] to stage")
-    found, stems = [], [Path(str(i.get("stl"))).stem for i in items]
+    found, unturned, stems = [], [], [Path(str(i.get("stl"))).stem for i in items]
     taken = set(stems)
     for n, item in enumerate(items, 1):
         which = f"{path}: [[item]] {n} ({item.get('part') or 'no part named'})"
@@ -234,6 +269,8 @@ def _job_items(path):
             qcmod.pose_rotation(pose)
         except (TypeError, ValueError) as e:
             raise ValueError(f"{which}: its pose cannot be used: {e}") from e
+        warning = None if pose else _unturned(item.get("part"), path.parent / stl)
+        unturned += [f"[[item]] {n}: {warning}"] if warning else []
         name = stems[n - 1]
         if name in stems[:n - 1]:                   # a plate names its objects apart: the next number nobody has
             number = 2
@@ -247,7 +284,7 @@ def _job_items(path):
         notes.append(f"the record's verdict on this job is {outcome['verdict']!r}: read its [outcome] before printing it again")
     if stage.get("overrides"):
         notes.append("[stage] overrides is not read: a setting is stated in [print] or in [slice.<target>]")
-    return cfg, found, stage.get("base_config") or None, notes
+    return cfg, found, stage.get("base_config") or None, notes, unturned
 
 
 def cmd_stage(args):
@@ -268,10 +305,10 @@ def _cmd_stage(args):
 
     if args.copies is not None and args.copies < 1:
         return _refuse(f"--copies {args.copies}: a count of copies is at least 1; nothing was staged")
-    record, items, base_config, record_notes = _job_file(args.project), [], args.base_config, []
+    record, items, base_config, record_notes, unturned = _job_file(args.project), [], args.base_config, [], []
     if record:
         try:
-            cfg, items, stated, record_notes = _job_items(record)
+            cfg, items, stated, record_notes, unturned = _job_items(record)
         except ValueError as e:
             return _refuse(f"{e}; nothing was staged")
         name = record.resolve().parent.name
@@ -313,7 +350,7 @@ def _cmd_stage(args):
     options = {"base_config": Path(base_config)} if base_config else {}
     folders = [] if record else cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
     declared = {}                                   # what each part's program declared for QC: its pose, what it accepts
-    incomplete = []                                 # what an export's engine found missing from the mesh it wrote
+    incomplete = unturned                           # what an export's engine found missing from the mesh it wrote
     finalized = list(items)                         # the parts first: "finalize it first" before any target setting
     for folder, part_cfg in folders:
         try:
