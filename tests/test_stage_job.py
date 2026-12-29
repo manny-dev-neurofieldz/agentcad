@@ -103,6 +103,7 @@ def test_two_items_of_one_mesh_are_two_objects(job, tmp_path, capsys):
     ("quantity = 2", "quantity = 1.5", r"quantity = 1.5 is not a whole number"),
     ("up = [1, 0, 0]", "up = [0, 0, 0]", r"\[\[item\]\] 2 \(clip\): its pose cannot be used"),
     ("{ up = [1, 0, 0] }", '"on its side"', r"its pose cannot be used"),
+    ("pose = { up = [1, 0, 0] }", 'pose = "flat"', r"it is a table, \{ up = \[x, y, z\] \}"),
     (ITEMS, "", r"lists no \[\[item\]\] to stage"),
     ('"base.ini"', '"base.ini (copied from the last job)"', r"base_config = 'base.ini \(copied .* is not a file"),
 ])
@@ -113,6 +114,40 @@ def test_a_job_that_cannot_be_staged_as_written_is_refused_before_a_file_is_writ
     rc, out, err = run_cli(capsys, "stage", job, "--target", PRUSA, "-o", tmp_path / "s")
     assert rc == 2 and re.search(says, err) and "nothing was staged" in err, err
     assert not (tmp_path / "s").exists() and not (job / "exports").exists()
+
+
+@pytest.mark.parametrize("key, value", [("stage", '"x"'), ("outcome", "[1]"), ("print", "3"), ("qc", '"mk4"')])
+def test_a_table_that_is_something_else_is_named(job, tmp_path, capsys, key, value):
+    (job / "job.toml").write_text(f"{key} = {value}\n" + ITEMS)
+    rc, _, err = run_cli(capsys, "stage", job, "--target", "generic", "-o", tmp_path / "s")
+    assert rc == 2 and f"{key} is a table, [{key}]" in err and "nothing was staged" in err, err
+
+
+@pytest.mark.parametrize("data, says", [(b"solid", "cannot be read as an STL mesh"), (None, "cannot be read as an STL mesh"),
+                                        (b"\0" * 84, "holds no triangles")], ids=["no STL", "cut short", "empty"])
+def test_a_mesh_that_cannot_be_read_is_named(job, tmp_path, capsys, data, says):
+    mesh = job / "clip_b.stl"
+    mesh.write_bytes(mesh.read_bytes()[:300] if data is None else data)
+    rc, _, err = run_cli(capsys, "stage", job, "--target", "generic", "-o", tmp_path / "s")
+    assert rc == 2 and says in err and "clip_b.stl" in err and not (tmp_path / "s").exists(), err
+
+
+def test_a_second_mesh_of_one_name_takes_a_number_no_other_item_has(job, tmp_path, capsys):
+    from maceff_agentcad.targets.generic import read_plate
+    (job / "b").mkdir()
+    for name in ("b/clip_a.stl", "clip_a_2.stl"):
+        (job / name).write_bytes((job / "clip_b.stl").read_bytes())
+    record(job, items="".join(f'[[item]]\npart = "clip"\nstl = "{n}"\n' for n in
+                              ("clip_a.stl", "b/clip_a.stl", "clip_a_2.stl", "clip_a.stl")))
+    rc, _, err = run_cli(capsys, "stage", job, "--target", "generic", "-o", tmp_path / "s")
+    assert rc == 0, err
+    assert [i["name"] for i in read_plate(tmp_path / "s" / f"{job.name}.3mf")] == ["clip_a", "clip_a_3", "clip_a_2", "clip_a_4"]
+
+
+def test_a_printer_of_the_record_is_said_to_come_from_it(job):
+    from maceff_agentcad import printers
+    from maceff_agentcad.config import ProjectConfig
+    assert printers.get("synth", ProjectConfig.load(job / "job.toml")).source == str(job / "job.toml")
 
 
 def test_the_command_lines_base_and_copies_come_before_the_records(job, tmp_path, capsys):

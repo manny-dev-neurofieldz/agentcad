@@ -83,7 +83,7 @@ def measure_stl(path: Path) -> Dict[str, Any]:
         md["mesh_error"] = f"unreadable STL: {e}"
         return md
     if len(V) == 0:
-        md["mesh_error"] = "empty mesh"
+        md.update(mesh_error="empty mesh", counts={"solids": 0})
         return md
 
     md["facet_count"] = int(len(F))

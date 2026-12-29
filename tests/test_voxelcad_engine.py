@@ -195,6 +195,16 @@ def test_the_solid_count_is_the_meshs_and_the_grids_pieces_stand_beside_it(tmp_p
         assert (result.metadata["voxel_pieces"], result.metadata["counts"]["solids"]) == (pieces, solids)
 
 
+def test_a_part_the_mesh_loses_whole_counts_no_solid_and_the_render_says_so(tmp_path):
+    src = tmp_path / "speck.py"
+    src.write_text("from voxelcad import Cube\ndef build():\n    return Cube([0.3, 0.3, 0.3])\n")
+    engine = get_engine("voxelcad", settings={"voxel_size": 0.25})
+    drawn = engine.render(src, tmp_path / "out", views=["iso"], image_size=64)
+    assert not drawn.success and drawn.errors == ["the mesh is empty: nothing of the part is left to draw"]
+    written = engine.export(src, tmp_path / "speck.stl")
+    assert drawn.metadata["counts"] == written.metadata["counts"] == {"solids": 0}
+
+
 def test_module_level_model_is_harvested_and_overrides_are_reported(engine, tmp_path):
     src = tmp_path / "model.py"
     src.write_text(MODEL_ONLY)

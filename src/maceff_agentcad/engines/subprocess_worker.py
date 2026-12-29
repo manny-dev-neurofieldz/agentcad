@@ -19,6 +19,7 @@ semantics are the same across them.
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,14 @@ def failed(message: str) -> Dict[str, Any]:
     """An empty result record carrying one error."""
     return {"errors": [message], "warnings": [], "images": {}, "output_path": None,
             "facet_count": 0, "metadata": {}}
+
+
+def _ending(code: int) -> str:
+    """How a process ended: its exit status, or the signal that killed it (a crash, or the system out of memory)."""
+    try:
+        return f"exit status {code}" if code >= 0 else f"killed by {signal.Signals(-code).name}"
+    except ValueError:
+        return f"killed by signal {-code}"
 
 
 def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
@@ -57,5 +66,4 @@ def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
             except json.JSONDecodeError as e:
                 return failed(f"worker result unreadable: {e}")
         tail = (proc.stderr or "").strip().splitlines()
-        detail = tail[-1] if tail else f"exit status {proc.returncode}"
-        return failed(f"{label} worker produced no result: {detail}")
+        return failed(f"{label} worker produced no result ({_ending(proc.returncode)})" + (f": {tail[-1]}" if tail else ""))
