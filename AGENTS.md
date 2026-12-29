@@ -346,6 +346,7 @@ Commands: `maceff_agentcad fit`
 
 **3 What Fit Measures**
 - What do interference and clearance report, and what can neither show?
+- Where do two parts overlap, how deep, and when does trimming not help?
 - What is a window, and how is it measured?
 - What does the contacts report answer that a window does not?
 - What do the sampling options change?

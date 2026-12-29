@@ -6,6 +6,7 @@ with its own defines), poses the second, and reports:
 
 * ``interference_mm3``: the volume of their intersection (zero is the only
   passing value for parts that must not touch);
+* where they overlap, place by place, and how deep (``maceff_agentcad.overlaps``);
 * ``clearance_mm``: the minimum distance between the bodies (line-to-line
   mates read 0.000 here while every single-part instrument passes);
 * per named window, the minimum distance between the two surfaces inside
@@ -246,12 +247,17 @@ def interference(a, b) -> float:
     when either is a mesh."""
     if _is_mesh(a) or _is_mesh(b):
         return estimate_interference(a, b)["mm3"]
+    return _shared(a, b)[0]
+
+
+def _shared(a, b):
+    """The volume two shapes share and the material itself (None when there is none, or when the boolean failed)."""
     try:
         common = a & b
-        return float(common.volume) if common is not None else 0.0
+        return (float(common.volume), common) if common is not None else (0.0, None)
     except Exception as e:  # a failed boolean is reported, never read as zero
         print(f"maceff_agentcad fit: intersection failed ({e}); interference unknown", file=sys.stderr)
-        return float("nan")
+        return float("nan"), None
 
 
 SWEEP_REFINE_POINTS = 0           # kept for callers: the column method has no refinement budget (see estimate_interference)
@@ -945,10 +951,17 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
                                             f"than the finest lattice spacing {finest:.3g} mm: an overlap thinner than "
                                             f"that cannot be told from a gap")
     else:
-        over = interference(a, b)
+        over, common = _shared(a, b)
         # the kernel measures between surfaces: a body deep inside the other's material is far from its surface
         result.update(interference_mm3=over, interference_estimated=False,
                       clearance_mm=0.0 if over > 0 else clearance(a, b))
+        if over > 0:
+            from maceff_agentcad.overlaps import overlaps, swallowed
+            try:
+                result["overlaps"] = overlaps(a, b, common)
+                result["all_inside"] = swallowed(a, b, over)
+            except ImportError as e:
+                result["overlaps_error"] = f"scipy unavailable: {e}"
     if windows:
         try:
             result["windows"] = window_clearances(a, b, windows, step=sample_step)
@@ -1185,6 +1198,9 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     record: Dict[str, Any] = {"recorded": datetime.now().astimezone().isoformat(timespec="seconds"),
                               "mate": mate or res.get("pose", {}).get("mate")}
     record.update({k: res[k] for k in keep if k in res})
+    if "overlaps" in res:
+        record["overlaps"] = res["overlaps"][:20]
+        record["overlap_places"] = len(res["overlaps"])
     if "contacts" in res:
         record["contacts"] = res["contacts"][:20]
         record["contact_regions"] = len(res["contacts"])

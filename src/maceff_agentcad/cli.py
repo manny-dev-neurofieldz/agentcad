@@ -1524,6 +1524,7 @@ def cmd_compare(args):
 def cmd_fit(args):
     """Pose two parts and measure interference, clearance, windows, contacts and insertion."""
     from maceff_agentcad import fit as fitmod
+    from maceff_agentcad.overlaps import overlap_words
     from maceff_agentcad import mates
 
     windows = {}
@@ -1634,6 +1635,8 @@ def cmd_fit(args):
               f"(to {res['clearance_spacing_mm']:.3g} mm)")
     else:
         print(f"interference {res['interference_mm3']:.4g} mm^3; clearance {res['clearance_mm']:.4g} mm")
+        for line in overlap_words(res.get("overlaps") or [], res.get("all_inside", "")):
+            print(f"  {line}")
     if "contacts" in res:
         regions = res["contacts"]
         print(f"  contacts within {res['contact_mm']:.3g} mm: {len(regions) or 'none'}"

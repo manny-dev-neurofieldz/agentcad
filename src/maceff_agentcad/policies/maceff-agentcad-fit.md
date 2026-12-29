@@ -33,6 +33,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 
 **3 What Fit Measures**
 - What do interference and clearance report, and what can neither show?
+- Where do two parts overlap, how deep, and when does trimming not help?
 - What is a window, and how is it measured?
 - What does the contacts report answer that a window does not?
 - What do the sampling options change?
@@ -108,6 +109,8 @@ A build123d program whose `build()` takes `print_orient` is built with it false 
 
 `interference_mm3` is the volume both bodies occupy (exact for two shapes, an estimate when a side is a mesh, section 3.2); zero is the only passing value for parts that must not overlap, and a boolean that fails is reported, never read as zero. `clearance_mm` is the smallest distance between the bodies; a line-to-line mate reads 0 here while every single-part instrument passes. Neither says where.
 
+Two exact shapes that overlap get a line per place, largest first: each separate body of shared material with its volume, its depth, the point where it is deepest and its box. The depth is how far the faces of one part have to give way there, whichever part has less to give: a peg 0.05 mm too large in radius reads 0.05 mm. `(to the middle of part B)` means that no trimming of faces would do, because the overlap reaches the middle of that part; the parts are in the wrong place, or a hole is missing. `; all of part B is inside part A` says the same of a whole part. The six largest places have a depth, and `fit.json` lists every one under `overlaps` (`mm3`, `depth_mm`, `deepest`, `part`, `to_middle`, `min`, `max`). With a mesh on a side the places are not listed.
+
 A window is a box where one gap matters: a key tip, a flange, a hole wall. Per window, fit reports the smallest distance between the two surfaces inside the box, measured both ways over a lattice of points covering each surface (`min_mm`, with `p05_mm` the fifth percentile). A window in which one part has no surface says so; it is never read as clear. A window that holds two mates reports the nearer of them, so give each pair of faces its own window. Windows come from `--window NAME=x0,y0,z0,x1,y1,z1`, from `--mates-from PROJECT` and from `--mate`; when the parts are chosen with `part` defines, `--mates-from` keeps only that pair's entries.
 
 Contacts answer where the parts meet, which a window answers only for the box it names. The points of A's surface lattice within `--contact-mm` (default 0.05; a negative value skips the report) of B's surface, measured to B's tessellated surface rather than to its sample points, are joined into regions; each region gives its centroid, its box and its closest distance.
@@ -171,13 +174,15 @@ The same pair with the peg 0.1 mm oversize, and an insertion sweep along the axi
 $ maceff_agentcad fit examples/peg_plate/source/peg_plate.py examples/peg_plate/source/peg_plate.py --a-define part=plate --b-define part=peg --b-define clearance=-0.1 --mate middle_peg --a-mates examples/peg_plate/parts/plate --b-mates examples/peg_plate/parts/peg --sweep z --travel 4 --sweep-steps 2
 # exit 1
 interference 4.76 mm^3; clearance 0 mm
+overlap in 1 place:
+4.76 mm^3, 0.05 mm deep at
 window middle_peg: PASS
 insertion at 4 mm out: interference 1.587 mm^3
 insertion at 0 mm out: interference 4.76 mm^3
 fit: INTERFERENCE (the bodies overlap)
 ```
 
-The window still reads PASS: a window's verdict guards against too tight a gap within its tolerance, and an overlap reads as a gap near zero. The interference decides, and the command exits 1. The sweep shows the overlap growing with depth from the first millimetres in, a peg too large all along rather than a burr at the bottom. Next: change the part the mate belongs to, and fit again.
+The window still reads PASS: a window's verdict guards against too tight a gap within its tolerance, and an overlap reads as a gap near zero. The interference decides, and the command exits 1. The place says how much to take off: 0.05 mm all round, and its box is the whole wall of the hole. The sweep shows the overlap growing with depth from the first millimetres in, a peg too large all along rather than a burr at the bottom. Next: change the part the mate belongs to, and fit again.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 
