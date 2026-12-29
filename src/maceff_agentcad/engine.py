@@ -37,8 +37,8 @@ Defines = Optional[Mapping[str, str]]
 #:   short_edges           edges shorter than the ``short_edge_mm`` setting
 #:   min_edge_mm           the shortest edge
 #:   expected_solids       the ``expected_solids`` setting the engine ran with
-#:   twisted_faces         free-form faces whose normal turns sharply along a
-#:                         ruling (a twisted loft), with ``twisted_faces_detail``
+#:   twisted_faces         free-form faces that turn sharply about a line of
+#:                         their own (a twisted loft), with ``twisted_faces_detail``
 #:   grid_resolution, voxel_size, grid_target, occupied_voxels   (voxel engines)
 #:   voxel_pieces          connected pieces of the filled cells (voxel engines): more than the solids
 #:                         where the filter smooths a speck away or joins two, fewer where it parts a neck
