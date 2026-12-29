@@ -3,19 +3,27 @@
 The feature type is not enough: organic supports under a sloped surface end in tips with no
 "Support material interface" paths at all (measured on a real MK4 file), so a contact is any support
 extrusion at layer L that lies under the object's own extrusion at one of the next layers, within the
-object's line half-width. Contacts are grouped into bands (connected across neighbouring cells and layers),
-each with its object, Z range, bed-frame extent and an area estimate. Everything here is in the bed frame;
+object's line half-width. Contacts are grouped into strips (connected across neighbouring cells and layers), and
+strips into bands (``join``: a support's lines lie apart, so one place it touches is many strips), each with its
+object, Z range, bed-frame extent and an area estimate. Everything here is in the bed frame;
 mapping a band back into the model's frame is the placement step's job.
 """
 
+import hashlib
 import math
+import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable, Dict, Hashable, List, Optional, Set, Tuple
 
 from maceff_agentcad.gcode.model import BRIM_FEATURES, SUPPORT_FEATURES, GCodeModel
 from maceff_agentcad.textfile import read_utf8
 
 Cell = Tuple[int, int]
+#: Strips of contact at most this far apart (mm) belong to one place: a support's lines are usually 2 to 2.5 mm
+#: apart, and under a slope the next line touches as much higher or lower.
+REACH = 3.5
 
 
 @dataclass
@@ -73,7 +81,8 @@ def contact_distance_from(config: Dict[str, str], default: float = 0.25) -> floa
 
 
 def find_contacts(model: GCodeModel, contact_distance: float = 0.25, cell: float = 0.25) -> List[Band]:
-    """Contact bands between support extrusion and the object printed directly above it. "Directly above" is a
+    """Strips of contact between support extrusion and the object printed directly above it (``join`` makes the
+    bands a report lists from them). "Directly above" is a
     Z window, not a layer count: the slicer leaves ``contact_distance`` (its support_material_contact_distance)
     between support and part and rounds it to layers, so a part's first layer over a support can be three or
     more thin layers up. The window is that distance plus two layer heights. In a file without object labels a
@@ -151,9 +160,48 @@ def find_contacts(model: GCodeModel, contact_distance: float = 0.25, cell: float
     return bands
 
 
+def join(strips: List[Band], key: Callable[[Band], Hashable] = lambda b: b.object, reach: float = REACH) -> List[Band]:
+    """The strips of ``find_contacts`` as the places they make up: strips with one ``key`` whose cells come within
+    ``reach`` of each other are one band. Supports are printed in lines, so without this a single ledge is dozens of
+    strips, most of them smaller than any size worth listing."""
+    import numpy as np
+
+    root = list(range(len(strips)))
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+
+    boxes: Dict[Tuple, List] = {}                 # cubes of one reach: near cells lie in the same cube or the next
+    for i, s in enumerate(strips):
+        pts = np.asarray(s.cells or [], float).reshape(-1, 3)
+        cubes = np.floor(pts / reach).astype(int)
+        for c in {tuple(c) for c in cubes.tolist()}:
+            boxes.setdefault((key(s), *c), []).append((i, pts[(cubes == c).all(axis=1)]))
+    steps = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) >= (0, 0, 0)]
+    for (k, cx, cy, cz), here in boxes.items():
+        for x, y, z in steps:
+            for i, p in here:
+                for j, q in boxes.get((k, cx + x, cy + y, cz + z), ()):
+                    if find(i) != find(j) and (((p[:, None] - q[None]) ** 2).sum(axis=2) <= reach ** 2).any():
+                        root[find(i)] = find(j)
+    groups: Dict[int, List[Band]] = {}
+    for i, s in enumerate(strips):
+        groups.setdefault(find(i), []).append(s)
+    out = [Band(g[0].object, (min(s.layers[0] for s in g), max(s.layers[1] for s in g)),
+                (min(s.z[0] for s in g), max(s.z[1] for s in g)),
+                (min(s.xy_min[0] for s in g), min(s.xy_min[1] for s in g)),
+                (max(s.xy_max[0] for s in g), max(s.xy_max[1] for s in g)),
+                round(sum(s.area_mm2 for s in g), 1), sum(s.points for s in g),
+                [c for s in g for c in s.cells or []]) for g in groups.values()]
+    return sorted(out, key=lambda b: (b.object or "", b.z[0]))
+
+
 def load_placement(path) -> Dict[str, Dict]:
-    """A placement sidecar as {object label: {"transform", "inverse", "stl", "print_pose"}}, the
-    transform taking the STL's frame to the bed (p_bed = T p_stl, row-major 4x4).
+    """A placement sidecar as {object label: {"transform", "inverse", "stl", "print_pose"}} (and
+    "sha256", the STL's, in a /2), the transform taking the STL's frame to the bed (p_bed = T p_stl, row-major 4x4).
 
     Schema maceff_agentcad.placement/1: a bed offset per instance, the STL already in its print pose.
     Schema maceff_agentcad.placement/2: the full transform per instance (it may turn the part); its label is
@@ -169,7 +217,8 @@ def load_placement(path) -> Dict[str, Dict]:
             label = inst.get("label") or (inst["part"] if int(inst.get("copy", 1)) == 1
                                           else f"{inst['part']} ({inst['copy']})")
             T = np.asarray(inst["transform"], dtype=float)
-            out[label] = {"transform": T, "inverse": np.linalg.inv(T), "stl": inst.get("stl"), "print_pose": None}
+            out[label] = {"transform": T, "inverse": np.linalg.inv(T), "stl": inst.get("stl"), "print_pose": None,
+                          "sha256": inst.get("sha256")}
         return out
     for obj in data.get("objects", []):
         for inst in obj.get("instances", []):
@@ -178,6 +227,46 @@ def load_placement(path) -> Dict[str, Dict]:
             out[inst["label"]] = {"transform": T, "inverse": np.linalg.inv(T), "stl": obj.get("stl"),
                                   "print_pose": obj.get("print_pose")}
     return out
+
+
+_COPY = re.compile(r"(.*) \(Instance (\d+)\)")
+
+
+def entry(placement: Dict[str, Dict], label: Optional[str]) -> Optional[Dict]:
+    """The placement of an object as the sliced file names it, or None. Where a plate holds copies of a part, a
+    slicer names them "NAME (Instance 1)", "NAME (Instance 2)", in the order the job lists them, and the sidecar
+    "NAME", "NAME (2)"."""
+    found = placement.get(label or "")
+    copy = _COPY.fullmatch(label or "")
+    if found is None and copy:
+        name, k = copy[1], int(copy[2])
+        found = placement.get(name if k == 1 else f"{name} ({k})")
+    return found
+
+
+@lru_cache(maxsize=256)
+def _sha256(path: str, _mtime: int, _size: int) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def find_stl(placed: Dict, where) -> Tuple[Optional[Path], Optional[str]]:
+    """(the STL a placement was made from, None), or (None, why it was not found). ``where``: a folder, or several
+    folders and STL files, looked through in order. A file whose content is not what the placement recorded is
+    another shape: rays across it would judge a part that was not printed, so it is not taken."""
+    changed = None
+    places = [Path(where)] if isinstance(where, (str, Path)) else [Path(w) for w in where]
+    for place in places:
+        f = place / placed["stl"] if place.is_dir() else place
+        if f.name != Path(placed["stl"]).name or not f.is_file():
+            continue
+        st = f.stat()
+        if placed.get("sha256") in (None, _sha256(str(f), st.st_mtime_ns, st.st_size)):
+            return f, None
+        changed = changed or f
+    if changed:
+        return None, f"{changed} is not the STL that was placed (it changed since): no region check"
+    folders = " or ".join(str(p) for p in places if p.is_dir()) or "?"
+    return None, f"STL not found under {folders}: no region check; pass --stl-root"
 
 
 def to_part(entry: Dict, point) -> List[float]:
@@ -189,7 +278,7 @@ def to_part(entry: Dict, point) -> List[float]:
 def in_object_frame(band: "Band", placement: Dict[str, Dict]) -> Optional[Dict]:
     """The band's extent in its object's STL frame (the corners of its bed box carried back through the
     placement), or None when the object has no placement: never guessed."""
-    p = placement.get(band.object or "")
+    p = entry(placement, band.object)
     if not p:
         return None
     corners = [to_part(p, (x, y, z)) for x in (band.xy_min[0], band.xy_max[0])
@@ -203,7 +292,7 @@ def in_object_frame(band: "Band", placement: Dict[str, Dict]) -> Optional[Dict]:
 def band_enclosure(band: "Band", placement: Dict[str, Dict], mesh, samples: int = 40) -> Optional[Dict[str, int]]:
     """Votes of enclosure() over up to ``samples`` of the band's own contact cells, in the STL frame: the
     band's bounding-box centre is not on a long or curved band, so it is never used."""
-    p = placement.get(band.object or "")
+    p = entry(placement, band.object)
     if not p or not band.cells:
         return None
     step = max(1, len(band.cells) // samples)

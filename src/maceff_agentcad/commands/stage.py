@@ -474,7 +474,8 @@ def _cmd_stage(args):
                         f"Fix: skirts = 0 in [slice.{target.name}], or fewer copies")
     for w in incomplete + warnings:
         print(f"  warning: {w}")
-    status = _slice_and_read(target, written, out_dir, record or cfg.project_dir, air) if args.slice else 0
+    status = _slice_and_read(target, written, out_dir, record or cfg.project_dir, air,
+                             [Path(p.stl) for p in job.parts]) if args.slice else 0
     for path, mtime in earlier.items():
         if path.is_file() and path.stat().st_mtime_ns == mtime:
             print(f"  note: {path.name} was there before this stage, sliced from an earlier project: it does not show "
@@ -512,10 +513,10 @@ def _report_leftovers(stamp, out_dir, names, file):
             print(f"  note: leftover from an interrupted stage: {shown} ({what})", file=file)
 
 
-def _slice_and_read(target, written, out_dir, intent_from, air=()):
+def _slice_and_read(target, written, out_dir, intent_from, air=(), stls=()):
     """Slice the staged project headless, then read what came out as gcode check and gcode supports would:
     the settings against the intent of ``intent_from``, a project's folder or a job record (exit 1 on an error), and
-    where supports touch the parts.
+    where supports touch the parts (``stls``: the STLs that were placed, to tell a contact inside a cavity).
 
     All of it happens on this run's own files, in a hidden folder beside the project: a copy of the project this run
     wrote and of its placement, and the G-code made from them. The G-code is given its place under the folder's lock,
@@ -575,7 +576,7 @@ def _slice_and_read(target, written, out_dir, intent_from, air=()):
         # caught: a failure in the analysis after it is a bug, and surfaces as one.
         args = Namespace(file=str(made), contact_distance=None, min_area=1.0,
                          placement=str(work / sidecar.name) if sidecar else None,
-                         stl_root=str(sidecar.parent) if sidecar else None, png=None, json=False)
+                         stl_root=list(stls) or None, png=None, json=False)
         try:
             read = _supports_read(args)
         except (OSError, ValueError) as e:          # a BGCodeError is a ValueError
