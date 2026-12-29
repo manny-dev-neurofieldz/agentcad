@@ -130,7 +130,9 @@ def _engine_for_source(args, cfg, source):
               file=sys.stderr)
         sys.exit(2)
     if len(able) > 1:
-        print(f"Error: {source.name} imports neither {' nor '.join(able)}, so its engine can't be told. Fix: name it with "
+        from maceff_agentcad.engines import imported_packages
+        what = f"both {' and '.join(able)}" if imported_packages(source) & set(able) else f"neither {' nor '.join(able)}"
+        print(f"Error: {source.name} imports {what}, so its engine can't be told. Fix: name it with "
               f"--engine", file=sys.stderr)
         sys.exit(2)
     if cfg:
