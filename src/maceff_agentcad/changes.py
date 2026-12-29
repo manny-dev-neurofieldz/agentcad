@@ -495,6 +495,9 @@ def face_changes(original, candidate) -> Dict[str, Any]:
         for word, rest in (("gone", gone), ("new", came)):
             said += _rest_words(kind, rest, word)
     said += _other_words(old, new)
+    if not said:                                # a gap filled between two posts: every plane is still there
+        said.append({"kind": "plane", "what": "changed", "area": 0.0,
+                     "sentence": "no side moved, came or went, but some are larger, smaller or joined"})
     return {"same_part": False, "changes": said}
 
 
