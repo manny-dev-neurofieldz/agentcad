@@ -1131,14 +1131,14 @@ def _by_place(region: Dict[str, Any], ann: Annotated, pose, tol: float) -> List[
 
 
 def check_walls(walls: Dict[str, Any], lim, qs: QCSettings, ann: Optional[Annotated] = None, pose=None, tol: float = 0.05,
-                rules: Tuple[str, ...] = WALL_RULES, uncertainty: float = 0.0):
-    """A finding per thin wall region (layer slivers are counted, not judged)."""
+                rules: Tuple[str, ...] = WALL_RULES, uncertainty: float = 0.0, bed: float = 0.0):
+    """A finding per thin wall region (layer slivers are counted, not judged). ``bed`` is the z the part stands on."""
     ann, out = ann or Annotated(), []
     frame = pose if pose is not None else qs.pose
     for r in (piece for w in walls["regions"] if w.get("kind") == "wall" for piece in _by_place(w, ann, frame, tol)):
         z0, z1 = r["z_range"]
         hit = _thin("wall", r["width_mm"], r, lim, qs, frame, ann, tol,
-                    f"it runs over {r['layers']} layer(s), z {z0:.2f} to {z1:.2f} in the print pose, "
+                    f"it runs over {r['layers']} layer(s), z {z0 - bed:.2f} to {z1 - bed:.2f} above the bed, "
                     f"{r['depth_min_mm']:.3f} mm of material through the part at its thinnest (median {r['depth_mm']:.3f})"
                     + (f"; it joins {', '.join(map(repr, r['beside']))} and lies outside the box declared for it" if r.get("beside") else ""),
                     rules, uncertainty)
@@ -1227,9 +1227,9 @@ def check_bridges(bridges: List[Dict[str, Any]], lim, qs: QCSettings, ann: Annot
 
 
 def check_air_starts(starts: List[Dict[str, Any]], qs: QCSettings, ann: Annotated, pose, tol: float,
-                     supports_planned: bool) -> Tuple[List[Tuple[Finding, Any, None]], List[Dict[str, Any]]]:
+                     supports_planned: bool, bed: float = 0.0) -> Tuple[List[Tuple[Finding, Any, None]], List[Dict[str, Any]]]:
     """A finding per piece that starts in the air, unless the print intent plans supports; every start is also
-    returned as a record with how it was judged."""
+    returned as a record with how it was judged. ``bed`` is the z the part stands on."""
     severity = qs.severity.get("starts_in_air", RULES["starts_in_air"])
     out, records = [], []
     for s in starts:
@@ -1241,15 +1241,15 @@ def check_air_starts(starts: List[Dict[str, Any]], qs: QCSettings, ann: Annotate
             continue
         where = _fmt_point(point)
         name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
-        joins = f"meets the rest of the part only at z {s['joins_mm']:.2f}" if s["joins_mm"] is not None else \
+        joins = f"meets the rest of the part only at z {s['joins_mm'] - bed:.2f}" if s["joins_mm"] is not None else \
             "is a body of its own that meets nothing below it"
         out.append((Finding(
-            "start", severity, f"z {s['at'][2]:.2f} mm", "material or a support under every first layer",
+            "start", severity, f"z {s['at'][2] - bed:.2f} mm", "material or a support under every first layer",
             "a first layer with nothing under it is drawn in the air and falls", rule="starts_in_air", layer="process",
             location=f"{where} in the part's frame", uncertainty=0.0,
             fix="re-pose the part, let the piece grow out of what is beside it at 45 degrees, or plan supports in the "
                 "print intent",
-            message=(f"a piece{name} starts in the air at {where} (part frame), z {s['at'][2]:.2f} in the print pose, "
+            message=(f"a piece{name} starts in the air at {where} (part frame), z {s['at'][2] - bed:.2f} above the bed, "
                      f"and {joins}; supports are not planned"), **_claimed("start", feat)), point, None))
     return out, records
 
@@ -1361,7 +1361,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             walls = measure_walls(part, max(wall_limits), layer, necks=res is None)
             sampled["walls"] = {k: walls[k] for k in ("pitch_mm", "spacing_mm", "sections")}
             sampled["walls"]["layer_slivers"] = sum(r["kind"] == "layer_sliver" for r in walls["regions"])
-            pairs += check_walls(walls, lim, qs, ann, pose, tol, rules, noise)
+            pairs += check_walls(walls, lim, qs, ann, pose, tol, rules, noise, float(part.lo[2]))
             floors = measure_floors(part, max(wall_limits))
             sampled["floors"] = {"spacing_mm": floors["spacing_mm"], "lines": floors["lines"],
                                  "thin_areas": len(floors["regions"])}
@@ -1381,7 +1381,8 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             steepest = min(angles)
             pairs += check_overhang(measure_overhang(part, steepest, layer, exclude, opened), lim, qs, ann, pose, tol)
             if "starts_in_air" not in not_measured:
-                found, sampled["air_starts"] = check_air_starts(measure_air_starts(part, layer), qs, ann, pose, tol, supports)
+                found, sampled["air_starts"] = check_air_starts(measure_air_starts(part, layer), qs, ann, pose, tol, supports,
+                                                                float(part.lo[2]))
                 pairs += found
         else:
             for rule in ("max_overhang", "starts_in_air"):

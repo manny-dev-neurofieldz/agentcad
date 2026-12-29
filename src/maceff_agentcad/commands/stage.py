@@ -36,6 +36,59 @@ def _support_need(stl, pose, part_qs, printer):
     return stagecheck.support_needs(qcmod.posed(mesh, pose), limit[0], default[0])
 
 
+def _air_starts(stl, pose, part_qs, ann, first_layer):
+    """Where pieces of a part start in the air in the pose it is placed in (qc.measure_air_starts), the lowest first:
+    (height above the bed, whether the part itself lies under it). A start that QC doesn't report, for the rule is off
+    or the program accepts it, is left out; none when the mesh cannot be read."""
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad import rays
+    mesh = qcmod.load_mesh(stl)
+    if mesh is None or part_qs.severity.get("starts_in_air") == "off":
+        return []
+    part, tol = qcmod.posed(mesh, pose), 0.05
+    bed, found = float(part.lo[2]), []
+    for start in qcmod.measure_air_starts(part, first_layer):
+        reported, _ = qcmod.check_air_starts([start], part_qs, ann, pose, tol, False, bed)
+        if not qcmod._apply_suppressions(reported, ann, tol)[0]:
+            continue
+        x, y, z = (float(v) for v in start["at"])
+        down = rays.ray_intervals(rays.MeshTarget(part), (x, y, z - 0.01), (0, 0, -1), z - 0.01 - bed)
+        found.append((z - bed, down["material"] > 0.01))
+    return sorted(found)
+
+
+def _say_print(made, air):
+    """What a person asks first of a sliced file: how long it prints and what filament it takes. And what no one would
+    want to find on the bed: a piece that starts in the air (``air``: a part's name and its _air_starts) where the
+    settings lay no support."""
+    from maceff_agentcad.gcode import sliced
+    try:
+        settings, stated = sliced.settings_and_statistics(made)
+    except (OSError, ValueError):                   # the check after this says what is wrong with the file
+        return
+    said = sliced.print_words(stated)
+    if said:
+        print(f"  the slicer reckons {said}")
+    on = {key: settings.get(f"support_material{key}", "").strip() for key in ("", "_auto", "_buildplate_only")}
+    over_part = False
+    if on[""] == "0":
+        why, fix = "supports are off", "supports = true in [print], "
+    elif on["_auto"] == "0":
+        why, fix = "supports are only where they are painted", "support_material_auto = 1, "
+    elif on["_buildplate_only"] == "1":
+        why, fix, over_part = "supports stand on the build plate only", "support_material_buildplate_only = 0, ", True
+    else:
+        return
+    for name, starts in air:
+        heights = [z for z, above in starts if above or not over_part]
+        if not heights:
+            continue
+        more = f" and {len(heights) - 1} more" if len(heights) > 1 else ""
+        print(f"  warning: {why}, and {name} has {len(heights)} piece{'s' * (len(heights) > 1)} starting in the air"
+              f"{' over the part itself' if over_part else ''}: z {heights[0]:.2f} above the bed{more}. Fix: {fix}another "
+              f"pose, or a slope under it")
+
+
 def _filament_preset(base_config, target):
     """Warnings and notes from comparing the base's filament section with the preset it names (prusaslicer only).
     With no vendor bundle to read (no slicer installed and no profiles folder named), it stays quiet: staging never
@@ -259,6 +312,7 @@ def _cmd_stage(args):
     qc_printer = qcmod.printer_for(cfg, qs)
     options = {"base_config": Path(base_config)} if base_config else {}
     folders = [] if record else cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
+    declared = {}                                   # what each part's program declared for QC: its pose, what it accepts
     incomplete = []                                 # what an export's engine found missing from the mesh it wrote
     finalized = list(items)                         # the parts first: "finalize it first" before any target setting
     for folder, part_cfg in folders:
@@ -271,6 +325,7 @@ def _cmd_stage(args):
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
         finalized.append((session.name, stl, part_cfg))
+        declared[session.name] = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
         incomplete += [f"{session.name}: {text}" for text in
                        qcmod.lost_from_mesh(it.metadata, qcmod.settings(part_cfg) or qs)]
     try:
@@ -282,6 +337,7 @@ def _cmd_stage(args):
     centre = printer.bed_centre()
     grid_parts = {}                                 # parts of a grid engine, left out of the support check
     needs = []                                      # what each part asks of the plate's support threshold
+    air = []                                        # the parts with a piece that starts in the air, and where
     placed = []                                     # each part posed and centred on the bed, with its size there
     for part_name, stl, part_cfg in finalized:
         part_qc = qcmod.settings(part_cfg) or qs
@@ -292,10 +348,12 @@ def _cmd_stage(args):
                            f"file; nothing was staged")
         if not len(V):
             return _refuse(f"{part_name}: {stl} holds no triangles; nothing was staged")
-        T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
+        ann = declared.get(part_name) or qcmod.Annotated()
+        # as QC judged it: the pose the program states comes before the one in the project's file
+        pose = next((p for p in (ann.pose, part_qc.pose, qs.pose) if p is not None), None)
+        T, extent = bed_transform(V, pose, centre)
         copies = args.copies if args.copies is not None else int(part_cfg.quantity or 1)
         placed.append((part_name, stl, T, (float(extent[0]), float(extent[1]), copies)))
-        pose = part_qc.pose if part_qc.pose is not None else qs.pose
         from maceff_agentcad import stagecheck
         if part_cfg.engine in stagecheck.GRID_ENGINES:
             grid_parts.setdefault(part_cfg.engine, []).append(part_name)
@@ -304,6 +362,9 @@ def _cmd_stage(args):
             need = _support_need(stl, pose, part_qc, qc_printer)
         if need is not None:
             needs.append((part_name, need))
+        if args.slice and part_cfg.engine not in stagecheck.GRID_ENGINES:
+            starts = _air_starts(stl, pose, part_qc, ann, float(getattr(getattr(cfg, "print", None), "layer_height", 0.2) or 0.2))
+            air += [(part_name, starts)] if starts else []
     parts = [targets.JobPart(part_name, stl, copies=size[2], transform=T) for part_name, stl, T, size in placed]
     native = targets.native_tables(cfg, target.name)
     _, conflicts = targets.layer_native(mapped, native)
@@ -376,7 +437,7 @@ def _cmd_stage(args):
                         f"Fix: skirts = 0 in [slice.{target.name}], or fewer copies")
     for w in incomplete + warnings:
         print(f"  warning: {w}")
-    status = _slice_and_read(target, written, out_dir, record or cfg.project_dir) if args.slice else 0
+    status = _slice_and_read(target, written, out_dir, record or cfg.project_dir, air) if args.slice else 0
     for path, mtime in earlier.items():
         if path.is_file() and path.stat().st_mtime_ns == mtime:
             print(f"  note: {path.name} was there before this stage, sliced from an earlier project: it does not show "
@@ -414,7 +475,7 @@ def _report_leftovers(stamp, out_dir, names, file):
             print(f"  note: leftover from an interrupted stage: {shown} ({what})", file=file)
 
 
-def _slice_and_read(target, written, out_dir, intent_from):
+def _slice_and_read(target, written, out_dir, intent_from, air=()):
     """Slice the staged project headless, then read what came out as gcode check and gcode supports would:
     the settings against the intent of ``intent_from``, a project's folder or a job record (exit 1 on an error), and
     where supports touch the parts.
@@ -470,6 +531,7 @@ def _slice_and_read(target, written, out_dir, intent_from):
                 return 1
             sliced = _give_place(made, out_dir)
         print(f"sliced: {sliced}")
+        _say_print(made, air)
         checked = cmd_gcode_check(Namespace(file=str(made), project=str(intent_from), intent=None, json=False))
         # Where supports touch is advisory: a contact in a cavity is printed, not counted. A support map that cannot
         # be read at all is counted, so exit 0 still means everything that was sliced was read. Only the reading is
