@@ -166,8 +166,9 @@ class ProjectConfig:
 
     def assembly(self) -> Optional["ProjectConfig"]:
         """The project this one is a part of: the nearest folder above whose ``parts`` name this folder, or None.
-        One whose file can't be read is passed over with a warning."""
-        if self._project_dir is None:
+        One whose file can't be read is passed over with a warning. A record (a job.toml) is no part of anything,
+        wherever its folder lies."""
+        if self._project_dir is None or (self.source_file and Path(self.source_file).name != CONFIG_FILENAME):
             return None
         here = Path(self._project_dir).resolve()
         for folder in here.parents:

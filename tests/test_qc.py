@@ -235,6 +235,37 @@ def test_a_part_is_judged_in_the_pose_its_assembly_is_staged_in(tmp_path, monkey
     assert (find_project(Path(".")).assembly() or find_project(bar)).name == "asm"
 
 
+def test_an_assembly_in_an_assembly_asks_the_one_above(tmp_path, monkeypatch):
+    from maceff_agentcad.config import find_project
+    bar = _assembly(tmp_path, monkeypatch, "", "")
+    (tmp_path / "designs" / "maceff-agentcad.toml").write_text('[project]\nname = "whole"\nparts = ["*"]\n[qc]\n' + LAID)
+    for folder in (bar, bar.parent.parent):                       # as stage asks for the plate of the middle one
+        found = qc.settings_with_assembly(find_project(folder))
+        assert found.pose == {"up": [1, 0, 0]} and found.pose_from == "[qc] pose of the assembly whole"
+
+
+def test_a_print_job_in_a_projects_folder_is_no_part_of_it(tmp_path):
+    from maceff_agentcad.config import ProjectConfig
+    (tmp_path / "maceff-agentcad.toml").write_text('[project]\nname = "J"\nparts = ["*"]\n[qc]\n' + LAID)
+    (tmp_path / "job1").mkdir()
+    (tmp_path / "job1" / "job.toml").write_text('[print]\nmaterial = "PLA"\n')
+    assert qc.settings_with_assembly(ProjectConfig.load(tmp_path / "job1" / "job.toml")) is None
+
+
+@pytest.mark.parametrize("mistake", ['pose = "up"', "pose = { up = [0, 0, 0] }", 'limits = { min_wall_mm = "thin" }', "severity = 3"])
+def test_a_mistake_in_the_assemblys_qc_is_not_its_parts(tmp_path, monkeypatch, capsys, mistake):
+    from maceff_agentcad import cli
+    bar = _assembly(tmp_path, monkeypatch, "[qc]\n" + mistake + "\n", "[qc]\ngate = false\n")
+    asm = bar.parent.parent
+    capsys.readouterr()
+    cli.main(["session", "finalize", str(bar)])
+    err = capsys.readouterr().err
+    assert f"Warning: {asm / 'maceff-agentcad.toml'}: [qc]" in err and "judged without it" in err
+    with pytest.raises(ValueError, match=r"maceff-agentcad.toml: \[qc\]"):          # the assembly's own is still an error
+        from maceff_agentcad.config import find_project
+        qc.settings(find_project(asm))
+
+
 def test_a_folder_the_assembly_does_not_list_is_no_part_of_it(tmp_path, monkeypatch):
     from maceff_agentcad.config import find_project
     bar = _assembly(tmp_path, monkeypatch, "[qc]\n" + LAID, "")
