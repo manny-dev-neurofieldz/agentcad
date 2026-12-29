@@ -10,7 +10,7 @@ slicer writes after the G-code (``; estimated printing time (normal mode) = 1h 2
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Tuple, Union
 
 from maceff_agentcad.gcode import bgcode, check, layertime
 from maceff_agentcad.gcode import model as gm
@@ -64,6 +64,24 @@ def load(path: Union[str, Path]) -> Sliced:
     # that writes them after it states them just as much
     stated = {k: v for k, v in check.config_from_text(text, whole=True).items() if not is_setting_key(k)}
     return Sliced(path, "gcode", gm.parse(text), config, {}, stated)
+
+
+def settings_and_statistics(path: Union[str, Path]) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """The settings a sliced file carries and the statistics it states, without reading its moves. Raises as :func:`load`."""
+    path = Path(path)
+    if bgcode.is_bgcode(path):
+        meta = bgcode.read(path).metadata
+        return dict(meta.get("slicer_metadata", {})), {**meta.get("printer_metadata", {}), **meta.get("print_metadata", {})}
+    found = check.config_from_text(bgcode.plain_text(path), whole=True)
+    return ({k: v for k, v in found.items() if is_setting_key(k)}, {k: v for k, v in found.items() if not is_setting_key(k)})
+
+
+def print_words(stated: Dict[str, str]) -> str:
+    """How long the print takes and what filament it needs, as far as the file states them; "" when it states neither."""
+    time, grams, mm = stated_time(stated), stated_total(stated, MASS_KEY), stated_total(stated, FILAMENT_KEY)
+    amounts = ([f"{grams:.3g} g" if grams < 100 else f"{grams:.0f} g"] if grams else []) + ([f"{mm / 1000:.1f} m"] if mm else [])
+    used = f"{' or '.join(amounts)} of filament" if amounts else ""
+    return ", ".join(s for s in (f"{time['text']} to print" if time else "", used) if s)
 
 
 def parse_duration(text: Optional[str]) -> Optional[int]:
