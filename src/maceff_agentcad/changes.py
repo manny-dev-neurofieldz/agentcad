@@ -70,7 +70,7 @@ def read_faces(shape) -> List[Dict[str, Any]]:
         kind = str(f.geom_type).split(".")[-1].lower()
         box = f.bounding_box()
         rec: Dict[str, Any] = {"kind": kind, "area": float(f.area), "at": _v(f.center(CenterOf.MASS)),
-                               "low": _v(box.min), "high": _v(box.max), "spread": _spread(f)}
+                               "low": _v(box.min), "high": _v(box.max), "spread": _spread(f), "face": f}
         try:
             if kind == "plane":
                 rec["normal"] = _v(f.normal_at())
@@ -85,7 +85,7 @@ def read_faces(shape) -> List[Dict[str, Any]]:
                 out_of_axis = [a - b for a, b in zip(_v(p), _along(rec["foot"], d, _dot(_v(p), d)))]
                 rec["hollow"] = _dot(_v(f.normal_at(p)), out_of_axis) < 0
         except Exception:  # noqa: BLE001 - a face the kernel can't describe is counted with its kind alone
-            rec = {k: rec[k] for k in ("kind", "area", "at", "low", "high", "spread")}
+            rec = {k: rec[k] for k in ("kind", "area", "at", "low", "high", "spread", "face")}
         out.append(rec)
     return out
 
@@ -122,6 +122,26 @@ def _leftover(old, new, same) -> Tuple[List, List]:
     """What each side has that the other hasn't."""
     return ([f for f in old if not any(same(f, g) for g in new)],
             [g for g in new if not any(same(f, g) for f in old)])
+
+
+def _over(f, g) -> bool:
+    """Whether the boxes of two faces share more than an edge."""
+    for lo, hi, lo2, hi2 in zip(f["low"], f["high"], g["low"], g["high"]):
+        thin = min(hi - lo, hi2 - lo2) <= SAME_MM
+        if min(hi, hi2) - max(lo, lo2) <= (-SAME_MM if thin else SAME_MM):
+            return False
+    return True
+
+
+def _elsewhere(faces, others, same) -> List[Dict[str, Any]]:
+    """The faces whose plane or cylinder the other part has too, with nothing of it where the face is: a post gone
+    from a grid of posts, whose sides others still share."""
+    out = []
+    for f in faces:
+        on = [g for g in others if same(f, g)]
+        if on and not any(_over(f, g) for g in on):
+            out.append(f)
+    return out
 
 
 def _paired(old, new, cost) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
@@ -250,6 +270,40 @@ def _rest_words(kind: str, faces, word: str) -> List[Dict[str, Any]]:
 _OTHER = {"cone": "conical", "sphere": "ball", "torus": "ring-shaped"}
 
 
+#: Where along an edge its points are taken, and at most how many of a part's curves, and of its lines and
+#: circles, are asked for.
+_ALONG, _ASKED = (0.0, 0.13, 0.31, 0.57, 0.83), 300
+
+
+def _sides(shape) -> List[Tuple]:
+    """Each side of a part with its box."""
+    return [(f, _v(b.min), _v(b.max)) for f in shape.faces() for b in (f.bounding_box(),)]
+
+
+def _edges_lie_on(shape, sides, R=None, t=None) -> bool:
+    """Whether points along the edges of ``shape``, moved, lie on ``sides`` (``_sides`` of the other part): a lobed side turned about its
+    own middle keeps its area, its centre and its moments. On the sides and not the edges, for the seam of a round one
+    can be anywhere."""
+    import numpy as np
+    from build123d import Vertex
+    plain: Tuple[List, List] = ([], [])                    # the curves, then the lines and circles, which the moments settle
+    for e in shape.edges():
+        plain[str(e.geom_type).split(".")[-1] in ("LINE", "CIRCLE")].append(e)
+    points = []
+    for edges in plain:                                    # whole edges are left out, not places along them
+        some = edges[::max(1, math.ceil(len(edges) * len(_ALONG) / _ASKED))]
+        points += [_v(e.position_at(s)) for e in some for s in _ALONG]
+    room = 10 * SAME_MM
+    for p in points:
+        q = np.array(p) if R is None else np.array(R) @ np.array(p) + np.array(t)
+        at = Vertex(*(float(x) for x in q))
+        # no side has the point on it but one whose box holds it, or nearly
+        near = (f for f, lo, hi in sides if all(a - room <= x <= b + room for a, x, b in zip(lo, q, hi)))
+        if all(f.distance_to(at) >= 5 * SAME_MM for f in near):
+            return False
+    return True
+
+
 def _other_words(old, new) -> List[Dict[str, Any]]:
     """Sides that are neither flat nor cylindrical, by kind: how many came, went, or are not what they were. One
     that a neighbour trims otherwise counts as changed, since these faces are not set beside each other in detail."""
@@ -257,7 +311,8 @@ def _other_words(old, new) -> List[Dict[str, Any]]:
 
     def alike(f, g):
         return (abs(f["area"] - g["area"]) <= 1e-4 * f["area"] + 1e-3 and math.dist(f["at"], g["at"]) < 5 * SAME_MM
-                and np.abs(np.subtract(f["spread"], g["spread"])).max() <= 1e-3 * np.trace(f["spread"]) + 1e-6)
+                and np.abs(np.subtract(f["spread"], g["spread"])).max() <= 1e-3 * np.trace(f["spread"]) + 1e-6
+                and _edges_lie_on(f["face"], _sides(g["face"])))
     named = [[dict(f, name=_OTHER.get(f["kind"], "free-form")) for f in faces if "axis" not in f and "normal" not in f]
              for faces in (old, new)]
     out = []
@@ -363,9 +418,9 @@ def _tries(old, new, a, b):
     yield from mirrored
 
 
-def rigid_motion(old, new):
+def rigid_motion(old, new, borne_out=lambda R, t: True):
     """The turn (a 3 x 3 matrix, a mirroring one only where no turn does) and the shift that lay the faces ``old``
-    on the faces ``new``, or None when none does."""
+    on the faces ``new``, or None when none does. ``borne_out`` has the last word on each."""
     import numpy as np
     if len(old) != len(new) or not old:
         return None
@@ -375,7 +430,7 @@ def rigid_motion(old, new):
     a, b = (x[0] @ x[1] / x[0].sum() for x in (A, B))
     for R in _tries(A, B, a, b):
         t = b - R @ a
-        if _lies_on(A, B, R, t):
+        if _lies_on(A, B, R, t) and borne_out(R, t):
             return R, t
     return None
 
@@ -432,14 +487,16 @@ def kept_faces(shape) -> Optional[List[Dict[str, Any]]]:
 def compare_faces(old, new, was: float, now: float) -> Dict[str, Any]:
     """``face_changes`` from what ``read_faces`` gave of each part, and their volumes."""
     # a hollow and a body of its shape have the same faces
-    moved = rigid_motion(old, new) if abs(now - was) <= 1e-4 * max(abs(was), abs(now)) + 1e-3 else None
+    sides = _sides(candidate)
+    moved = rigid_motion(old, new, lambda R, t: _edges_lie_on(original, sides, R, t)) if abs(now - was) <= 1e-4 * max(abs(was), abs(now)) + 1e-3 else None
     if moved is not None:
         return {"same_part": True, "motion": motion_words(*moved), "changes": []}
     said: List[Dict[str, Any]] = []
     for kind, need, same, cost in (("cylinder", "axis", _same_round, _round_cost), ("plane", "normal", _same_flat, _flat_cost)):
-        a = _joined([f for f in old if need in f], same)
-        b = _joined([f for f in new if need in f], same)
-        pairs, gone, came = _paired(*_leftover(a, b, same), cost)
+        each, each2 = [f for f in old if need in f], [f for f in new if need in f]
+        gone, came = _leftover(_joined(each, same), _joined(each2, same), same)
+        gone, came = gone + _elsewhere(each, each2, same), came + _elsewhere(each2, each, same)
+        pairs, gone, came = _paired(gone, came, lambda f, g: None if same(f, g) else cost(f, g))
         for f, g in pairs:
             said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g)})
         for word, rest in (("gone", gone), ("new", came)):
