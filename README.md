@@ -68,7 +68,7 @@ Each walkthrough is one session as an agent lives it: the goal, the skill and th
 
 - [A hex tray in OpenSCAD](examples/hex_tray/WALKTHROUGH.md): pockets that meet at their corners, found by looking and measured by QC, fixed in two steps; then staged and its slice checked.
 - [A pegboard hook in build123d](examples/j_hook/WALKTHROUGH.md): three print orientations tried, a quiet QC report that broke the peg's fit, and a decision.
-- [A gyroid support plug in VoxelCAD](examples/gyroid_support_plug/WALKTHROUGH.md): the right printer, a part in pieces the render could not show, and a skin whose cost only the render showed.
+- [A gyroid support plug in VoxelCAD](examples/gyroid_support_plug/WALKTHROUGH.md): the right printer, specks at the cut edge the render could not show, and a skin whose cost only the render showed.
 - [A peg and its plate](examples/peg_plate/WALKTHROUGH.md): a clearance chosen with both bodies, an insertion sweep, a pass read with its number, and a census of what is in each hole before the plate is changed.
 - [A plate rebuilt from its STEP](examples/plate_recovery/WALKTHROUGH.md): numbers recovered by the probes, not traced, and a gate that passed while the windows did not.
 - [A snap arm and its stop](examples/snap_arm/WALKTHROUGH.md): a part whose job is to bend, read by the flex probe: what a press does with and without the post, and how the snap feels.

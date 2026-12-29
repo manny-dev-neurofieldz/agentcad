@@ -5,7 +5,7 @@ validation, overrides and settings through the registry. These tests pin
 what is specific to a subprocess-hosted voxel engine: the resolution
 settings actually reaching the model (a grid target by default, an explicit
 voxel size when given), the oversize-grid warning, the timeout, and the
-measured metadata (volume from the occupied count, solids by connectivity).
+measured metadata (volume from the occupied count, solids from the mesh).
 """
 
 import time
@@ -165,6 +165,34 @@ def test_two_separated_bodies_count_as_two_solids(engine, tmp_path):
     assert result.success, result.errors
     assert result.metadata["counts"]["solids"] == 2
     assert result.metadata["volume"] == pytest.approx(2 * 64.0, rel=0.05)
+
+
+#: a body, and beside it what the mesh drops, what the grid alone joins, or a hollow: (source, pieces on the grid, solids)
+BODIES = {
+    "a speck the filter smooths away": (
+        "from voxelcad import Cube\ndef build():\n"
+        "    return Cube(10.0) | Cube([0.3, 0.3, 0.3]).translate([13, 5, 5])\n", 2, 1),
+    "a neck the mesh loses": (
+        "from voxelcad import Cube\ndef build():\n"
+        "    return Cube(5.0) | Cube(5.0).translate([10, 0, 0]) | Cube([7, 0.3, 0.3]).translate([4, 2.5, 2.5])\n", 1, 2),
+    "a hollow": (
+        "from voxelcad import Cube, Sphere\ndef build():\n"
+        "    return Cube(10.0) - Sphere(r=3).translate([5, 5, 5])\n", 1, 1),
+}
+
+
+@pytest.mark.parametrize("method", ["fast_smooth", "cdt"])
+@pytest.mark.parametrize("case", BODIES)
+def test_the_solid_count_is_the_meshs_and_the_grids_pieces_stand_beside_it(tmp_path, case, method):
+    text, pieces, solids = BODIES[case]
+    src = tmp_path / "part.py"
+    src.write_text(text)
+    engine = get_engine("voxelcad", settings={"voxel_size": 0.25, "surface_method": method})
+    drawn = engine.render(src, tmp_path / "out", views=["iso"], image_size=64)
+    written = engine.export(src, tmp_path / "part.stl")
+    for result in (drawn, written):
+        assert result.success, result.errors
+        assert (result.metadata["voxel_pieces"], result.metadata["counts"]["solids"]) == (pieces, solids)
 
 
 def test_module_level_model_is_harvested_and_overrides_are_reported(engine, tmp_path):

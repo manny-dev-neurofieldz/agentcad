@@ -210,6 +210,10 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
         rep.lines.append(f"{'valid':<10} {cur['is_valid']}")
     if "grid_resolution" in cur:
         rep.lines.append(f"{'grid':<10} {_fmt(cur['grid_resolution'])} at {_fmt(cur.get('voxel_size'))}")
+    pieces, solids = cur.get("voxel_pieces"), counts.get("solids")
+    if pieces is not None and solids is not None and int(pieces) != int(solids):
+        why = "the mesh drops the smallest or joins them" if pieces > solids else "a thin neck is not in the mesh"
+        rep.lines.append(f"{'pieces':<10} {pieces} on the grid, {solids} in the mesh: {why}")
     if "runtime_s" in cur:
         rep.lines.append(f"{'runtime':<10} {_fmt(cur['runtime_s'])} s")
 
@@ -218,7 +222,6 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
         on_mesh = rec.get("about") == "mesh"
         rep.warn("mesh_complete" if on_mesh else "build_warning", "mesh" if on_mesh else "build", None, "no warning",
                  warning_text(rec), layer="the engine")
-    solids = counts.get("solids")
     expect = expected_solids if expected_solids is not None else cur.get("expected_solids")
     if solids is not None and expect is not None and int(solids) != int(expect):
         rep.warn("solid_count", "solids", solids, str(expect),

@@ -2,6 +2,8 @@
 warnings that name this project's failure modes. Pure functions, no engine.
 """
 
+import pytest
+
 from maceff_agentcad.report import feature_effect, render_lines
 
 BOX = {
@@ -40,6 +42,16 @@ def test_a_source_change_with_no_measurable_effect_warns():
     # the same numbers with an unchanged source are simply a no-op, not a warning
     quiet = feature_effect(BOX, _with(), source_changed=False)
     assert not quiet.warnings
+
+
+@pytest.mark.parametrize("pieces, solids, says, warned", [
+    (4, 1, "4 on the grid, 1 in the mesh: the mesh drops", False),
+    (1, 2, "1 on the grid, 2 in the mesh: a thin neck", True), (2, 2, None, True), (1, 1, None, False)])
+def test_the_grids_pieces_are_named_where_the_mesh_has_another_count(pieces, solids, says, warned):
+    rep = feature_effect(None, {"volume": 1.0, "counts": {"solids": solids}, "voxel_pieces": pieces, "expected_solids": 1})
+    lines = [line for line in rep.lines if line.startswith("pieces")]
+    assert (says in lines[0]) if says else not lines
+    assert any(f"solids {solids} != expected 1" in w for w in rep.warnings) == warned
 
 
 def test_solids_short_edges_and_validity_each_warn():
