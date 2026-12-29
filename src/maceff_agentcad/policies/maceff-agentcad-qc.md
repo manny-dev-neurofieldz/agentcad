@@ -11,7 +11,7 @@ Every print problem found after a print was a number that could have been read b
 
 ## Reaching for It
 
-- Before a finished part is staged or printed: `maceff_agentcad qc PROJECT` judges its latest iteration against its printer's design rules (walls, features, overhangs, bridges, the bed).
+- Before a finished part is staged or printed: `maceff_agentcad qc PROJECT` judges its latest iteration against its printer's design rules (walls, features, overhangs, bridges, pieces that start in the air, the bed).
 - A rule that a feature breaks on purpose: declare the feature and its suppression in the program (`maceff_agentcad.annotate`, section 2) rather than ignoring the warning.
 - Which way up to print a part: `maceff_agentcad poses PROJECT` measures it in several poses, for each declared surface (section 3).
 - Which printer the rules come from: `maceff_agentcad printers` (`maceff-agentcad-printers`).
@@ -25,11 +25,16 @@ Every print problem found after a print was a number that could have been read b
 
 **1.1 Bridges and Floors**
 - When is a ceiling a bridge, and how is its span measured?
+- What does an opening in a ceiling change, such as a screw's hole in the bottom of its pocket?
 - How is a floor too thin across the layers found?
 
 **1.2 A Mesh That Is Not All of the Part**
 - What says that a wall is missing from the mesh QC measures?
 - How is such a loss made an error, or accepted?
+
+**1.3 Crowns and Starts in the Air**
+- What does QC say of a round hole that lies on its side, and what helps?
+- When does a piece start in the air, and why is that worse than an overhang?
 
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?
@@ -92,9 +97,10 @@ Every print problem found after a print was a number that could have been read b
 Measured today, on the mesh in its print pose:
 
 - `build_volume`: the part's extent against the printer's build volume (section 3).
-- `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
+- `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall, and so are the two sides of a corner of 30 degrees or more read a little further out. A sharper edge is a blade, and is judged as thin. A width within 0.005 mm of its limit is at it. A neck that ends in a point is crossed by no such ray (two square holes that come corner to corner, a notch that reaches almost through), so from each inward corner of a section, one that turns by 20 degrees or more, the nearest boundary across the material is measured too; not on the mesh of a voxel engine, whose grid leaves small corners of its own. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
 - `max_overhang`: faces turned down further than the limit from vertical (by more than 0.1 degrees, for an STL rounds its coordinates), the face on the bed (within one layer of the lowest point) and the ceilings of bridges excepted, grouped into regions that share a vertex, each with its area and worst angle.
 - `max_bridge` and the floors (section 1.1).
+- `starts_in_air`: a piece whose first layer has nothing under it (section 1.3).
 - `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
 
 A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know.
@@ -105,11 +111,19 @@ A part is judged against `--printer NAME` when given, else the project's `[qc] p
 
 A ceiling is a set of faces within 5 degrees of facing straight down, above the first layer, joined where they share a vertex. Along each principal axis of its footprint (from the footprint's exact second moments), material within reach beyond both ends means the ceiling is held there; the reach is 2 mm or a fifth of the ceiling's extent, whichever is larger, so a fillet between a ceiling and its support still finds the support. A ceiling held along an axis is a bridge, and its span is its extent along that axis, the shorter one when it is held along both (a roof held all round). A bridge longer than `max_bridge_mm` is a `max_bridge` finding, unless the project's `[print]` table states `supports = true`, in which case the report lists it as supported. A ceiling held at one end or none is a cantilever or a floating roof, and stays an overhang. Every bridge is listed in the report with its span, width and verdict. The material has to be joined to the ceiling: a post across an air gap holds nothing.
 
+An opening in a ceiling cuts the strands that would cross it, and each is then held at one end. Where that is more than a quarter of the ceiling along every axis it is held on, it is no bridge but an overhang, and the finding says how long the cut strands are: the ring round a screw's hole, when the pocket for its head faces the bed. A single layer across the opening, cut out after printing, makes a bridge of it. A pillar in the opening holds the strands, and cuts nothing.
+
 A floor is found across the layers, which the in-layer width cannot do: each layer of a thin horizontal plate is wide. Vertical lines on a grid over the part (spaced at the wall limit, or the part's width over 120 when that is larger) give the material along z; a run shorter than the wall limit is thin there. A thin run whose grid neighbours have no thin run at that height is the rim of a thin area (a chamfer or a fillet), and is left out. Each thin area is judged by its median thickness, as a wall is, and reports its thinnest run and its area.
 
 ### 1.2 A Mesh That Is Not All of the Part
 
 QC measures the exported mesh, so a wall that is not in the mesh is a wall no other rule can find thin. VoxelCAD compares its mesh with its voxels, and each loss it reports about the export QC reads (`maceff-agentcad-engines`, section 5) is a `mesh_complete` finding with the place and the setting to change. It is a warning; `[qc] severity = { mesh_complete = "error" }` makes the gate hold such a part, and `suppress("mesh_complete", why=...)` in the program accepts it. `maceff_agentcad stage` repeats the ones not accepted. It takes no `box`, since the finding is about the whole mesh. No finding is not proof, since the check has limits of its own. Where the installed VoxelCAD makes no such check, the report lists `mesh_complete` as not measured. The other engines' meshes follow the part's own faces, not a grid, and have no such entry.
+
+### 1.3 Crowns and Starts in the Air
+
+The roof of a round hole that lies on its side, of an arch or of a dome is one `max_overhang` finding, which calls it a crown and says how far across it is: both its rims stand on material and it covers all that lies between them. The width is that of the part past the limit, so at 45 degrees about 0.7 of a round hole's diameter. A crown a few millimetres across may print with a slight droop, and drilling cures it; a teardrop avoids it. QC has no limit for a crown's width and does not guess one: accept a small one with `suppress("max_overhang", why=..., box=...)`.
+
+A piece starts in the air where the part's surface has a low point above the first layer, with the material over it, and rises by more than a layer before it meets anything that reaches lower: the bottom of a mug's handle, a post that hangs from a lid. Its first layer is drawn on nothing and falls, where an overhang at least hangs on to the layer under it. `starts_in_air` gives the place and the height at which the piece joins the rest, one finding for each start. It is a warning, and none is made where the project's `[print]` table states `supports = true`; the report lists those starts all the same.
 
 ## 2 Limits and Their Layers
 
@@ -180,7 +194,7 @@ A program can state its own pose instead, with `print_pose(up=..., spin_deg=...)
 
 The build-volume rule takes the part's extent in that pose. A part taller than the build height is an error, since no turn on the bed helps. A footprint that fits the bed as posed passes. A footprint that fits only when turned about the vertical is a warning that names the turn, trying a quarter turn first and then the smallest turn that fits. A footprint that fits at no turn is an error.
 
-Before a pose is declared, `maceff_agentcad poses PROJECT` measures the part's own pose beside the other axes (or beside each `--up DIR`): the height and whether it fits the printer, the area on the bed, the area that overhangs past the limit and is no bridge, the longest bridge, and for each declared feature the area of it that lies on the bed or overhangs. A sealing face, an optical face or one against skin should do neither, so declare such a face as a feature with a thin box round it first. The command ranks nothing and slices nothing: the overhang area says where support would touch, not how much of it there would be. Sliced with PrusaSlicer's automatic supports, three parts in six poses each kept their best and worst pose, with support touching a half to four fifths of the area given, but poses whose areas differed by less than about 40 % could change places; three poses with no overhang but a bridge of 8 mm or more still got some, so read the bridge column too. Slice the one or two poses that remain (`maceff_agentcad stage --slice`) before choosing.
+Before a pose is declared, `maceff_agentcad poses PROJECT` measures the part's own pose beside the other axes (or beside each `--up DIR`): the height and whether it fits the printer, the area on the bed, the area that overhangs past the limit and is no bridge, the longest bridge, how many pieces start in the air (section 1.3), and for each declared feature the area of it that lies on the bed or overhangs. A sealing face, an optical face or one against skin should do neither, so declare such a face as a feature with a thin box round it first. The command ranks nothing and slices nothing: the overhang area says where support would touch, not how much of it there would be. Sliced with PrusaSlicer's automatic supports, three parts in six poses each kept their best and worst pose, with support touching a half to four fifths of the area given, but poses whose areas differed by less than about 40 % could change places; three poses with no overhang but a bridge of 8 mm or more still got some, so read the bridge column too. Slice the one or two poses that remain (`maceff_agentcad stage --slice`) before choosing.
 
 ## 4 Reading a Report
 
@@ -206,7 +220,7 @@ With `[qc] gate = true`, an error holds the part back: finalize still writes the
 
 ## 6 Recipes
 
-The hex tray example's first version (`walkthrough/v1.scad`, before its walkthrough fixed it) judged against the default printer. Its top view already shows pockets meeting corner to corner; QC puts numbers and places on it: walls of 0.56 mm between the offset rows against a 0.9 mm limit.
+The hex tray example's first version (`walkthrough/v1.scad`, before its walkthrough fixed it) judged against the default printer. QC finds the slivers its pockets leave along the rim, against the 0.45 mm of the smallest feature.
 
 ```console
 # recipe: examples
@@ -217,12 +231,12 @@ Iteration v1 recorded
 $ maceff_agentcad qc examples/hex_tray
 hex_tray v1 against Original Prusa MK4
 ok: build_volume
-warning: min_wall: a wall 0.564 mm thick
+warning: min_feature: a wall 0.017 mm thick
 limits: min_wall_mm 0.9
-qc: 0 error(s), 27 warning(s)
+qc: 0 error(s), 4 warning(s)
 ```
 
-Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. Here the cause is in the source: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours nearly meet. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
+Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. What it doesn't say is as telling: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours run into each other and the walls between them are missing. QC measures the material a part has, and a wall that isn't there is not a thin one: the top view shows it. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
 
 The same tray in other poses, before one is declared:
 

@@ -1056,11 +1056,16 @@ Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 
 **1.1 Bridges and Floors**
 - When is a ceiling a bridge, and how is its span measured?
+- What does an opening in a ceiling change, such as a screw's hole in the bottom of its pocket?
 - How is a floor too thin across the layers found?
 
 **1.2 A Mesh That Is Not All of the Part**
 - What says that a wall is missing from the mesh QC measures?
 - How is such a loss made an error, or accepted?
+
+**1.3 Crowns and Starts in the Air**
+- What does QC say of a round hole that lies on its side, and what helps?
+- When does a piece start in the air, and why is that worse than an overhang?
 
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?
