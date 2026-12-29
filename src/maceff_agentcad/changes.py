@@ -40,6 +40,13 @@ def _one_way(d) -> Tuple[float, ...]:
     return tuple(d)
 
 
+def radius_of(face) -> float:
+    """A cylinder's radius, asked of the kernel: build123d's ``Face.radius`` is None where a cut left the face on a
+    trimmed surface."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    return float(BRepAdaptor_Surface(face.wrapped).Cylinder().Radius())
+
+
 def _turn_of(face) -> float:
     """How far a cylinder's face goes round, in radians."""
     from OCP.BRepTools import BRepTools
@@ -80,7 +87,7 @@ def read_faces(shape) -> List[Dict[str, Any]]:
                 d = _one_way(_v(axis.direction))
                 o = _v(axis.position)
                 rec["axis"], rec["foot"] = d, _along(o, d, -_dot(o, d))       # the axis' point nearest the origin
-                rec["radius"], rec["turn"] = float(f.radius), _turn_of(f)
+                rec["radius"], rec["turn"] = radius_of(f), _turn_of(f)
                 p = f.position_at(0.5, 0.5)
                 out_of_axis = [a - b for a, b in zip(_v(p), _along(rec["foot"], d, _dot(_v(p), d)))]
                 rec["hollow"] = _dot(_v(f.normal_at(p)), out_of_axis) < 0

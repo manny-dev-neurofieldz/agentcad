@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad.changes import radius_of
+
 #: Two cylinder faces are one feature when their axes are this close (mm) and parallel, with equal radii.
 AXIS_TOL = 1e-3
 #: A member is a counterpart of a feature when it occupies the feature's region by more than this volume (mm^3),
@@ -130,7 +132,7 @@ def _cylinders(shape, said: Optional[List[str]] = None) -> List[Dict[str, Any]]:
             continue
         try:
             ax = f.axis_of_rotation
-            r = float(f.radius)
+            r = radius_of(f)
         except Exception as e:
             _failed(said, f"a cylindrical face at {_round(_vec(f.center()))} (its axis)", e, None)
             continue

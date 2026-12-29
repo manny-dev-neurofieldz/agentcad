@@ -260,3 +260,28 @@ def test_far_points_have_the_exact_distance(name, monkeypatch):
                                      axis=1).min() for p in P])
     assert np.allclose(fit._surface_distances(P, lattice), brute, atol=1e-9)
     assert math.isfinite(brute.max())
+
+
+def test_a_post_on_a_trimmed_surface_is_a_cylinder_all_the_same(tmp_path):
+    """Posts that touch the walls of their box: the cut leaves some of them on a trimmed surface, for which build123d
+    gives no radius. They are cylinders with a radius for compare, for the inventory and for the mates census."""
+    from build123d import Align, Box, BuildPart, Cylinder, GridLocations, Locations, Mode
+
+    from maceff_agentcad import census, probe
+    from maceff_agentcad.changes import read_faces
+    low = (Align.CENTER, Align.CENTER, Align.MIN)
+    with BuildPart() as made:
+        Box(60, 40, 25, align=low)
+        with Locations((0, 0, 2)):
+            Box(56, 36, 25, align=low, mode=Mode.SUBTRACT)
+        with GridLocations(48, 28, 2, 2):
+            with Locations((0, 0, 2)):
+                Cylinder(4, 20, align=low)
+                Cylinder(1.6, 20, align=low, mode=Mode.SUBTRACT)
+    part = made.part
+    assert any(f.radius is None for f in part.faces() if "CYLINDER" in str(f.geom_type)), "the case is no longer made"
+    radii = [f.get("radius") for f in read_faces(part) if f["kind"] == "cylinder"]
+    assert radii and all(r == pytest.approx(4) or r == pytest.approx(1.6) for r in radii)
+    assert all(c["radius"] for c in probe.inventory(part)["cylinders"])
+    said = []
+    assert len(census._cylinders(part, said)) == 8 and not said
