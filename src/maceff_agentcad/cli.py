@@ -59,7 +59,7 @@ def _check_source(engine, source, args, defines=None, flag="-D", cfg=None):
     if cfg is not None:                                              # a session keeps to its project's engine
         from maceff_agentcad.engines import engines_of
         able = engines_of(source)
-        if cfg.engine not in able:
+        if cfg.engine not in able and (able or source.suffix.lower() != engine.file_extension):
             what = f"a source for {' or '.join(able)}" if able else f"a {source.suffix or 'file without an extension'}, which no engine reads"
             print(f"Error: {source.name} is {what}; this project's engine is {cfg.engine}, which reads "
                   f"{engine.file_extension} files. Nothing was run."
