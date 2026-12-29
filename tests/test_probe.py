@@ -199,6 +199,21 @@ def test_probe_fillet_says_when_the_edges_only_run_into_each_other(tmp_path, cap
     assert "takes up to about 2.4" in out or "takes up to about 2.5" in out, out
 
 
+def test_probe_fillet_names_the_pairs_that_fail_together(tmp_path, capsys, monkeypatch):
+    """A slot 4 mm wide takes 3 mm at each corner, but not at both corners of its narrow end."""
+    slot = ("from build123d import *\ndef build(r=3.0):\n    b = Box(40, 30, 10) - Pos(0, 11, 0) * Box(20, 4, 10)\n"
+            "    return fillet(b.edges().filter_by(Axis.Z), r)\n")
+    from maceff_agentcad import probe
+    _, out, _ = _fillet(capsys, tmp_path, slot)
+    res = probe.fillet_probe(tmp_path / "part.py")
+    assert [(c["i"], c["j"], round(c["apart"], 6)) for c in res["clashes"]["pairs"]] == [(4, 5, 4.0), (6, 7, 4.0)]
+    assert "    edges 4 and 5 fail as a pair: 4.000 mm apart" in out.splitlines() and "tried:" not in out
+
+    monkeypatch.setattr(probe, "PAIRS", 1)                   # a long chain is not tried to the end, and says so
+    _, out, _ = _fillet(capsys, tmp_path, slot)
+    assert "    tried: the nearest 1 of 28 pairs" in out.splitlines()
+
+
 def test_probe_fillet_sees_a_solids_own_method_and_an_iterator_of_edges(tmp_path, capsys):
     text = ("from build123d import *\ndef build(r=6.0):\n    b = Box(20, 10, 8)\n"
             "    b = b.fillet(1.0, (e for e in b.edges().filter_by(Axis.Z)))\n"

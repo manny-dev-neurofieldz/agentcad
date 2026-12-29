@@ -58,7 +58,7 @@ The probe reports:
 - the live part the selected edges belong to: volume, solid count, face and edge counts, validity;
 - each selected edge: type, length and midpoint, marked SHORT when shorter than `--short` (default 0.2 mm);
 - every short edge of the live part that touches the selection: the steps a fillet runs into;
-- for a call that fails, about the largest size the whole selection takes, and what each edge takes alone. When each takes the full size alone, they run into each other: two opposite edges of a narrow face, for one. `--radii` tries the sizes you name instead, also on a call that builds;
+- for a call that fails, about the largest size the whole selection takes, and what each edge takes alone. When each takes the full size alone, they run into each other: two opposite edges of a narrow face, for one. The probe then names the pairs that already fail together, nearest first, with the distance between the two: each needs its own size from the material between them, so half that distance is the usual limit. `--radii` tries the sizes you name instead, also on a call that builds;
 - whether the live part is watertight.
 
 On a sketch the selection is corners: each is given with the lengths of the two sides that meet there.

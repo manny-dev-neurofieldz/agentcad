@@ -848,6 +848,18 @@ def _open_edges(live) -> Dict[str, Any]:
 
 #: The parts of its own size a failing call is tried at.
 SHARES = (0.75, 0.5, 0.25, 0.1)
+#: How many pairs of a failing call's edges are tried together, the nearest first.
+PAIRS = 60
+
+
+def _clashes(call: Call, size: float) -> Dict[str, Any]:
+    """The pairs of a call's edges (or corners) that already fail at ``size`` when each takes it alone, nearest first,
+    each with the distance between the two."""
+    from itertools import combinations
+    pairs = sorted(((float(a.distance_to(b)), i, j) for (i, a), (j, b) in combinations(enumerate(call.objects), 2)))
+    return {"pairs": [{"i": i, "j": j, "apart": apart} for apart, i, j in pairs[:PAIRS]
+                      if call.attempt([call.objects[i], call.objects[j]], size) != "ok"],
+            "tried": min(len(pairs), PAIRS), "of": len(pairs)}
 
 
 def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = None,
@@ -876,7 +888,7 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
         "builds": failed is None, "error": failed,
         "calls": [{"op": c.op, "index": numbers[id(c)], "line": c.line, "size": c.size, "error": c.failure()} for c in calls],
         "n_selected": len(cap.objects), "live_part": None, "chain": [], "steps": [], "whole": {}, "largest": None,
-        "each": [], "watertight": None, "note": None}
+        "each": [], "clashes": None, "watertight": None, "note": None}
     if early and defines:
         out["note"] = f"the module code fails before -D {', '.join(sorted(defines))} is used: this is the program at its defaults"
     if live is None:
@@ -939,6 +951,8 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
                     row["takes"] = r
                     break
             out["each"].append(row)
+        if own and not radii and len(cap.objects) > 1 and all((row["takes"] or 0) >= size for row in out["each"]):
+            out["clashes"] = _clashes(cap, size)
     if solid:
         out["watertight"] = _open_edges(live)
     return out
@@ -982,6 +996,16 @@ def render_fillet_probe(res: Dict[str, Any]) -> List[str]:
     alone = [row["takes"] for row in res["each"]]
     if not res["builds"] and len(alone) > 1 and all(t is not None and t >= size for t in alone):
         lines.append(f"  each {what} takes {size:g} alone: together they run into each other")
+        clashes = res["clashes"] or {"pairs": [], "tried": 0, "of": 0}
+        for c in clashes["pairs"][:4]:
+            lines.append(f"    {what}s {c['i']} and {c['j']} fail as a pair: "
+                         + (f"{c['apart']:.3f} mm apart" if c["apart"] > 1e-6 else "they meet"))
+        if len(clashes["pairs"]) > 4:
+            lines.append(f"    and {len(clashes['pairs']) - 4} more pair(s)")
+        if clashes["tried"] < clashes["of"]:
+            lines.append(f"    tried: the nearest {clashes['tried']} of {clashes['of']} pairs")
+        elif not clashes["pairs"]:
+            lines.append("    no two of them fail as a pair: it takes more than two")
     elif len(alone) > 1 and alone[0] is not None and len(set(alone)) == 1:
         lines.append(f"  each {what} alone takes {alone[0]:.4g}")
     else:
