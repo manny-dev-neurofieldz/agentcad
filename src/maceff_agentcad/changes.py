@@ -400,9 +400,55 @@ def _frame(u, v):
     return np.stack([x, np.cross(z, x), z], axis=1)
 
 
-def _tries(old, new, a, b):
+def _corners(faces):
+    """The corners of a part's sides, each once; a round side has one on its seam."""
+    import numpy as np
+    points = [_v(v) for f in faces for v in f["face"].vertices()]
+    return np.unique(np.round(np.array(points), 6), axis=0) if points else np.zeros((0, 3))
+
+
+def _beside(axis, mid, whole, spreads, areas, corners):
+    """What a part has beside an axis through its middle, for the angle about it: directions, each with numbers that
+    a turn leaves as they are. The corners, and the longest way across of the part and of its uneven sides."""
+    import numpy as np
+    out = []
+    for p in corners:
+        d = p - mid
+        up = d @ axis
+        side = d - up * axis
+        far = np.linalg.norm(side)
+        if far > 20 * SAME_MM:
+            out.append(((0.0, far, up), side / far, False))
+    across = np.eye(3) - np.outer(axis, axis)
+    for n, m in enumerate([whole, *spreads]):
+        size, way = np.linalg.eigh(across @ m @ across + 2 * np.trace(m) * np.outer(axis, axis))
+        if size[1] - size[0] > 1e-2 * np.trace(m):              # the axis itself comes last
+            out.append(((1.0 if n else 2.0, areas[n - 1] ** 0.5 if n else 0.0, 0.0), way[:, 0], True))
+    return out
+
+
+def _angles(u, w, beside, beside2):
+    """The turns that lay axis ``u`` on ``w`` and something beside the one on its like beside the other: from the one
+    with the fewest likes. As they are, and mirrored."""
+    import numpy as np
+
+    def likes(sign):
+        return [i for i, _, _ in beside2 if max(abs(x - y) for x, y in zip(i, sign)) < 10 * SAME_MM]
+    if not beside or not beside2:
+        return
+    sign, side, both_ways = min(beside, key=lambda b: (len(likes(b[0])) * (2 if b[2] else 1) or math.inf))
+    F = np.stack([u, side, np.cross(u, side)], axis=1)
+    for sign2, side2, _ in beside2:
+        if max(abs(x - y) for x, y in zip(sign, sign2)) < 10 * SAME_MM:
+            for way in ((side2, -side2) if both_ways else (side2,)):
+                G = np.stack([w, way, np.cross(w, way)], axis=1)
+                yield G @ F.T, G @ np.diag([1.0, 1.0, -1.0]) @ F.T
+
+
+def _tries(old, new, a, b, corners=lambda: ((), ())):
     """The turns worth a try, likeliest first: none, the quarter turns, those that lay two faces of ``old`` and the
-    middle on two faces of ``new`` as large and as far apart, and for a part round about an axis the turn of that."""
+    middle on two faces of ``new`` as large and as far apart, and for a part with every centre on one line the turn of
+    that line and the angles about it that ``corners`` and uneven sides give."""
     import numpy as np
     quarter = []
     for perm in permutations(range(3)):
@@ -442,13 +488,21 @@ def _tries(old, new, a, b):
             d = at - mid
             whole = spread.sum(axis=0) + sum(w * (v @ v * np.eye(3) - np.outer(v, v)) for w, v in zip(area, d))
             size, way = np.linalg.eigh(whole)
-            return way[:, 0] if size[1] - size[0] > size[2] - size[1] else way[:, 2]
-        u, w = about(at, spread, area, a), about(at2, spread2, area2, b)
-        for w in (w, -w):
-            v = np.eye(3)[int(np.argmin(np.abs(u) + np.abs(w)))]
-            F, G = _frame(u, v), _frame(w, v)
+            return whole, way[:, 0] if size[1] - size[0] > size[2] - size[1] else way[:, 2]
+        (whole, u), (whole2, w) = about(at, spread, area, a), about(at2, spread2, area2, b)
+        found = []
+        for w1 in (w, -w):
+            v = np.eye(3)[int(np.argmin(np.abs(u) + np.abs(w1)))]
+            F, G = _frame(u, v), _frame(w1, v)
             if F is not None and G is not None:
-                yield G @ F.T
+                found.append(G @ F.T)
+        corners, corners2 = corners()
+        beside = _beside(u, a, whole, spread, area, corners)
+        for w1 in (w, -w):
+            for turn, mirror in _angles(u, w1, beside, _beside(w1, b, whole2, spread2, area2, corners2)):
+                found.append(turn)
+                mirrored.append(mirror)
+        yield from sorted(found, key=lambda R: -np.trace(R))         # of several that are right, the smallest turn
     yield from (R for R in turns if np.linalg.det(R) < 0)
     yield from mirrored
 
@@ -463,7 +517,7 @@ def rigid_motion(old, new, borne_out=lambda R, t: True):
     if abs(A[0].sum() - B[0].sum()) > 1e-4 * A[0].sum() or np.abs(np.sort(A[0]) - np.sort(B[0])).max() > 1e-4 * A[0].max() + 1e-3:
         return None
     a, b = (x[0] @ x[1] / x[0].sum() for x in (A, B))
-    for R in _tries(A, B, a, b):
+    for R in _tries(A, B, a, b, lambda: (_corners(old), _corners(new))):
         t = b - R @ a
         if _lies_on(A, B, R, t) and borne_out(R, t):
             return R, t
