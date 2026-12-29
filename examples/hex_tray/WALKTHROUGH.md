@@ -22,7 +22,7 @@ counts     solids 1
 # image: examples/hex_tray/_work/v1/hex_tray_v1_top.png -> v1_top.png
 # image: examples/hex_tray/_work/v1/hex_tray_v1_iso.png -> v1_iso.png
 $ maceff_agentcad qc examples/hex_tray
-warning: min_feature: a wall 0.036 mm thick
+warning: min_feature: a wall 0.017 mm thick
 qc: 0 error(s), 4 warning(s)
 ```
 

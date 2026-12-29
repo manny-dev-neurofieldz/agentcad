@@ -94,6 +94,40 @@ def test_the_ridges_of_a_knob_are_no_walls(deg, pitch):
     assert widths(np.stack([r * np.cos(a), r * np.sin(a)], axis=1), spacing=0.1).min() >= LIMIT
 
 
+# --- necks that end in a point (Bez, on #157) ---------------------------------------------------------------------
+
+SQUARE = np.array([(0, 0), (20, 0), (20, 20), (0, 20.0)])
+
+
+def necks(*loops):
+    return qc.in_layer_necks([np.asarray(p, dtype=float) for p in loops], LIMIT)[1]
+
+
+@pytest.mark.parametrize("spin", [0, 21, 90])
+@pytest.mark.parametrize("gap", [0.1, 0.3, 0.8])
+def test_two_holes_corner_to_corner_have_a_neck(gap, spin):
+    one = SQUARE[::-1] * 0.25 + (4, 4)
+    two = SQUARE[::-1] * 0.25 + (9 + gap / math.sqrt(2), 9 + gap / math.sqrt(2))
+    found = necks(*(turned(p, spin) for p in (SQUARE, one, two)))
+    assert len(found) == 2 and found == pytest.approx([gap, gap])
+
+
+def test_notches_and_a_notch_against_a_side():
+    v = [(0, 0), (20, 0), (20, 9), (10.2, 10), (20, 11), (20, 20), (0, 20), (0, 11), (9.8, 10), (0, 9)]
+    assert necks(v) == pytest.approx([0.4, 0.4])
+    assert necks([(0, 0), (20, 0), (20, 20), (12, 20), (10, 0.5), (8, 20), (0, 20)]) == pytest.approx([0.5])
+
+
+def test_what_is_no_neck():
+    stairs = [(0, -5), (10, -5), (10, 0.3), (9, 0.3), (9, 0.6), (8, 0.6), (8, 5), (0, 5)]         # steps as low as a layer
+    gear = [(r * math.cos(a), r * math.sin(a)) for i in range(24) for r, a in
+            ((9, math.radians(15 * i)), (10, math.radians(15 * i + 4)), (10, math.radians(15 * i + 8)), (9, math.radians(15 * i + 11)))]
+    ell = [(0, 0), (10, 0), (10, 2), (2, 2), (2, 10), (0, 10)]
+    for name, loop in (("stairs", stairs), ("gear", gear), ("ell", ell), ("square", SQUARE)):
+        assert not len(necks(loop)), name
+    assert not len(necks(SQUARE, SQUARE[::-1] * 0.5 + 5))
+
+
 # --- on parts ---------------------------------------------------------------------------------------------------
 
 def _b3d():
@@ -269,3 +303,12 @@ def test_a_pose_says_how_many_pieces_start_in_the_air(tmp_path):
     lid += block(4, 4, 9, (0, 0, 2))
     rows = poses.compare(meshprobe.load_mesh(_mesh(tmp_path, lid)), [poses.parse_up("-z")], mk4, qc.limits(mk4, qc.QCSettings()))
     assert rows[0]["air_starts"] == 3
+
+
+@needs_build123d
+def test_a_plate_whose_holes_almost_meet_is_told(tmp_path):
+    b = _b3d()
+    shift = 2.5 + 0.3 / math.sqrt(2) / 2
+    part = block(30, 30, 4) - b.Pos(shift, shift, 0) * b.Box(5, 5, 20) - b.Pos(-shift, -shift, 0) * b.Box(5, 5, 20)
+    [found], _ = _said(tmp_path, part, "min_feature")
+    assert "0.300 mm" in found["sentence"] and "20 layer(s)" in found["sentence"]

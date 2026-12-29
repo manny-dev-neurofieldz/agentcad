@@ -97,7 +97,7 @@ Every print problem found after a print was a number that could have been read b
 Measured today, on the mesh in its print pose:
 
 - `build_volume`: the part's extent against the printer's build volume (section 3).
-- `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall, and so are the two sides of a corner of 30 degrees or more read a little further out. A sharper edge is a blade, and is judged as thin. A width within 0.005 mm of its limit is at it. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
+- `min_feature` and `min_wall`: the in-layer width of the material, the width the printer lays down. The part is cut at layer pitch (the project's `[print] layer_height`, coarser for a tall part, at most 400 sections, and the report says which); from points along every section edge a ray runs inward to the far boundary of the section, so the width is exact on the mesh. A corner is never read from inside itself: a hit closer than the limit along the boundary is two edges meeting, not the far side of a wall, and so are the two sides of a corner of 30 degrees or more read a little further out. A sharper edge is a blade, and is judged as thin. A width within 0.005 mm of its limit is at it. A neck that ends in a point is crossed by no such ray (two square holes that come corner to corner, a notch that reaches almost through), so from each inward corner of a section, one that turns by 20 degrees or more, the nearest boundary across the material is measured too. Each thin region is then checked through the part, along the inward normal of the faces it lies on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a layer sliver), counted in the report and not judged. On the mesh of a voxel engine a width is read only where the mesh can show it (section 4).
 - `max_overhang`: faces turned down further than the limit from vertical (by more than 0.1 degrees, for an STL rounds its coordinates), the face on the bed (within one layer of the lowest point) and the ceilings of bridges excepted, grouped into regions that share a vertex, each with its area and worst angle.
 - `max_bridge` and the floors (section 1.1).
 - `starts_in_air`: a piece whose first layer has nothing under it (section 1.3).
@@ -231,7 +231,7 @@ Iteration v1 recorded
 $ maceff_agentcad qc examples/hex_tray
 hex_tray v1 against Original Prusa MK4
 ok: build_volume
-warning: min_feature: a wall 0.036 mm thick
+warning: min_feature: a wall 0.017 mm thick
 limits: min_wall_mm 0.9
 qc: 0 error(s), 4 warning(s)
 ```

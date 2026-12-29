@@ -312,6 +312,79 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
     return (P, widths, N) if with_normals else (P, widths)
 
 
+#: An inward corner of a section's outline turns by at least this (degrees): what turns less is a round, which the
+#: rays from its sides read.
+INWARD_DEG = 20.0
+
+
+def in_layer_necks(polys, limit: float):
+    """Necks that end in a point, which no ray from a side crosses: from each inward corner of a section's outline
+    the nearest boundary across the material, where that is nearer than ``limit``. Two square holes corner to
+    corner, a notch that reaches almost through. Gives the corners, the distances and the directions across."""
+    import numpy as np
+
+    def plain(p):                       # a cut through a mesh leaves sides too short to have a direction
+        kept = [p[0]]
+        for q in p[1:]:
+            if math.dist(q, kept[-1]) > 0.02:
+                kept.append(q)
+        while len(kept) > 1 and math.dist(kept[-1], kept[0]) <= 0.02:
+            kept.pop()
+        return np.array(kept)
+
+    polys = [q for q in (plain(p) for p in polys) if len(q) >= 3]
+    if not polys:
+        return np.zeros((0, 2)), np.zeros(0), np.zeros((0, 2))
+    A = np.concatenate(polys)
+    B = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
+    loop = np.concatenate([np.full(len(p), k) for k, p in enumerate(polys)])
+    before = np.concatenate([np.roll(np.arange(len(p)), 1) + n for p, n in
+                             zip(polys, np.cumsum([0] + [len(p) for p in polys[:-1]]))])
+    E = B - A
+    length2 = np.maximum((E ** 2).sum(axis=1), 1e-18)
+    sides = np.sqrt(length2)
+    first = np.array([int(np.argmax(loop == k)) for k in range(len(polys))])
+    walked = np.cumsum(sides) - sides
+    arc = walked - walked[first][loop]
+    round_ = np.array([float(sides[loop == k].sum()) for k in range(len(polys))])
+
+    def inside(q):
+        crosses = (A[:, 1] > q[1]) != (B[:, 1] > q[1])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x = A[:, 0] + (q[1] - A[:, 1]) * E[:, 0] / E[:, 1]
+        return bool((crosses & (q[0] < x)).sum() % 2)
+
+    unit = E / np.sqrt(length2)[:, None]
+    back, on = unit[before], unit
+    turn = np.degrees(np.arctan2(back[:, 0] * on[:, 1] - back[:, 1] * on[:, 0], (back * on).sum(axis=1)))
+    at, widths, across = [], [], []
+    for i in np.nonzero(np.abs(turn) >= INWARD_DEG)[0]:
+        v = A[i]
+        # between the two sides: void there means that the material is all round the corner
+        between = on[i] - back[i]
+        if inside(v + 1e-4 * between / max(float(np.linalg.norm(between)), 1e-12)):
+            continue
+        t = np.clip(((v - A) * E).sum(axis=1) / length2, 0.0, 1.0)
+        d = A + t[:, None] * E - v
+        dist = np.hypot(d[:, 0], d[:, 1])
+        for j in np.argsort(dist):
+            if dist[j] >= limit:
+                break
+            if dist[j] < 1e-6 or j == i or j == before[i]:
+                continue
+            way = d[j] / dist[j]
+            if loop[j] == loop[i]:                 # a little way along the corner's own sides is no other side
+                along = abs(float(arc[j] + t[j] * sides[j] - arc[i]))
+                if min(along, float(round_[loop[i]]) - along) <= 2.0 * dist[j]:
+                    continue
+            if all(inside(v + f * d[j]) for f in (0.02, 0.5, 0.98)):
+                at.append(v)
+                widths.append(float(dist[j]))
+                across.append(way)
+            break
+    return np.array(at).reshape(-1, 2), np.array(widths), np.array(across).reshape(-1, 2)
+
+
 def _clusters(points, link: float):
     """Labels joining points closer than ``link`` (transitively)."""
     import numpy as np
@@ -340,7 +413,8 @@ def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
         n_sections += 1
         P, W, N = in_layer_widths(polys, spacing, corner=limit, with_normals=True)
         keep = W < limit
-        thin.extend((p[0], p[1], float(z), float(w), n[0], n[1]) for p, w, n in zip(P[keep], W[keep], N[keep]))
+        thin.extend((p[0], p[1], float(z), float(w), n[0], n[1], 0.0) for p, w, n in zip(P[keep], W[keep], N[keep]))
+        thin.extend((p[0], p[1], float(z), w, n[0], n[1], 1.0) for p, w, n in zip(*in_layer_necks(polys, limit)))
     regions = []
     if thin:
         T = np.array(thin)
@@ -391,6 +465,9 @@ def _material_depth(mesh, samples, limit: float, n: int = 9) -> Tuple[float, flo
         if lengths[j] < 1e-12:
             continue
         outward = normals[j] / lengths[j]
+        if samples.shape[1] > 6 and samples[i, 6]:             # a neck runs from a corner, square to neither side
+            depths.append(float(samples[i, 3]) if abs(outward[2]) < 0.5 else float("inf"))
+            continue
         rec = ray_intervals(target, p + 1e-3 * outward, -outward, length=3.0 * limit)
         material = [iv for iv in rec["intervals"] if iv["kind"] == "material"]
         if material:
