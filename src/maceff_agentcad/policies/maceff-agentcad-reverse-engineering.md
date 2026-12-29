@@ -85,7 +85,7 @@ Read the sketches with `maceff_agentcad probe sketches`: every number it prints 
 
 ## 3 Inventory and Sections
 
-`maceff_agentcad probe inventory` gives the box, the volume, the face census and the cylinder axes. The census says how the part was made: a designed part is mostly planes, cylinders and a few tori; a census dominated by planes, with many-sided holes and outlines of short lines, is a body converted from a mesh, which no sketch will draw and whose curves must be fitted as data.
+`maceff_agentcad probe inventory` gives the box, the volume, the face census, the holes in words (through or blind, how deep, in what steps, which are alike) and the cylinder axes. Holes told on one line are one feature of the program and its places. The census says how the part was made: a designed part is mostly planes, cylinders and a few tori; a census dominated by planes, with many-sided holes and outlines of short lines, is a body converted from a mesh, which no sketch will draw and whose curves must be fitted as data.
 
 Section the part at the middle of its thin axis with `maceff_agentcad probe section` and read the loops of exact edges, each with its type, centre, radius and sweep. Look for shared centres (concentric bands about an axis), repeated radii (a fillet family) and a centre that recurs in another loop (a slit end concentric with a notch fillet means an offset by a beam width). Each coincidence is a parameter; write it down with the numbers that would follow from it. Never cap the loop listing you will compare counts from.
 
@@ -129,6 +129,7 @@ Exported:
 $ maceff_agentcad probe inventory original.step
 bbox_size [60.0, 20.0, 6.0]
 census {'plane': 6, 'cylinder': 3
+3 x hole d 5 along z, through, 6 long
 cylinder r 2.5: axis through (-15, 0, -4) along (0, 0, 1)
 cylinder r 2.5: axis through (15, 0, -4) along (0, 0, 1)
 $ maceff_agentcad probe section original.step --planes z=0 --arcs
@@ -139,7 +140,7 @@ z=0: loops 4 vs 4 ok
 deviation candidate->original p95 0
 ```
 
-The census says a block with three through holes and no fillets; the axes give their pitch (15 mm) and the section their radius (2.5 mm) as exact numbers, so the program states them as parameters rather than traced curves. The rebuild's loop counts match on the plane, and its deviation sits at the sampling floor. Next: a window per feature that matters (`maceff-agentcad-compare`).
+The inventory says a block with three through holes alike and no fillets; the axes give their pitch (15 mm) and the section their radius (2.5 mm) as exact numbers, so the program states them as parameters rather than traced curves. The rebuild's loop counts match on the plane, and its deviation sits at the sampling floor. Next: a window per feature that matters (`maceff-agentcad-compare`).
 
 The same plate as a mesh: each hole is 126 short lines, and `--arcs` reads them back as the circle they approximate, with how well it fits.
 

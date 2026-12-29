@@ -245,7 +245,8 @@ def fit_polyline_loop(loop: Dict[str, Any], min_edges: int = 12) -> Optional[Dic
 # --- inventory -------------------------------------------------------------------
 
 def inventory(shape, planes: Sequence[str] = (), max_loops: Optional[int] = None) -> Dict[str, Any]:
-    """bbox, volume, face census, cylinder axes, and section loops on named planes."""
+    """bbox, volume, face census, holes and round bodies, cylinder axes, and section loops on named planes."""
+    from maceff_agentcad import holes
     from maceff_agentcad.changes import radius_of
     from maceff_agentcad.engines.build123d_worker import _face_census, _measure
 
@@ -270,6 +271,9 @@ def inventory(shape, planes: Sequence[str] = (), max_loops: Optional[int] = None
             rec["radius"] = None
         cylinders.append(rec)
     out["cylinders"] = cylinders
+    found = holes.read_holes(shape)
+    out["holes"] = None if found is None else holes.record(found)
+    out["hole_lines"] = [] if found is None else holes.hole_lines(found)
     out["census_notes"] = _census_notes(b3d, shape, out.get("face_census"))
     out["planes"] = []
     for spec in planes:

@@ -253,8 +253,8 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
         rep.warn("through_hole_count", "through_holes", holes, str(holes_expected),
                  f"through holes {holes} != expected {holes_expected}: one is blind, closed or missing, or there is one too many"
                  if holes is not None else
-                 f"through holes not counted, so the {holes_expected} expected are not confirmed: the surface isn't closed, or the "
-                 "part was measured before agentcad counted them",
+                 f"through holes not counted, so the {holes_expected} expected are not confirmed: the surface isn't closed, it touches "
+                 "itself along an edge, or the part was measured before agentcad counted them",
                  why="a hole that ends inside the part, or that a mesh closes, looks open from one side",
                  layer=layer_of.get("expected_through_holes", "default"),
                  fix="section the part along each hole; on a voxel grid make the voxels smaller or the hole wider. "

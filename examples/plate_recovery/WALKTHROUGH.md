@@ -35,6 +35,7 @@ window middle_hole: p95 0.1, max 0.1
 $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
 $ maceff_agentcad probe inventory original.step
+3 x hole d 5 along z, through, 6 long
 cylinder r 2.5: axis through (-15, 0, -4) along (0, 0, 1)
 cylinder r 2.5: axis through (0, 0, -4) along (0, 0, 1)
 cylinder r 2.5: axis through (15, 0, -4) along (0, 0, 1)
@@ -42,7 +43,7 @@ $ maceff_agentcad probe section original.step --planes z=0 --arcs
 r 2.5000  center (-15.0000, 0.0000)  sweep 360.00 deg
 ```
 
-**Measured**: three cylinders of radius 2.5 on axes 15 mm apart, and the section's arcs agree, exact edges with no fit error. So `hole_d = 5` and `pitch = 15`: the program's defaults, now that they are known.
+**Measured**: three through holes alike, of radius 2.5, on axes 15 mm apart, and the section's arcs agree, exact edges with no fit error. So `hole_d = 5` and `pitch = 15`: the program's defaults, now that they are known.
 
 ## Iteration 3: the rebuild at the recovered numbers
 

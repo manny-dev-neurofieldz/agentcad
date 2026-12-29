@@ -85,7 +85,7 @@ maceff_agentcad probe section part.py --planes y=3.2 z=mid -o loops.json   # clo
 maceff_agentcad probe section part.step --planes z=mid --arcs               # ... and the lines and arcs in each loop, every joint judged
 maceff_agentcad probe section part.step --planes y=3.2 --chain 2 > outline.py   # loop 2 as a literal a build123d program pastes
 maceff_agentcad probe sketches design.dump.json --against part.step        # what was drawn, and what the part still carries
-maceff_agentcad probe inventory part.step --planes z=mid                    # bbox, volume, census, cylinder AXES, loops
+maceff_agentcad probe inventory part.step --planes z=mid                    # bbox, volume, census, holes (through or blind), cylinder AXES, loops
 maceff_agentcad probe rays part.py --line -30,0,0:1,0,0 --fan 5,0,0:0,0,1:45   # material and void along lines and a radial fan
 maceff_agentcad probe knobs part.py --knob width=2 --knob wall=10%          # which parameters move the part, which do nothing
 maceff_agentcad compare original.step candidate.py --planes y=3.2 -o cmp/   # what changed in words, loop-count gate, deviation, overlays

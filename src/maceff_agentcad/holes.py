@@ -1,0 +1,304 @@
+"""The holes of an exact part, in words: how wide, through or blind, how deep, and in what steps.
+
+A list of cylinders gives radii and axes, and leaves the reader to find out which of them are holes and which of
+those go through. Here the hollow round faces on one axis that meet end to end are taken as one hole, with its
+steps in order (a counterbore, a countersink, a drill's point); points just past each end say whether that end is
+open, closed, or open in part; two half-round ends that face each other are a slot. Holes that differ in their place alone are told together.
+"""
+
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from maceff_agentcad.changes import MAX_FACES, SAME_DIR, SAME_MM, _along, _dot, _n, _named, _one_way, _parallel, _way
+
+#: How far past the end of a hole (mm) material is asked for: more than the kernel's tolerance, less than a wall.
+PAST_END = 0.01
+#: Places along each direction of a face where its reach along the axis and its distance from the axis are read.
+_GRID = 9
+#: The part of a full turn from which a hollow cylinder is a hole with its side open: more than a slot's round end.
+MOSTLY = 0.55
+#: The surfaces a round hole is made of.
+_ROUND = ("cylinder", "cone", "sphere", "torus")
+
+
+def _axis_of(kind: str, surface) -> Tuple[Tuple[float, ...], Optional[Tuple[float, ...]]]:
+    """A round surface's place and direction; a ball has no direction of its own."""
+    if kind == "sphere":
+        p = surface.Sphere().Location()
+        return (p.X(), p.Y(), p.Z()), None
+    axis = {"cylinder": surface.Cylinder, "cone": surface.Cone, "torus": surface.Torus}[kind]().Axis()
+    p, d = axis.Location(), axis.Direction()
+    return (p.X(), p.Y(), p.Z()), _one_way((d.X(), d.Y(), d.Z()))
+
+
+def _round_faces(solid) -> List[Dict[str, Any]]:
+    """The cylinders, cones, balls and roundings of a solid, with the points they are read from."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools
+    out = []
+    for f in solid.faces():
+        kind = str(f.geom_type).split(".")[-1].lower()
+        if kind not in _ROUND:
+            continue
+        surface = BRepAdaptor_Surface(f.wrapped)
+        place, d = _axis_of(kind, surface)
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(f.wrapped)
+        points = []
+        for i in range(_GRID):
+            for j in range(_GRID):
+                p = surface.Value(u0 + (u1 - u0) * i / (_GRID - 1), v0 + (v1 - v0) * j / (_GRID - 1))
+                points.append((p.X(), p.Y(), p.Z()))
+        middle = f.position_at(0.5, 0.5)
+        normal = f.normal_at(middle)
+        out.append({"kind": kind, "place": place, "axis": d, "points": points, "turn": abs(u1 - u0),
+                    "middle": (middle.X, middle.Y, middle.Z), "normal": (normal.X, normal.Y, normal.Z)})
+    return out
+
+
+def _off_axis(p, foot, d) -> Tuple[float, ...]:
+    return tuple(a - b for a, b in zip(p, _along(foot, d, _dot(p, d))))
+
+
+def _on_axis(f: Dict[str, Any], foot, d) -> Optional[Dict[str, Any]]:
+    """A round face as a piece of the hole on this axis: from where to where, how wide at each end, how far round."""
+    if f["axis"] is not None and not _parallel(f["axis"], d):
+        return None
+    if math.hypot(*_off_axis(f["place"], foot, d)) >= SAME_MM:
+        return None
+    along = [(_dot(p, d), math.hypot(*_off_axis(p, foot, d))) for p in f["points"]]
+    low, high = min(t for t, _ in along), max(t for t, _ in along)
+    if high - low < SAME_MM:
+        return None
+    return {"kind": f["kind"], "low": low, "high": high, "turn": f["turn"],
+            "r_low": max(r for t, r in along if t - low < SAME_MM), "r_high": max(r for t, r in along if high - t < SAME_MM),
+            "hollow": _dot(f["normal"], _off_axis(f["middle"], foot, d)) < 0, "bulge": _off_axis(f["middle"], foot, d)}
+
+
+def _axes(faces) -> List[Tuple[Tuple[float, ...], Tuple[float, ...]]]:
+    """Each axis a cylinder or a cone turns about, once: the point of it nearest the origin, and its direction."""
+    out: List[Tuple[Tuple[float, ...], Tuple[float, ...]]] = []
+    for f in faces:
+        if f["kind"] in ("cylinder", "cone"):
+            d = f["axis"]
+            foot = _off_axis(f["place"], (0.0, 0.0, 0.0), d)
+            if not any(_parallel(d, e) and math.dist(foot, g) < SAME_MM for g, e in out):
+                out.append((foot, d))
+    return out
+
+
+def _whole_pieces(pieces: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Faces of one surface as one piece, where together they go all the way round, or a cylinder's most of it."""
+    groups: List[List[Dict[str, Any]]] = []
+    for p in sorted(pieces, key=lambda p: p["low"]):
+        for g in groups:
+            if g[0]["kind"] == p["kind"] and p["low"] <= max(q["high"] for q in g) + SAME_MM and (
+                    all(abs(p[k] - g[0][k]) < SAME_MM for k in ("low", "high", "r_low", "r_high"))
+                    or p["kind"] == "cylinder" and abs(p["r_low"] - g[0]["r_low"]) < SAME_MM):
+                g.append(p)
+                break
+        else:
+            groups.append([p])
+    out = []
+    for g in groups:
+        low, high = min(p["low"] for p in g), max(p["high"] for p in g)
+        turn = sum(p["turn"] * (p["high"] - p["low"]) for p in g) / (high - low)
+        whole = turn >= 2 * math.pi - 0.02
+        if whole or g[0]["kind"] == "cylinder" and g[0]["hollow"] and turn >= MOSTLY * 2 * math.pi:
+            first, last = min(g, key=lambda p: p["low"]), max(g, key=lambda p: p["high"])
+            out.append({"kind": g[0]["kind"], "low": low, "high": high, "r_low": first["r_low"], "r_high": last["r_high"],
+                        "turn": 2 * math.pi if whole else turn})
+    return sorted(out, key=lambda p: (p["low"], p["high"]))
+
+
+def _chains(pieces: Sequence[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """Pieces that meet end to end."""
+    out: List[List[Dict[str, Any]]] = []
+    for p in pieces:
+        if out and abs(out[-1][-1]["high"] - p["low"]) < SAME_MM:
+            out[-1].append(p)
+        else:
+            out.append([p])
+    return out
+
+
+def _inside(solid, p) -> bool:
+    return bool(solid.is_inside(tuple(float(x) for x in p), 1e-5))
+
+
+def _ends(solid, d, low: Sequence, high: Sequence) -> List[Optional[bool]]:
+    """Whether the lower and the upper end of a hole are open, asked just past the places given on each; None for an
+    end that is open in part (a floor that breaks into a cavity, a step beside its hole)."""
+    out: List[Optional[bool]] = []
+    for places, past in ((low, -PAST_END), (high, PAST_END)):
+        shut = [_inside(solid, _along(p, d, past)) for p in places]
+        out.append(None if any(shut) and not all(shut) else not shut[0])
+    return out
+
+
+def _over_the_end(foot, d, t: float, radius: float) -> List[Tuple[float, ...]]:
+    """The middle of a hole's end and eight places near its rim."""
+    middle = _along(foot, d, t)
+    side = min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d)))
+    u = _off_axis(side, (0.0, 0.0, 0.0), d)
+    u = tuple(x / math.hypot(*u) for x in u)
+    v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
+    return [middle] + [tuple(m + 0.8 * radius * (math.cos(a) * x + math.sin(a) * y) for m, x, y in zip(middle, u, v))
+                       for a in (k * math.pi / 4 for k in range(8))]
+
+
+def _slots(solid, d, halves) -> List[Dict[str, Any]]:
+    """Two half-round hollow ends of one radius that face each other, with nothing between them."""
+    offers = []
+    for i, a in enumerate(halves):
+        for j in range(i + 1, len(halves)):
+            b = halves[j]
+            across = [y - x for x, y in zip(a["foot"], b["foot"])]
+            apart = math.hypot(*across)
+            if apart < SAME_MM or any(abs(a[k] - b[k]) >= SAME_MM for k in ("low", "high", "r_low")):
+                continue
+            way = [x / apart for x in across]
+            # each end bulges away from the other
+            if _dot(a["bulge"], way) > -a["r_low"] * (1 - SAME_DIR) or _dot(b["bulge"], way) < b["r_low"] * (1 - SAME_DIR):
+                continue
+            offers.append((apart, i, j, way))
+    out, used = [], set()
+    for apart, i, j, way in sorted(offers):
+        a, b = halves[i], halves[j]
+        foot = tuple((x + y) / 2 for x, y in zip(a["foot"], b["foot"]))
+        half = (a["low"] + a["high"]) / 2
+        if used & {i, j} or any(_inside(solid, [x + s * apart * w for x, w in zip(_along(foot, d, half), way)])
+                                for s in (-0.4, -0.2, 0.0, 0.2, 0.4)):
+            continue
+        used |= {i, j}
+        out.append({"what": "slot", "foot": foot, "axis": d, "low": a["low"], "high": a["high"], "width": 2 * a["r_low"],
+                    "length": apart + 2 * a["r_low"], "way": _one_way(way),
+                    "open": _ends(solid, d, *([_along(_along(foot, way, s * apart), d, t) for s in (0.0, -0.5, -0.25, 0.25, 0.5)]
+                                              for t in (a["low"], a["high"]))),
+                    "steps": []})
+    return out
+
+
+def _of_solid(solid) -> List[Dict[str, Any]]:
+    faces = _round_faces(solid)
+    found, halves = [], []
+    for foot, d in _axes(faces):
+        pieces = [p for f in faces if (p := _on_axis(f, foot, d))]
+        for hollow in (True, False):
+            for chain in _chains(_whole_pieces([p for p in pieces if p["hollow"] is hollow])):
+                straight = [p for p in chain if p["kind"] in ("cylinder", "cone")]
+                if not straight or not hollow and not any(p["kind"] == "cylinder" for p in chain):
+                    continue                       # a dimple or a ball, or a cone standing by itself
+                low, high = chain[0]["low"], chain[-1]["high"]
+                what = "hole" if hollow else "round"
+                if hollow and _inside(solid, _along(foot, d, (straight[0]["low"] + straight[0]["high"]) / 2)):
+                    what = "groove"                # it goes round a core
+                found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
+                              "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
+                                            _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None})
+        round_ones = [p for p in _whole_pieces([p for p in pieces if p["hollow"]]) if p["kind"] == "cylinder"]
+        halves += [(d, dict(p, foot=foot)) for p in pieces
+                   if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01
+                   # a hole can come as two half faces, and its half is no slot's end
+                   and not any(abs(q["r_low"] - p["r_low"]) < SAME_MM and q["low"] < p["high"] and p["low"] < q["high"]
+                               for q in round_ones)]
+    ways: List[Tuple[float, ...]] = []
+    for d, _ in halves:
+        if not any(_parallel(d, e) for e in ways):
+            ways.append(d)
+    for d in ways:
+        found += _slots(solid, d, [h for e, h in halves if _parallel(d, e)])
+    return found
+
+
+def read_holes(shape) -> Optional[List[Dict[str, Any]]]:
+    """The holes, slots, grooves round a core and round bodies of every solid; None for a part of too many faces."""
+    if len(shape.faces()) > MAX_FACES:
+        return None
+    return [h for solid in shape.solids() for h in _of_solid(solid)]
+
+
+# --- in words -------------------------------------------------------------------------------------------
+
+def _open_side(p) -> str:
+    return "" if p["turn"] >= 2 * math.pi else f" (open at its side, {_n(round(math.degrees(p['turn']), 1))} degrees round)"
+
+
+def _step_words(p, upward: bool) -> str:
+    a, b = (p["r_low"], p["r_high"]) if upward else (p["r_high"], p["r_low"])
+    deep = _n(p["high"] - p["low"])
+    if p["kind"] == "cylinder":
+        return f"d {_n(2 * a)} for {deep}{_open_side(p)}"
+    if p["kind"] == "cone":
+        return f"a point {deep} deep" if b < SAME_MM else f"d {_n(2 * a)} narrowing to {_n(2 * b)} in {deep}" if b < a else \
+            f"d {_n(2 * a)} widening to {_n(2 * b)} in {deep}"
+    if p["kind"] == "torus":
+        return f"d {_n(2 * a)} rounding to {_n(2 * b)} in {deep}"
+    return f"a ball for {deep}"
+
+
+def _shape_words(h) -> str:
+    """What holes alike have in common: the size, the steps, through or blind."""
+    deep, way, i = _n(h["high"] - h["low"]), *_way(h["axis"])
+    along = f"along {way[1] if i is not None else way}"
+    if h["what"] == "slot":
+        across, j = _way(h["way"])
+        head = f"slot {_n(h['width'])} wide, {_n(h['length'])} long towards {across[1] if j is not None else across}, {along}"
+    else:
+        # told from the open end, or from the top
+        upward = bool(h["open"]) and h["open"][0] is True and h["open"][1] is not True
+        steps = [_step_words(p, upward) for p in (h["steps"] if upward else h["steps"][::-1])]
+        one = h["steps"][0] if len(steps) == 1 and h["steps"][0]["kind"] == "cylinder" else None
+        head = f"{h['what']} d {_n(2 * one['r_low'])} {along}{_open_side(one)}" if one else f"{h['what']} {along}, {', then '.join(steps)}"
+        if h["what"] == "groove":
+            head += " round a core"
+    if h["open"] is None:
+        return f"{head}, {deep} long"
+    if None in h["open"]:
+        ends = [f"its {_way(side)[0]} end {({True: 'open', False: 'closed', None: 'open in part'})[is_open]}"
+                for side, is_open in ((h["axis"], h["open"][1]), (tuple(-x for x in h["axis"]), h["open"][0]))]
+        return f"{head}, {deep} long, {' and '.join(ends)}"
+    if all(h["open"]):
+        return f"{head}, through, {deep} long"
+    if not any(h["open"]):
+        return f"{head}, closed at both ends, {deep} long"
+    side = tuple(-x for x in h["axis"]) if h["open"][0] else h["axis"]
+    return f"{head}, blind, {deep} deep from {_way(side)[0]}"
+
+
+def _place_words(h) -> str:
+    _, i = _way(h["axis"])
+    if i is None:
+        return _named(_along(h["foot"], h["axis"], (h["low"] + h["high"]) / 2))
+    return f"{_named(h['foot'], i)}, {'xyz'[i]} {_n(h['low'])} to {_n(h['high'])}"
+
+
+def hole_lines(holes: Sequence[Dict[str, Any]], shown: int = 6) -> List[str]:
+    """One line for the holes that differ in their place alone, the most first."""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for h in holes:
+        groups.setdefault(_shape_words(h), []).append(h)
+    order = {"hole": 0, "slot": 1, "groove": 2, "round": 3}
+    lines = []
+    for words, same in sorted(groups.items(), key=lambda g: (order[g[1][0]["what"]], -len(g[1]), g[0])):
+        same = sorted(same, key=lambda h: [round(x, 3) for x in _along(h["foot"], h["axis"], h["low"])])
+        places = "; ".join(_place_words(h) for h in same[:shown])
+        more = f"; and {len(same) - shown} more" if len(same) > shown else ""
+        lines.append((f"{len(same)} x " if len(same) > 1 else "") + f"{words}: at {places}{more}")
+    return lines
+
+
+def record(holes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The same as numbers, for a record: ends as points on the axis, ``open`` at the first and the second of them."""
+    out = []
+    for h in holes:
+        rec = {"what": h["what"], "axis_direction": list(h["axis"]), "from": list(_along(h["foot"], h["axis"], h["low"])),
+               "to": list(_along(h["foot"], h["axis"], h["high"])), "length": h["high"] - h["low"], "open": h["open"],
+               "words": _shape_words(h)}
+        if h["what"] == "slot":
+            rec.update(width=h["width"], slot_length=h["length"], slot_direction=list(h["way"]))
+        else:
+            rec["steps"] = [{"kind": p["kind"], "from": p["low"] - h["low"], "to": p["high"] - h["low"],
+                             "d_from": 2 * p["r_low"], "d_to": 2 * p["r_high"],
+                             "turn_deg": math.degrees(p["turn"])} for p in h["steps"]]
+        out.append(rec)
+    return out

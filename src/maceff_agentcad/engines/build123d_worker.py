@@ -32,6 +32,7 @@ import struct
 import sys
 import time
 import traceback
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 
@@ -301,13 +302,17 @@ def _face_census(b3d, shape) -> Dict[str, int]:
 def _through_holes(shape) -> Optional[int]:
     """The ways through the solids: one for a tube, none for a cup or a hollow ball, three where two drilled holes
     cross. From each shell's Euler number: points less edges plus faces, a face with a hole in it counting one less for
-    each. None for a shell that isn't closed, and for a part with no shell."""
+    each. None for a shell that isn't closed or that touches itself along an edge (a post against a wall), where the
+    number says something else, and for a part with no shell."""
     from OCP.BRep import BRep_Tool
 
     shells = shape.shells()
     twice = 0
     for shell in shells:
         if not BRep_Tool.IsClosed_s(shell.wrapped):
+            return None
+        # counted here, since the kernel's own map of them has another name in OpenCASCADE 8
+        if any(n > 2 for n in Counter(edge for face in shell.faces() for edge in face.edges()).values()):
             return None
         # build123d leaves out edges without length: the pole of a sphere, the tip of a cone
         points, edges, faces, loops = (len(found) for found in (shell.vertices(), shell.edges(), shell.faces(), shell.wires()))
