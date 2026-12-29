@@ -256,3 +256,26 @@ def test_a_note_with_angle_brackets_keeps_its_text(tmp_path):
     page = Page("p")
     page.variant("v1").notes("hole <d> under </div> 3")
     assert "hole &lt;d&gt; under &lt;/div&gt; 3" in page.build()
+
+
+def test_check_takes_a_project_for_its_page(tmp_path, monkeypatch, capsys):
+    """Given the folder itself, the browser opened its own listing of the files and reported an error of that page."""
+    from maceff_agentcad import cli, webdebug
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    monkeypatch.setattr(webdebug, "browser_problem", lambda *a: None)
+    opened = []
+    monkeypatch.setattr(webdebug, "check_html", lambda path, **kw: opened.append(path) or webdebug.CheckResult(path=path))
+    page = tmp_path / "hook" / "index.html"
+    page.parent.mkdir()
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["check", "hook"])
+    assert stop.value.code == 1 and "`maceff_agentcad viewer hook` writes it" in capsys.readouterr().err
+    page.write_text("<p>")
+    for given in ("hook", str(page.parent), str(page)):
+        with pytest.raises(SystemExit) as stop:
+            cli.main(["check", given])
+        assert stop.value.code == 0
+    assert opened == [page] * 3
+    with pytest.raises(SystemExit):
+        cli.main(["check", "nosuch"])
+    assert "no project of that name" in capsys.readouterr().err

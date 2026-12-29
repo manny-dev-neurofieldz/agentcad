@@ -1912,9 +1912,13 @@ def cmd_check(args):
     from maceff_agentcad.webdebug import check_html
 
     html_path = Path(args.html_file)
-    if not html_path.exists():
-        print(f"Error: File not found: {html_path}", file=sys.stderr)
-        sys.exit(1)
+    if not html_path.is_file():                 # a project, by name or folder: its page
+        folder = _project_path(args.html_file)
+        html_path = folder / "index.html"
+        if not html_path.exists():
+            print(f"Error: no page {args.html_file}" + (f": {folder} has no index.html; `maceff_agentcad viewer "
+                  f"{args.html_file}` writes it" if folder.is_dir() else ", and no project of that name"), file=sys.stderr)
+            sys.exit(1)
     problem = webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir())
     if problem:
         print(f"Error: {problem}", file=sys.stderr)
@@ -2220,7 +2224,7 @@ def _register_viewers(sub, groups):
     p_viewer.set_defaults(func=cmd_viewer)
 
     p_check = sub.add_parser("check", help="Check HTML viewer for JS errors")
-    p_check.add_argument("html_file", help="Path to index.html")
+    p_check.add_argument("html_file", help="Path to a page, or a project (name or folder) for its index.html")
     p_check.add_argument("-t", "--timeout", type=int, default=10000, help="Timeout in ms (default: 10000)")
     p_check.set_defaults(func=cmd_check)
 
