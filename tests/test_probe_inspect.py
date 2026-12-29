@@ -774,7 +774,7 @@ def test_probe_knobs_through_the_cli(knob_part, tmp_path, capsys):
     text = capsys.readouterr().out
     assert "7 builds (1 base + 2 per knob)" in text and "knob width: base 20, delta 2" in text
     assert "live: both sides change the part" in text
-    assert "DEAD: no change in volume, area, bounding box, solid count, centroid or inertia either way" in text
+    assert "DEAD: no change in volume, area, bounding box, solid count, centroid, inertia or faces either way" in text
     assert "SATURATED: increasing it changes nothing, decreasing it does" in text
     data = json.loads(out.read_text())
     assert [k["verdict"] for k in data["knobs"]] == ["live", "dead", "saturated"]
