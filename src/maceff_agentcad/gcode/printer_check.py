@@ -251,7 +251,7 @@ def intent_facts(path) -> Tuple[Optional[str], Optional[str], Any, Any]:
     data = read_toml(path)
     pr = data.get("print") or {}
     tables = {k: dict(v) for k, v in (data.get("printers") or {}).items() if isinstance(v, dict)}
-    cfg = SimpleNamespace(printer_tables=tables, project_dir=str(Path(path).parent)) if tables else None
+    cfg = SimpleNamespace(printer_tables=tables, project_dir=str(Path(path).parent), source_file=Path(path)) if tables else None
     profile, material = pr.get("printer_profile"), pr.get("material")
     return (str(profile) if profile else None), (str(material) if material else None), pr.get("abrasive"), cfg
 
