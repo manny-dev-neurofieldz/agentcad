@@ -129,7 +129,7 @@ def test_a_worker_is_asked_to_write_utf_8(monkeypatch):
         return subprocess.CompletedProcess(cmd, 1, "", "no \u00d8")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert run_worker("m", {}, 1, label="x")["errors"] == ["x worker produced no result: no \u00d8"]
+    assert run_worker("m", {}, 1, label="x")["errors"] == ["x worker produced no result (exit status 1): no \u00d8"]
     assert seen["env"]["PYTHONIOENCODING"] == seen["encoding"] == "utf-8"
 
 
