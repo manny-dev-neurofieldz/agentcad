@@ -24,6 +24,9 @@ Cell = Tuple[int, int]
 #: Strips of contact at most this far apart (mm) belong to one place: a support's lines are usually 2 to 2.5 mm
 #: apart, and under a slope the next line touches as much higher or lower.
 REACH = 3.5
+#: Directions along the bed in which enclosure() looks for a way out, and how wide (mm) a cavity that opens only
+#: towards the bed must be for its supports to come out that way (room for fingers or pliers).
+DIRECTIONS, WIDE = 72, 20.0
 
 
 @dataclass
@@ -303,18 +306,107 @@ def band_enclosure(band: "Band", placement: Dict[str, Dict], mesh, samples: int 
     return votes
 
 
-def enclosure(point, mesh, reach: float = 200.0, axes=None) -> str:
-    """Where a contact point sits relative to a part mesh in the same frame: "cavity" when horizontal rays in
-    +-x and +-y of the bed (the first two rows of ``axes``, the bed's axes in the mesh's frame; without it the
-    mesh's own) all hit the part (the support is walled in on every side: a bore or pocket), else "outside".
-    Only "does each ray hit" is used: hit counts are not, because a ray grazing a mesh edge can drop an
-    intersection. A contact point is the top of a support, under the part, never inside it."""
+def _bed_axes(axes):
+    import numpy as np
+    return np.eye(3) if axes is None else np.asarray(axes, float)[:3]
+
+
+class Rays:
+    """First hits of rays on a mesh. A curved part has thousands of small strips of contact and each asks for rays all
+    the way round: this locator takes 4 microseconds a ray where the mesh's own ``ray_trace`` takes 70."""
+
+    def __init__(self, mesh):
+        import vtk
+
+        self.bounds = mesh.bounds
+        self._mesh = mesh if mesh.is_all_triangles else mesh.triangulate()
+        self._locator = vtk.vtkStaticCellLocator()
+        self._locator.SetDataSet(self._mesh)
+        self._locator.BuildLocator()
+        self._at, self._cell, self._sub = vtk.reference(0.0), vtk.reference(0), vtk.reference(0)
+
+    @staticmethod
+    def of(mesh) -> "Rays":
+        return mesh if isinstance(mesh, Rays) else Rays(mesh)
+
+    def first(self, start, end) -> Optional[Tuple[float, float, float]]:
+        """Where the way from ``start`` to ``end`` first meets the mesh, or None."""
+        x, local = [0.0] * 3, [0.0] * 3
+        hit = self._locator.IntersectWithLine(start, end, 1e-5, self._at, x, local, self._sub, self._cell)
+        return tuple(x) if hit else None
+
+
+def _rays_out(point, mesh, axes, reach: float):
+    """Along the bed in ``DIRECTIONS`` directions, the four axes first: where each ray first meets the part, or None."""
     import numpy as np
 
     p = np.asarray(point, float)
-    hits = []
-    x, y = np.eye(3)[:2] if axes is None else np.asarray(axes, float)[:2]
-    for d in (x, -x, y, -y):
-        pts, _ = mesh.ray_trace(p, p + reach * d)
-        hits.append(len(pts))
-    return "cavity" if all(h > 0 for h in hits) else "outside"
+    x, y = axes[:2]
+    quarter = DIRECTIONS // 4
+    for k in sorted(range(DIRECTIONS), key=lambda k: (k % quarter, k)):
+        t = 2 * math.pi * k / DIRECTIONS
+        yield mesh.first(p, p + reach * (math.cos(t) * x + math.sin(t) * y))
+
+
+def enclosure(point, mesh, reach: float = 200.0, axes=None) -> str:
+    """Where a contact point sits relative to a part mesh in the same frame: "cavity" when rays along the bed (its axes
+    in the mesh's frame are the rows of ``axes``; without it the mesh's own) all hit the part, whichever way they go
+    (the support is walled in on every side: a bore or pocket), else "outside". Many directions, not two axes: a bore
+    open at both ends is open however the part is turned on the bed.
+    Only "does each ray hit" is used. A contact point is the top of a support, under the part, never inside it."""
+    return "outside" if any(h is None for h in _rays_out(point, Rays.of(mesh), _bed_axes(axes), reach)) else "cavity"
+
+
+def free_below(point, mesh, axes=None, reach: float = 200.0) -> bool:
+    """Whether nothing of the part lies between a contact point and the bed."""
+    import numpy as np
+
+    p = np.asarray(point, float)
+    return Rays.of(mesh).first(p, p - reach * _bed_axes(axes)[2]) is None
+
+
+def width_below(point, mesh, axes=None, reach: float = 200.0) -> float:
+    """How wide (mm) the way down to the bed is from a walled-in contact point: 0 when the part lies below it.
+
+    The width is that of the opening, or of the narrowest place on the way there: a screw hole in the ceiling of a wide
+    lid is as narrow as the hole. Close under the contact only a place at least a quarter as deep as it is wide counts,
+    since a domed ceiling is narrow at its top and hides nothing."""
+    import numpy as np
+
+    p, axes, mesh = np.asarray(point, float), _bed_axes(axes), Rays.of(mesh)
+    x, y, z = axes
+    if not free_below(p, mesh, axes, reach):
+        return 0.0
+    corners = np.array([[a, b, c] for a in mesh.bounds[:2] for b in mesh.bounds[2:4] for c in mesh.bounds[4:]])
+    height = float(p @ z - (corners @ z).min())
+    depths, d = [0.0], 0.5
+    while d < height:
+        depths.append(d)
+        d += max(0.5, d / 4)
+    depths.append(max(0.0, height - 0.1))
+    turns = [math.pi * k / 36 for k in range(36)]
+    ways = np.array([math.cos(t) * x + math.sin(t) * y for t in turns])
+    widths = []                                              # (depth, width) wherever it is still walled in
+    for d in depths:
+        hits = []
+        for h in _rays_out(p - d * z, mesh, axes, reach):
+            if h is None:
+                break
+            hits.append(h)
+        else:
+            across = np.asarray(hits) @ ways.T
+            widths.append((d, float((across.max(axis=0) - across.min(axis=0)).min())))
+    if not widths:
+        return reach
+    return min([widths[-1][1]] + [w for d, w in widths if d >= w / 4])
+
+
+def under_part(points, mesh, axes=None, near: float = 2.0) -> bool:
+    """Whether contact points lie under the part, as they must: nine in ten have it within ``near`` mm above (on plates
+    staged and sliced it was 99.7 % and more). Where they don't, the part was printed somewhere else than its placement
+    says."""
+    import numpy as np
+
+    z, mesh = _bed_axes(axes)[2], Rays.of(mesh)
+    found = [mesh.first(q - 0.3 * z, q + near * z) is not None for q in (np.asarray(p, float) for p in points)]
+    return sum(found) >= 0.9 * len(found)
