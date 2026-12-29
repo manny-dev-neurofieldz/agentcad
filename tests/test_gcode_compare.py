@@ -384,6 +384,7 @@ def block_file(path, size, layer=0.2, supports=(), at=(100.0, 100.0), name="bloc
     ((30, 6, 12), 0.2, "turned", "30.0 x 12.0 x 6.0 -> 30.0 x 6.0 x 12.0  turned: the same sizes along other axes"),
     ((12, 30, 6), 0.2, "turned", "30.0 x 12.0 x 6.0 -> 12.0 x 30.0 x 6.0  turned: the same sizes along other axes"),
     ((33, 13.2, 6.6), 0.2, "scaled", "30.0 x 12.0 x 6.0 -> 33.0 x 13.2 x 6.6  scaled by 1.1"),
+    ((30.15, 12.15, 6), 0.2, "other", "30.0 x 12.0 x 6.0 -> 30.1 x 12.2 x 6.0"),                  # grown a little: no turn
     ((30, 14, 6), 0.2, "other", "30.0 x 12.0 x 6.0 -> 30.0 x 14.0 x 6.0"),
 ])
 def test_an_objects_changed_size_is_named(tmp_path, capsys, b, layer_b, how, line):
