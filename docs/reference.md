@@ -294,13 +294,14 @@ each with its object, height range, area and bed position:
 ```bash
 maceff_agentcad gcode supports plate.bgcode                                   # bands in the bed frame
 maceff_agentcad gcode supports plate.bgcode --placement plate.placement.json  # also in each STL's frame, and
-                                                                       # outside / inside a cavity
+                                                                       # outside / open below / in a cavity
 ```
 
 A placement sidecar (schema `maceff_agentcad.placement/1`) records, per slicer label, the STL and its offset on the
 bed. With it, each band is located in its object's own frame and checked against the mesh: open to a side,
-or walled in on every side (a bore or pocket), which is an error (exit status 1): such supports are hard to
-remove and foul the fit.
+open towards the bed (a cup or a lid on its rim, at least 20 mm wide), or walled in on every side (a bore or
+pocket), which is an error (exit status 1): such supports are hard to remove and foul the fit. A part that was
+moved in the slicer after staging is not where its placement says; its bands say so, and are not judged.
 
 `gcode view` writes a standalone page of the toolpaths, offline (three.js inlined): lines coloured by
 feature with a toggle per feature and a layer-range slider. Toolpaths are embedded within a budget
@@ -308,7 +309,8 @@ feature with a toggle per feature and a layer-range slider. Toolpaths are embedd
 every Nth layer is kept, first and last always, and the page says so.
 
 With `--placement` (and `--stl-root` when the STLs are elsewhere) the placed parts are drawn translucent
-under the paths, and support contacts as dots: green on an outer surface, red walled in a cavity.
+under the paths, and support contacts as dots: green on an outer surface, orange in a wide
+cavity that opens towards the bed, red in any other cavity, grey where that was not checked.
 
 ```bash
 maceff_agentcad gcode view plate.bgcode -o plate.toolpaths.html --placement plate.placement.json

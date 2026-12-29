@@ -94,6 +94,8 @@ def size_change(a: Optional[List[float]], b: Optional[List[float]], layer: float
     slack = (SIZE_MM, SIZE_MM, max(layer, SIZE_MM) + 1e-6)
     if all(abs(p - q) <= t for p, q, t in zip(a, b, slack)):
         return None
+    if all(abs(p - q) <= slack[2] for p, q in zip(a, b)):     # too small a change to say what it was
+        return "other"
     if all(abs(p - q) <= slack[2] for p, q in zip(sorted(a), sorted(b))):
         return "turned"
     if min(a) > 0:
@@ -346,7 +348,7 @@ def _size_lines(a: Dict, b: Dict, d: Dict) -> List[str]:
             continue
         sa, sb = (side["objects"][row["name"]]["size_mm"] for side in (a, b))
         what = {"turned": "turned: the same sizes along other axes",
-                "scaled": f"scaled by {max(sb) / max(sa):.3g}", "other": ""}[row["size"]]
+                "scaled": f"scaled by {max(sb) / max(sa):.4g}", "other": ""}[row["size"]]
         rows.append((row["name"], *(" x ".join(_num(v, 1) for v in s) for s in (sa, sb)), what))
     if not rows:
         return []
