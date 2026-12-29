@@ -539,7 +539,7 @@ def _slice_and_read(target, written, out_dir, intent_from, air=(), stls=()):
         # caught: a failure in the analysis after it is a bug, and surfaces as one.
         args = Namespace(file=str(made), contact_distance=None, min_area=1.0,
                          placement=str(work / sidecar.name) if sidecar else None,
-                         stl_root=list(stls) or None, png=None, json=False)
+                         stl_root=list(stls) or (str(sidecar.parent) if sidecar else None), png=None, json=False)
         try:
             read = _supports_read(args)
         except (OSError, ValueError) as e:          # a BGCodeError is a ValueError
