@@ -115,6 +115,7 @@ def test_an_invalid_cut_is_not_believed(b3d, tmp_path, capsys, monkeypatch):
     assert "clearance 0 mm\n" in out and "insertion at 0 mm out: interference ~" in out
     res = fit.fit(tmp_path / "a.py", tmp_path / "b.py")
     assert res["interference_cut_failed"] and res["interference_mm3"] == pytest.approx(truth, rel=0.02)
+    assert abs(res["interference_mm3"] - truth) <= res["interference_uncertainty_mm3"] < 0.15 * truth
     assert fit.fit_record(res)["interference_cut_failed"] and "overlaps" not in res
 
 
@@ -128,6 +129,17 @@ def test_many_pairs_of_balls_have_the_volume_of_their_lens(b3d):
         a, b = b3d.Sphere(r), turn * b3d.Pos(0, 0, d) * b3d.Sphere(s)
         lens = math.pi * (r + s - d) ** 2 * (d * d + 2 * d * (r + s) - 3 * (r - s) ** 2) / (12 * d)
         assert fit.interference(a, b) == pytest.approx(lens, rel=0.08)
+
+
+def test_the_uncertainty_of_two_round_shapes_covers_their_facets(b3d):
+    """Two balls of radius 10, 18 apart: 59.81 +/- 0.53 was said of a lens of 60.74 (found by Bez)."""
+    import random
+    rnd = random.Random(3)
+    for r, s, d in [(10, 10, 18)] + [(rnd.uniform(3, 12), rnd.uniform(3, 12), rnd.uniform(0.3, 3)) for _ in range(11)]:
+        d = d if d == 18 else r + s - d
+        lens = math.pi * (r + s - d) ** 2 * (d * d + 2 * d * (r + s) - 3 * (r - s) ** 2) / (12 * d)
+        est = fit._estimate_shapes(b3d.Sphere(r), b3d.Pos(0, 0, d) * b3d.Sphere(s), 250_000)
+        assert abs(est["mm3"] - lens) <= est["uncertainty_mm3"], (r, s, d)
 
 
 def test_a_place_that_cannot_be_meshed_keeps_its_volume_and_box(b3d, monkeypatch):

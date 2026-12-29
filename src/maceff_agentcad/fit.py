@@ -448,10 +448,24 @@ def estimate_interference(a, b, points: int = LATTICE_POINTS, refine_points: int
     cell = float(h[0] * h[1])
     mm3 = float(length.sum()) * cell
     unc = _outline_error(length.reshape(int(n[0]), int(n[1])), cell) + int(bad.sum()) * cell * float(hi[2] - lo[2])
+    i, j = np.nonzero(length.reshape(int(n[0]), int(n[1])) > 0)      # the box of the overlap itself, not of the parts' boxes
+    out["overlap_box_mm"] = [float((i.max() - i.min() + 1) * h[0]), float((j.max() - j.min() + 1) * h[1]),
+                             float(hi[2] - lo[2])] if len(i) else [0.0, 0.0, 0.0]
     out.update(mm3=mm3, spacing_mm=float(h.max()), spacing_axes_mm=[float(h[0]), float(h[1])],
                refined_spacing_mm=float(h.max()), refine_levels=0, uncertainty_mm3=unc, points=ncol,
                refine_points=0, columns_unreadable=int(bad.sum()))
     return out
+
+
+def _estimate_shapes(a, b, points: int = LATTICE_POINTS) -> Dict[str, Any]:
+    """:func:`estimate_interference` for two exact shapes whose cut failed. A mesh is its own facets; a round shape
+    lies up to a sag of diagonal / 2000 outside its facets, so the uncertainty takes that depth over the faces of
+    the overlap's box as well."""
+    est = estimate_interference(a, b, points, 0)
+    if est["mm3"] > 0:
+        x, y, z = est["overlap_box_mm"]
+        est["uncertainty_mm3"] += max(_diagonal(a), _diagonal(b)) / 2000.0 * 2.0 * (x * y + y * z + z * x)
+    return est
 
 
 def clearance(a, b, step: Optional[float] = None) -> float:
@@ -877,7 +891,8 @@ def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10
         moved = _moved(b, [unit[0] * s, unit[1] * s, unit[2] * s])
         over = None if estimated else _shared(a, moved)[0]
         if over is None:
-            e = estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS)
+            e = (estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS) if estimated
+                 else _estimate_shapes(a, moved, SWEEP_LATTICE_POINTS))
             row = {"offset_mm": s, "interference_mm3": e["mm3"], "estimated": True, "spacing_mm": e["spacing_mm"],
                    "uncertainty_mm3": e["uncertainty_mm3"]}
             finest = e.get("refined_spacing_mm") or e.get("spacing_mm")
@@ -943,7 +958,7 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         result["mesh_sides"] = meshes
     over, common = (None, None) if meshes else _shared(a, b)
     if over is None:
-        est = estimate_interference(a, b)
+        est = estimate_interference(a, b) if meshes else _estimate_shapes(a, b)
         if not meshes:
             result["interference_cut_failed"] = True
         result.update(interference_mm3=est["mm3"], interference_estimated=True, interference_method=est["method"],
