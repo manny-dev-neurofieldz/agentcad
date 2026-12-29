@@ -391,3 +391,13 @@ def test_the_floor_of_a_counterbore_goes_with_its_hole():
     from maceff_agentcad.changes import face_changes, short_lines
     part = lambda x: _drilled((x, 0)) - b3d.Pos(x, 0, 2) * b3d.Cylinder(4, 2)
     assert "flat side towards +z at z 1: moved 90 mm towards +x" in short_lines(face_changes(part(-50), part(40)))
+
+
+@pytest.mark.parametrize("old, new", [
+    ([(-60, -20, 0), (-59.5, 20, 0)], [(30.4, -20, 0), (30, 20, 0)]),              # sorted by x they crossed
+    ([(x, 0, 0) for x in (-15, -5, 5, 15)], [(x, 0, 0) for x in (-45, -15, 15, 45)]),   # nearest first they cross
+    ([(x, y, 0) for x in (-9, 0, 9) for y in (-6, 6)], [(3 * x + 90, y + 0.2, 0) for x in (-9, 0, 9) for y in (-6, 6)])])
+def test_a_group_that_went_far_keeps_who_is_who(old, new):
+    from maceff_agentcad.changes import _as_a_group
+    n = len(old)
+    assert _as_a_group(old, new[::-1]) == [(k, n - 1 - k) for k in range(n)]
