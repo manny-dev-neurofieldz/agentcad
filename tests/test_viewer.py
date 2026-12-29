@@ -279,3 +279,39 @@ def test_check_takes_a_project_for_its_page(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main(["check", "nosuch"])
     assert "no project of that name" in capsys.readouterr().err
+
+
+def test_a_copied_viewer_brings_the_meshes_its_buttons_download(tmp_path):
+    """Every download button of a gallery's viewer led nowhere, and the check of the gallery said clean."""
+    from maceff_agentcad.gallery import build, check
+    d = _example_project(tmp_path / "ex", "alpha")
+    (d / "exports").mkdir()
+    for name in ("a&b_v1.stl", "large_v1.stl", "unused.stl"):
+        (d / "exports" / name).write_bytes(b"\0" * 84)
+    (d / "index.html").write_text(
+        '<a href="exports/a&amp;b_v1.stl" download>x</a> <a href="#top">y</a> <a href="https://example.com/z">z</a>'
+        '<script class="mesh-data" data-src="exports/large_v1.stl"></script>'
+        """<script>el.innerHTML = '<img src="made/later.png">';</script>""")
+    build([d], tmp_path / "site")
+    copied = {f.name for f in (tmp_path / "site" / "alpha" / "exports").iterdir()}
+    assert copied == {"a&b_v1.stl", "large_v1.stl"} and check(tmp_path / "site") == []
+
+    (tmp_path / "site" / "alpha" / "exports" / "large_v1.stl").unlink()
+    assert check(tmp_path / "site") == ["alpha: missing: exports/large_v1.stl"]
+
+
+def test_a_browser_that_does_not_start_is_one_line(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.async_api")
+    from maceff_agentcad.webdebug import check_html
+
+    class Broken:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *exc):
+            return False
+        chromium = property(lambda self: self)
+        async def launch(self, **kw):
+            raise RuntimeError("Target closed\nBrowser logs:\n" + "x\n" * 40)
+    monkeypatch.setattr(playwright, "async_playwright", Broken)
+    result = check_html(tmp_path / "index.html")
+    assert not result.success and result.page_error == "the browser did not start: Target closed"
