@@ -427,16 +427,21 @@ def _png(data: bytes) -> str:
 
 def _content(path: Path, d: Path) -> str:
     """A file as the result sees it: text with the run's folder named <D>, a PNG by its size and pixels, other
-    bytes by their digest."""
+    bytes by their digest. An STL's triangles are sorted first: OpenSCAD may write the same ones in another
+    order from run to run."""
     if path.suffix.lower() == ".png":
         return _png(path.read_bytes())
     if path.suffix.lower() in (".jpg", ".jpeg", ".qoi"):
         return "image"
-    data = path.read_bytes()
+    data, stl = path.read_bytes(), path.suffix.lower() == ".stl"
+    # a binary STL is 84 bytes and then 50 for each triangle; looked for before the text, since round
+    # coordinates make bytes that also read as UTF-8
+    if stl and len(data) >= 84 and len(data) == 84 + 50 * int.from_bytes(data[80:84], "little"):
+        data = data[:84] + b"".join(sorted(data[at:at + 50] for at in range(84, len(data), 50)))
+        return "sha256:" + hashlib.sha256(data).hexdigest()
     try:
         text = data.decode("utf-8").replace(str(d), "<D>")
-        if path.suffix.lower() == ".stl":
-            # OpenSCAD may write the same triangles in another order from run to run
+        if stl:
             head, *facets = text.split("facet normal")
             tail = "endsolid" + facets[-1].partition("endsolid")[2] if facets else ""
             return head + "facet normal".join(sorted(f.partition("endsolid")[0] for f in facets)) + tail
@@ -452,6 +457,18 @@ def test_the_order_of_an_stls_triangles_is_no_difference_and_a_moved_one_is(tmp_
         path.write_text(f"solid part\n{body}endsolid part\n")
     first, turned, other = (_content(p, tmp_path) for p in files)
     assert first == turned != other and first.endswith("endsolid part\n")
+
+
+@pytest.mark.parametrize("corner, reads_as_text", [((60, 60, 2), True), ((-7.3, 1.1, 0.1), False)])
+def test_the_same_holds_for_a_binary_stl(tmp_path, corner, reads_as_text):
+    files = [tmp_path / f"{n}.stl" for n in range(3)]
+    _write_box_stl(files[0], (0, 0, 0), corner)
+    data = files[0].read_bytes()
+    assert ("\ufffd" not in data.decode("utf-8", "replace")) == reads_as_text
+    files[1].write_bytes(data[:84] + data[134:] + data[84:134])
+    files[2].write_bytes(data[:84] + data[134:] + data[134:184])
+    first, turned, other = (_content(p, tmp_path) for p in files)
+    assert files[0].read_bytes() != files[1].read_bytes() and first == turned != other
 
 
 def _snapshot(d: Path) -> Dict[str, str]:
