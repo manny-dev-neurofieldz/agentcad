@@ -25,7 +25,8 @@ Measured, on the part's mesh in its print pose:
   ray runs inward to the opposite boundary of the section, so the width is exact on the mesh, with
   no raster in between. Narrower than ``min_feature_mm`` is an error, narrower than
   ``min_wall_mm`` a warning. A corner is never read from inside itself: a hit closer than the
-  limit along the boundary (two edges meeting, a tessellation step) is not the far side of a wall.
+  limit along the boundary (two edges meeting, a tessellation step) is not the far side of a wall,
+  nor is the other side of a corner of 30 degrees or more.
   A thin region is then checked through the part, along the inward normal of the faces it lies
   on: thin there too, it is a wall; thick behind, it is a layer cutting a sloped edge (a sliver),
   counted in the report but not judged. A wall no feature annotation claims is unattributed and
@@ -34,9 +35,11 @@ Measured, on the part's mesh in its print pose:
   thin area (its rim left out), is judged as a wall is.
 * ``max_overhang``: faces turned down further than ``max_overhang_deg`` from vertical, the face
   on the bed (within one layer of the lowest point) and bridge ceilings excepted, grouped into
-  regions that share a vertex.
+  regions that share a vertex; the crown of a sideways hole, an arch or a dome is one region.
 * ``max_bridge``: a ceiling held at both ends along a principal axis is a bridge; its span, against
   ``max_bridge_mm`` unless the print intent plans supports.
+* ``starts_in_air``: a piece whose lowest point is above the first layer with nothing under it, unless
+  the print intent plans supports.
 
 A program's annotations (features with boxes and limits, suppressions with reasons, a print pose)
 attribute findings: a claimed finding names the feature and its declaring line and may be an
@@ -54,7 +57,7 @@ from maceff_agentcad.findings import Finding
 
 #: Rules QC measures, with their default severity.
 RULES = {"build_volume": "error", "min_feature": "error", "min_wall": "warning", "max_overhang": "warning",
-         "max_bridge": "warning", "mesh_complete": "warning"}
+         "max_bridge": "warning", "starts_in_air": "warning", "mesh_complete": "warning"}
 #: The limit each measured rule reads.
 LIMIT_OF = {"min_feature": "min_feature_mm", "min_wall": "min_wall_mm", "max_overhang": "max_overhang_deg",
             "max_bridge": "max_bridge_mm"}
@@ -222,6 +225,15 @@ def section_polygons(mesh, z: float):
             for L in meshprobe.plane_loops(mesh, 2, z) if L["closed"] and len(L["edges"]) >= 3]
 
 
+#: Two sides that meet at this angle (degrees) or more are a corner, however near its point they are read; at a
+#: sharper one they are a blade, whose edge is thin material.
+CORNER_DEG = 30.0
+
+#: A width this little (mm) under its limit is at it: a mesh's coordinates are rounded, and the report prints
+#: three decimals.
+WIDTH_TOL = 0.005
+
+
 def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bool = False):
     """Points along every edge of a section (at most ``spacing`` apart) and, for each, the distance
     along the inward normal to the boundary across the material: the material's width there. With
@@ -230,7 +242,10 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
     A hit on the same loop within ``corner`` of the point, measured along the boundary, is a corner
     read from inside itself (two edges meeting, a tessellation step), not the far side of a wall,
     and is skipped. The far side of a wall lies further round the boundary, or, on a pin thinner than
-    that, faces the point (within 20 degrees)."""
+    that, faces the point (within 20 degrees). So is the other side of a corner of ``CORNER_DEG`` or more
+    a little further out, as far along the boundary as two straight sides at that angle put it. What lies
+    behind a corner's other side is across air, the next tooth of a knurl, and is no width either. A loop that is
+    all corners is a pin, as wide as the circle in it: four times its area over its perimeter, exact for a triangle."""
     import numpy as np
     A = np.concatenate(polys)
     B = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
@@ -278,9 +293,96 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
         inward = np.zeros_like(E)           # of each edge, from its own points
         inward[at_edge] = N
         faces = (N[:, None, :] * inward[None, :, :]).sum(axis=2) < -math.cos(math.radians(20.0))
-        hit &= ~(same & (along < corner) & ~faces)
+        near = same & (along < corner) & ~faces
+        # sides at an angle a that meet s and t from here: across = s tan a, along = s + t = across / tan(a / 2)
+        cos = np.clip(-(N[:, None, :] * inward[None, :, :]).sum(axis=2), -1.0, 1.0)
+        half = np.sqrt((1.0 - cos) / np.maximum(1.0 + cos, 1e-12))
+        wedge = same & (cos <= math.cos(math.radians(CORNER_DEG - ANGLE_TOL))) & (along * half <= 1.1 * np.abs(dist))
+        # the first hit is where the ray leaves the material: where that is a corner's other side, the rest is behind air
+        first = np.where(hit, dist, np.inf).argmin(axis=1)
+        hit[((near | wedge) & hit)[np.arange(len(P)), first]] = False
     widths = np.where(hit, dist, np.inf).min(axis=1)
+    if corner > 0:
+        for k in np.unique(P_loop):
+            on = P_loop == k
+            area = abs(float((polys[k][:, 0] * np.roll(polys[k][:, 1], -1) - np.roll(polys[k][:, 0], -1) * polys[k][:, 1]).sum())) / 2.0
+            across = 4.0 * area / perimeter[k]
+            if across < corner and widths[on].min() >= corner and (same[on] | ~hit[on]).all():
+                widths[on] = across
     return (P, widths, N) if with_normals else (P, widths)
+
+
+#: An inward corner of a section's outline turns by at least this (degrees): what turns less is a round, which the
+#: rays from its sides read.
+INWARD_DEG = 20.0
+
+
+def in_layer_necks(polys, limit: float):
+    """Necks that end in a point, which no ray from a side crosses: from each inward corner of a section's outline
+    the nearest boundary across the material, where that is nearer than ``limit``. Two square holes corner to
+    corner, a notch that reaches almost through. Gives the corners, the distances and the directions across."""
+    import numpy as np
+
+    def plain(p):                       # a cut through a mesh leaves sides too short to have a direction
+        kept = [p[0]]
+        for q in p[1:]:
+            if math.dist(q, kept[-1]) > 0.02:
+                kept.append(q)
+        while len(kept) > 1 and math.dist(kept[-1], kept[0]) <= 0.02:
+            kept.pop()
+        return np.array(kept)
+
+    polys = [q for q in (plain(p) for p in polys) if len(q) >= 3]
+    if not polys:
+        return np.zeros((0, 2)), np.zeros(0), np.zeros((0, 2))
+    A = np.concatenate(polys)
+    B = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
+    loop = np.concatenate([np.full(len(p), k) for k, p in enumerate(polys)])
+    before = np.concatenate([np.roll(np.arange(len(p)), 1) + n for p, n in
+                             zip(polys, np.cumsum([0] + [len(p) for p in polys[:-1]]))])
+    E = B - A
+    length2 = np.maximum((E ** 2).sum(axis=1), 1e-18)
+    sides = np.sqrt(length2)
+    first = np.array([int(np.argmax(loop == k)) for k in range(len(polys))])
+    walked = np.cumsum(sides) - sides
+    arc = walked - walked[first][loop]
+    round_ = np.array([float(sides[loop == k].sum()) for k in range(len(polys))])
+
+    def inside(q):
+        crosses = (A[:, 1] > q[1]) != (B[:, 1] > q[1])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x = A[:, 0] + (q[1] - A[:, 1]) * E[:, 0] / E[:, 1]
+        return bool((crosses & (q[0] < x)).sum() % 2)
+
+    unit = E / np.sqrt(length2)[:, None]
+    back, on = unit[before], unit
+    turn = np.degrees(np.arctan2(back[:, 0] * on[:, 1] - back[:, 1] * on[:, 0], (back * on).sum(axis=1)))
+    at, widths, across = [], [], []
+    for i in np.nonzero(np.abs(turn) >= INWARD_DEG)[0]:
+        v = A[i]
+        # between the two sides: void there means that the material is all round the corner
+        between = on[i] - back[i]
+        if inside(v + 1e-4 * between / max(float(np.linalg.norm(between)), 1e-12)):
+            continue
+        t = np.clip(((v - A) * E).sum(axis=1) / length2, 0.0, 1.0)
+        d = A + t[:, None] * E - v
+        dist = np.hypot(d[:, 0], d[:, 1])
+        for j in np.argsort(dist):
+            if dist[j] >= limit:
+                break
+            if dist[j] < 1e-6 or j == i or j == before[i]:
+                continue
+            way = d[j] / dist[j]
+            if loop[j] == loop[i]:                 # a little way along the corner's own sides is no other side
+                along = abs(float(arc[j] + t[j] * sides[j] - arc[i]))
+                if min(along, float(round_[loop[i]]) - along) <= 2.0 * dist[j]:
+                    continue
+            if all(inside(v + f * d[j]) for f in (0.02, 0.5, 0.98)):
+                at.append(v)
+                widths.append(float(dist[j]))
+                across.append(way)
+            break
+    return np.array(at).reshape(-1, 2), np.array(widths), np.array(across).reshape(-1, 2)
 
 
 def _clusters(points, link: float):
@@ -296,9 +398,11 @@ def _clusters(points, link: float):
     return connected_components(graph, directed=False)[1]
 
 
-def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
+def measure_walls(mesh, limit: float, layer: float = 0.2, necks: bool = True) -> Dict[str, Any]:
     """Every place the in-layer width is under ``limit``, grouped into regions: each with its
-    narrowest width and where it is (print-pose coordinates), its height range and layer count."""
+    narrowest width and where it is (print-pose coordinates), its height range and layer count. ``necks``
+    also reads the necks that end in a point (``in_layer_necks``): not for a mesh read off a grid, where the
+    steps of the grid are corners too."""
     import numpy as np
     lo, hi = float(mesh.lo[2]), float(mesh.hi[2])
     pitch = max(layer, (hi - lo) / MAX_SECTIONS)
@@ -311,7 +415,9 @@ def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
         n_sections += 1
         P, W, N = in_layer_widths(polys, spacing, corner=limit, with_normals=True)
         keep = W < limit
-        thin.extend((p[0], p[1], float(z), float(w), n[0], n[1]) for p, w, n in zip(P[keep], W[keep], N[keep]))
+        thin.extend((p[0], p[1], float(z), float(w), n[0], n[1], 0.0) for p, w, n in zip(P[keep], W[keep], N[keep]))
+        if necks:
+            thin.extend((p[0], p[1], float(z), w, n[0], n[1], 1.0) for p, w, n in zip(*in_layer_necks(polys, limit)))
     regions = []
     if thin:
         T = np.array(thin)
@@ -362,6 +468,9 @@ def _material_depth(mesh, samples, limit: float, n: int = 9) -> Tuple[float, flo
         if lengths[j] < 1e-12:
             continue
         outward = normals[j] / lengths[j]
+        if samples.shape[1] > 6 and samples[i, 6]:             # a neck runs from a corner, square to neither side
+            depths.append(float(samples[i, 3]) if abs(outward[2]) < 0.5 else float("inf"))
+            continue
         rec = ray_intervals(target, p + 1e-3 * outward, -outward, length=3.0 * limit)
         material = [iv for iv in rec["intervals"] if iv["kind"] == "material"]
         if material:
@@ -396,32 +505,49 @@ LEAST_OVERHANG = 0.01
 ANGLE_TOL = 0.1
 
 
-def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None) -> List[Dict[str, Any]]:
+def measure_overhang(mesh, limit_deg: float, first_layer: float = 0.2, exclude=None,
+                     opened: Sequence[Mapping[str, Any]] = ()) -> List[Dict[str, Any]]:
     """Regions of faces turned down further than ``limit_deg`` from vertical (the face on the bed,
     and any face ``exclude`` marks, excepted), joined where they share a vertex: area, worst angle
-    and where (the centre of the area)."""
+    and where (the centre of the area). The crown of a sideways hole, an arch or a dome is one region, though
+    an excluded ceiling at its top parts its flanks, and says how far across it is, the ceiling with it. A region with one of
+    the ``opened`` ceilings (``measure_bridges``) carries its longest cut strand."""
     import numpy as np
+    from maceff_agentcad.rays import MeshTarget
     tri = mesh.tri
     area2, angle, centroid_z = _face_angles(mesh)
-    keep = (angle > limit_deg + ANGLE_TOL) & (centroid_z > float(mesh.lo[2]) + first_layer)
-    if exclude is not None:
-        keep &= ~exclude
-    flagged = np.nonzero(keep)[0]
-    if not len(flagged):
+    past = (angle > limit_deg + ANGLE_TOL) & (centroid_z > float(mesh.lo[2]) + first_layer)
+    keep = past if exclude is None else past & ~exclude
+    if not keep.any():
         return []
     points, rows = mesh.welded()
-    labels = _clusters_by_vertex(rows[flagged], len(points))
+    target, groups = MeshTarget(mesh), []
+    whole = np.nonzero(past)[0]
+    joined = _clusters_by_vertex(rows[whole], len(points))
+    for k in np.unique(joined[keep[whole]]):
+        idx = whole[joined == k]
+        if area2[idx].sum() / 2.0 < LEAST_OVERHANG:
+            continue
+        across = _crown_across(mesh, target, tri[idx])
+        if across is not None:
+            groups.append((idx[keep[idx]], across))
+            continue
+        idx = idx[keep[idx]]
+        labels = _clusters_by_vertex(rows[idx], len(points))
+        groups += [(idx[labels == j], None) for j in np.unique(labels)]
     regions = []
-    for k in np.unique(labels):
-        idx = flagged[labels == k]
+    for idx, across in groups:
         if area2[idx].sum() / 2.0 < LEAST_OVERHANG:
             continue
         c = tri[idx].reshape(-1, 3)
         # the centre of the area: a mean of the corners goes where the mesh is finest
         at = np.average(tri[idx].mean(axis=1), axis=0, weights=area2[idx])
+        hangs = [o["hangs_mm"] for o in opened if np.isin(o["faces"], idx).any()]
         regions.append({"area_mm2": float(area2[idx].sum() / 2.0), "worst_deg": float(angle[idx].max()),
                         "at": [float(v) for v in at], "min": [float(v) for v in c.min(axis=0)],
-                        "max": [float(v) for v in c.max(axis=0)], "faces": int(len(idx))})
+                        "max": [float(v) for v in c.max(axis=0)], "faces": int(len(idx)),
+                        **({"across_mm": float(across)} if across is not None else {}),
+                        **({"hangs_mm": float(max(hangs))} if hangs else {})})
     return sorted(regions, key=lambda r: -r["area_mm2"])
 
 
@@ -434,6 +560,75 @@ def _clusters_by_vertex(rows, n_points: int):
     tri_ids = np.repeat(np.arange(m), 3)
     graph = coo_matrix((np.ones(3 * m), (tri_ids, rows.reshape(-1) + m)), shape=(m + n_points, m + n_points))
     return connected_components(graph, directed=False)[1][:m]
+
+
+# --- starts in the air: a piece whose first layer has nothing under it --------------------------------
+
+def measure_air_starts(mesh, first_layer: float = 0.2) -> List[Dict[str, Any]]:
+    """Where printing begins a piece in the air: the low points of the surface, above the first layer, with the
+    material over them, from which the piece rises more than a layer before it meets anything that reaches lower.
+    Each gives where it is (the middle of its lowest face, edge or point) and the height at which it joins the
+    rest (None for a body that joins nothing)."""
+    import heapq
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    points, rows = mesh.welded()
+    n, z = len(points), points[:, 2]
+    level = max(4.0 * float(mesh.tolerance), 1e-4)            # heights this close are one
+    E = np.concatenate([rows[:, [0, 1]], rows[:, [1, 2]], rows[:, [2, 0]]])
+    E = E[E[:, 0] != E[:, 1]]
+    flat = np.abs(z[E[:, 0]] - z[E[:, 1]]) <= level
+    _, plateau = connected_components(coo_matrix((np.ones(int(flat.sum())), (E[flat, 0], E[flat, 1])), shape=(n, n)),
+                                      directed=False)
+    low = np.ones(int(plateau.max()) + 1, dtype=bool)
+    for a, b in ((0, 1), (1, 0)):
+        falls = z[E[:, b]] < z[E[:, a]] - level
+        low[plateau[E[falls, a]]] = False
+    used = np.zeros(len(low), dtype=bool)
+    used[plateau[rows.reshape(-1)]] = True
+    bed = float(mesh.lo[2]) + first_layer
+    members = np.argsort(plateau, kind="stable")
+    first = np.searchsorted(plateau[members], np.arange(len(low) + 1))
+    order = np.argsort(np.concatenate([E[:, 0], E[:, 1]]), kind="stable")
+    ends = np.concatenate([E[:, 1], E[:, 0]])[order]
+    at = np.searchsorted(np.concatenate([E[:, 0], E[:, 1]])[order], np.arange(n + 1))
+    found, begun = [], set()
+    for k in np.nonzero(low & used)[0]:
+        own = members[first[k]:first[k + 1]]
+        z0 = float(z[own].min())
+        around = mesh.tri[np.isin(rows, own).any(axis=1)]
+        looks_up = np.cross(around[:, 1] - around[:, 0], around[:, 2] - around[:, 0])[:, 2].sum() * mesh.orient >= 0.0
+        if z0 <= bed or looks_up:                             # on the bed, or the floor of a pocket
+            continue
+        # flood upward, lowest first, until something lower than the start is reached
+        seen, heap, top, joins, told = set(map(int, own)), [], z0, None, False
+        for v in own:
+            for w in ends[at[v]:at[v + 1]]:
+                if int(w) not in seen:
+                    seen.add(int(w))
+                    heapq.heappush(heap, (float(z[w]), int(w)))
+        while heap:
+            h, v = heapq.heappop(heap)
+            if h < z0 - level:
+                joins = top
+                break
+            told = v in begun and top - z0 <= first_layer     # the same first layer, from another point as low
+            if told:
+                break
+            top = max(top, h)
+            for w in ends[at[v]:at[v + 1]]:
+                if int(w) not in seen:
+                    seen.add(int(w))
+                    heapq.heappush(heap, (float(z[w]), int(w)))
+        if told or (joins is not None and joins - z0 <= first_layer):
+            continue
+        begun.update(map(int, own))
+        P = points[own]
+        # a place on the lowest face, edge or point itself: a ring's middle is not on it
+        mid = P[np.argmin(np.linalg.norm(P - P.mean(axis=0), axis=1))]
+        found.append({"at": [float(mid[0]), float(mid[1]), z0], "joins_mm": joins})
+    return sorted(found, key=lambda r: r["at"])
 
 
 # --- bridges: ceilings held at both ends ------------------------------------------------------------
@@ -464,12 +659,105 @@ def _narrowest(X):
     return np.stack([a, [-a[1], a[0]]], axis=1)
 
 
+def _footprint_axes(T2):
+    """The centre of a footprint (triangles, their x and y) and its two axes as columns, or None when it covers
+    nothing. From the exact second moments (a triangle's integral of x x^T is A/12 (sum p p^T + (sum p)(sum p)^T)):
+    vertex statistics would tilt with the triangulation."""
+    import numpy as np
+    A = 0.5 * np.abs((T2[:, 1, 0] - T2[:, 0, 0]) * (T2[:, 2, 1] - T2[:, 0, 1])
+                     - (T2[:, 2, 0] - T2[:, 0, 0]) * (T2[:, 1, 1] - T2[:, 0, 1]))
+    if A.sum() <= 1e-12:
+        return None
+    s = T2.sum(axis=1)
+    c = (A[:, None] * s / 3.0).sum(axis=0) / A.sum()
+    M = (A[:, None, None] / 12.0 * (np.einsum("tki,tkj->tij", T2, T2) + np.einsum("ti,tj->tij", s, s))).sum(axis=0)
+    spread, V = np.linalg.eigh(M / A.sum() - np.outer(c, c))
+    if spread[0] > 0.98 * spread[1]:                        # a square or a round has no long axis: take its narrowest way
+        V = _narrowest(T2.reshape(-1, 2) - c)
+    return c, V
+
+
+def _crown_across(mesh, target, T) -> Optional[float]:
+    """How far across a set of overhanging faces is, when it is the crown of an arch, a sideways hole or a dome:
+    along one of its axes both rims stand on material, and it covers all that lies between them. None otherwise."""
+    import numpy as np
+    axes = _footprint_axes(T[:, :, :2])
+    if axes is None:
+        return None
+    c, V = axes
+    P = T.reshape(-1, 3)
+    a, b, d = T[:, 0, :2], T[:, 1, :2], T[:, 2, :2]
+    step = max(4.0 * float(mesh.tolerance), 0.1)
+
+    def covered(q):
+        def side(u, v):
+            return (v[:, 0] - u[:, 0]) * (q[1] - u[:, 1]) - (v[:, 1] - u[:, 1]) * (q[0] - u[:, 0])
+        s = np.stack([side(a, b), side(b, d), side(d, a)])
+        return bool(((s >= -1e-9).all(axis=0) | (s <= 1e-9).all(axis=0)).any())
+
+    found = []
+    for axis in (V[:, 0], V[:, 1]):
+        along = (P[:, :2] - c) @ axis
+        lo, hi = float(along.min()), float(along.max())
+        if not all(covered(c + t * axis) for t in np.linspace(0.98 * lo, 0.98 * hi, 15)):
+            continue
+
+        def stands(end, sign):
+            z = float(P[np.abs(along - end) <= 0.02 * (hi - lo) + 1e-6, 2].min())
+            q = c + (end + sign * step) * axis
+            return z < float(P[:, 2].max()) - 1e-3 and _inside(target, mesh, float(q[0]), float(q[1]), z + 1e-3)
+
+        if stands(lo, -1.0) and stands(hi, 1.0):            # the slow question last: each casts a ray through the mesh
+            found.append(hi - lo)
+    return min(found) if found else None
+
+
+#: A ceiling is no bridge when more than this part of it lies on strands that an opening cuts.
+OPEN_SHARE = 0.25
+
+
+def _cut_strands(T2, c, axis, supported, lines: int = 41) -> Tuple[float, float]:
+    """Strands laid along ``axis`` over a ceiling (triangles, their x and y): the part of its area on strands that
+    an opening cuts, and the longest piece that so hangs at one end. A gap where ``supported(point)`` says there
+    is material below, a pillar, cuts nothing."""
+    import numpy as np
+    across = np.array([-axis[1], axis[0]])
+    u, v = (T2 - c) @ axis, (T2 - c) @ across
+    lo, hi = float(v.min()), float(v.max())
+    total = cut = longest = 0.0
+    for at in lo + (np.arange(lines) + 0.5) / lines * (hi - lo):
+        spans = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            crosses = (v[:, a] > at) != (v[:, b] > at)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                spans.append(np.where(crosses, u[:, a] + (at - v[:, a]) * (u[:, b] - u[:, a]) / (v[:, b] - v[:, a]), np.nan))
+        spans = np.array(spans)
+        spans = spans[:, ~np.isnan(spans).all(axis=0)]
+        if not spans.size:
+            continue
+        pieces: List[List[float]] = []
+        for start, end in sorted(zip(np.nanmin(spans, axis=0), np.nanmax(spans, axis=0))):
+            if pieces and start <= pieces[-1][1] + 1e-3:
+                pieces[-1][1] = max(pieces[-1][1], end)
+            else:
+                pieces.append([start, end])
+        lengths = [end - start for start, end in pieces]
+        total += sum(lengths)
+        open_after = [not supported(c + (a[1] + b[0]) / 2.0 * axis + at * across) for a, b in zip(pieces, pieces[1:])]
+        for i, length in enumerate(lengths):
+            if (i > 0 and open_after[i - 1]) or (i < len(open_after) and open_after[i]):
+                cut, longest = cut + length, max(longest, length)
+    return (cut / total if total else 0.0), longest
+
+
 def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
     """Ceilings (faces within ``CEILING_DEG`` of looking straight down, the bed excepted), joined
     where they share a vertex. Along each principal axis of a ceiling's footprint, material just
     beyond both ends means the ceiling is held there: a ceiling held along an axis is a bridge whose
     span is its extent along that axis (the shorter, when held along both, as a roof held all round).
-    A ceiling held at one end or none is a cantilever or a floating roof and stays an overhang.
+    A ceiling held at one end or none is a cantilever or a floating roof and stays an overhang, and so does one
+    with an opening that cuts more than ``OPEN_SHARE`` of its strands along every axis it is held on (the ring
+    round a screw's hole at the bottom of its pocket): ``open`` gives its faces and its longest cut strand.
     Returns the bridges and the mask of the faces they cover."""
     import numpy as np
     from maceff_agentcad.rays import MeshTarget
@@ -479,7 +767,8 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
     mask = np.zeros(len(tri), dtype=bool)
     bridges: List[Dict[str, Any]] = []
     if not len(flagged):
-        return {"bridges": bridges, "mask": mask}
+        return {"bridges": bridges, "mask": mask, "open": []}
+    opened: List[Dict[str, Any]] = []
     points, rows = mesh.welded()
     labels = _clusters_by_vertex(rows[flagged], len(points))
     target = MeshTarget(mesh)
@@ -489,20 +778,11 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
         P = tri[idx].reshape(-1, 3)
         xy, z = P[:, :2], float(P[:, 2].mean())
         over = float(P[:, 2].max()) + 1e-3                  # just above all of it, also where it slopes a little
-        # principal axes from the footprint's exact second moments (a triangle's integral of x x^T is
-        # A/12 (sum p p^T + (sum p)(sum p)^T)): vertex statistics would tilt with the triangulation
-        T2 = tri[idx][:, :, :2]
-        A = 0.5 * np.abs((T2[:, 1, 0] - T2[:, 0, 0]) * (T2[:, 2, 1] - T2[:, 0, 1])
-                         - (T2[:, 2, 0] - T2[:, 0, 0]) * (T2[:, 1, 1] - T2[:, 0, 1]))
-        if A.sum() <= 1e-12:
+        axes = _footprint_axes(tri[idx][:, :, :2])
+        if axes is None:
             continue
-        s = T2.sum(axis=1)
-        c = (A[:, None] * s / 3.0).sum(axis=0) / A.sum()
-        M = (A[:, None, None] / 12.0 * (np.einsum("tki,tkj->tij", T2, T2) + np.einsum("ti,tj->tij", s, s))).sum(axis=0)
+        c, V = axes
         X = xy - c
-        spread, V = np.linalg.eigh(M / A.sum() - np.outer(c, c))
-        if spread[0] > 0.98 * spread[1]:                    # a square or a round has no long axis: take its narrowest way
-            V = _narrowest(X)
         held = []
         for axis in (V[:, 0], V[:, 1]):
             s = X @ axis
@@ -524,6 +804,13 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
                 held.append((float(s.max() - s.min()), axis))
         if not held:
             continue
+        cuts = [_cut_strands(tri[idx][:, :, :2], c, axis,
+                             lambda p: _inside(target, mesh, float(p[0]), float(p[1]), z - step)) for _, axis in held]
+        whole = [h for h, (share, _) in zip(held, cuts) if share <= OPEN_SHARE]
+        if not whole:
+            opened.append({"faces": idx, "hangs_mm": min(longest for _, longest in cuts)})
+            continue
+        held = whole
         span, axis = min(held, key=lambda h: h[0])
         across = X @ np.array([-axis[1], axis[0]])
         mask[idx] = True
@@ -531,7 +818,7 @@ def measure_bridges(mesh, first_layer: float = 0.2) -> Dict[str, Any]:
                         "direction": [float(axis[0]), float(axis[1])], "at": [float(c[0]), float(c[1]), z],
                         "area_mm2": float(area2[idx].sum() / 2.0), "faces": int(len(idx)), "uncertainty_mm": step})
     bridges.sort(key=lambda b: -b["span_mm"])
-    return {"bridges": bridges, "mask": mask}
+    return {"bridges": bridges, "mask": mask, "open": opened}
 
 
 # --- floors: thin across the layers ---------------------------------------------------------------
@@ -788,11 +1075,11 @@ def _thin(kind: str, measured: float, region: Dict[str, Any], lim, qs: QCSetting
     fwall = ann.limit(feat, "min_wall_mm", lim) if "min_wall" in rules else None
     if "min_wall" in rules:
         # with min_feature off, what is under it is still under the wall limit
-        is_feature = fmin is not None and measured < fmin[0] and qs.severity.get("min_feature") != "off"
-        if not is_feature and (fwall is None or measured >= fwall[0]):
+        is_feature = fmin is not None and measured < fmin[0] - WIDTH_TOL and qs.severity.get("min_feature") != "off"
+        if not is_feature and (fwall is None or measured >= fwall[0] - WIDTH_TOL):
             return None
     else:                                  # a mesh too coarse for the wall rule: only the feature rule reads
-        if fmin is None or measured >= fmin[0]:
+        if fmin is None or measured >= fmin[0] - WIDTH_TOL:
             return None
         is_feature = True
     rule = "min_feature" if is_feature else "min_wall"
@@ -890,13 +1177,22 @@ def check_overhang(regions: List[Dict[str, Any]], lim, qs: QCSettings, ann: Opti
             continue
         where = _fmt_point(point)
         name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
+        fix, held = "re-pose the part, add a chamfer under the ledge, or plan supports there", ""
+        if r.get("across_mm") is not None:
+            held = f"; it is a crown {r['across_mm']:.1f} mm across, held on both sides"
+            fix = ("a small crown may print with a slight droop: drill it out, or draw the hole as a teardrop; "
+                   "for a large one re-pose the part or plan supports there")
+        elif r.get("hangs_mm") is not None:
+            held = f"; it is a ceiling with an opening in it, and strands up to {r['hangs_mm']:.1f} mm long end there in the air"
+            fix = ("close the opening with a single layer to cut out after printing, let the ceiling rise to it in steps, or "
+                   "turn the pocket up")
         out.append((Finding(
             "overhang", severity, f"{r['area_mm2']:.0f} mm2 at up to {r['worst_deg']:.0f} deg from vertical",
             f"faces at most {value:g} deg from vertical", "a face turned further down prints in air unless it is "
             "supported", rule="max_overhang", layer=layer, location=f"{where} in the part's frame",
-            uncertainty=0.0, fix="re-pose the part, add a chamfer under the ledge, or plan supports there",
+            uncertainty=0.0, fix=fix,
             message=(f"{r['area_mm2']:.0f} mm2 of faces{name} turned down up to {r['worst_deg']:.0f} deg from vertical "
-                     f"around {where} (part frame), past the {value:g} deg limit"), **_claimed("overhang", feat)), point, None))
+                     f"around {where} (part frame), past the {value:g} deg limit{held}"), **_claimed("overhang", feat)), point, None))
     return out
 
 
@@ -925,6 +1221,34 @@ def check_bridges(bridges: List[Dict[str, Any]], lim, qs: QCSettings, ann: Annot
             fix="shorten the span, add a support pillar, or plan supports in the print intent",
             message=(f"a bridge{name} spans {b['span_mm']:.1f} mm (width across its ends) at {where} (part frame), "
                      f"longer than {value:g} mm; supports are not planned"), **_claimed("bridge", feat)), point, None))
+    return out, records
+
+
+def check_air_starts(starts: List[Dict[str, Any]], qs: QCSettings, ann: Annotated, pose, tol: float,
+                     supports_planned: bool) -> Tuple[List[Tuple[Finding, Any, None]], List[Dict[str, Any]]]:
+    """A finding per piece that starts in the air, unless the print intent plans supports; every start is also
+    returned as a record with how it was judged."""
+    severity = qs.severity.get("starts_in_air", RULES["starts_in_air"])
+    out, records = [], []
+    for s in starts:
+        point = _to_part_frame(s["at"], pose)
+        feat = ann.claim(point, tol)
+        records.append(dict(s, verdict="supports planned" if supports_planned else "nothing under it",
+                            **_claimed("start", feat)))
+        if supports_planned or severity == "off":
+            continue
+        where = _fmt_point(point)
+        name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
+        joins = f"meets the rest of the part only at z {s['joins_mm']:.2f}" if s["joins_mm"] is not None else \
+            "is a body of its own that meets nothing below it"
+        out.append((Finding(
+            "start", severity, f"z {s['at'][2]:.2f} mm", "material or a support under every first layer",
+            "a first layer with nothing under it is drawn in the air and falls", rule="starts_in_air", layer="process",
+            location=f"{where} in the part's frame", uncertainty=0.0,
+            fix="re-pose the part, let the piece grow out of what is beside it at 45 degrees, or plan supports in the "
+                "print intent",
+            message=(f"a piece{name} starts in the air at {where} (part frame), z {s['at'][2]:.2f} in the print pose, "
+                     f"and {joins}; supports are not planned"), **_claimed("start", feat)), point, None))
     return out, records
 
 
@@ -1032,7 +1356,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             noise = res
         wall_limits = [v for rule in rules for v in in_force[rule]]
         if wall_limits:
-            walls = measure_walls(part, max(wall_limits), layer)
+            walls = measure_walls(part, max(wall_limits), layer, necks=res is None)
             sampled["walls"] = {k: walls[k] for k in ("pitch_mm", "spacing_mm", "sections")}
             sampled["walls"]["layer_slivers"] = sum(r["kind"] == "layer_sliver" for r in walls["regions"])
             pairs += check_walls(walls, lim, qs, ann, pose, tol, rules, noise)
@@ -1042,20 +1366,24 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             pairs += check_floors(floors, lim, qs, ann, pose, tol, rules, noise)
         elif not unreadable:
             not_measured.setdefault("min_wall", "no wall limit for this process")
-        exclude = None
+        exclude, opened = None, []
+        supports = bool((getattr(cfg, "print_intent", None) or {}).get("supports", False))
         if "max_bridge_mm" in lim or any("max_bridge_mm" in f.get("limits", {}) for f in ann.features):
             bridged = measure_bridges(part, layer)
-            exclude = bridged["mask"]
-            supports = bool((getattr(cfg, "print_intent", None) or {}).get("supports", False))
+            exclude, opened = bridged["mask"], bridged["open"]
             found, sampled["bridges"] = check_bridges(bridged["bridges"], lim, qs, ann, pose, tol, supports)
             pairs += found
         angles = ([lim["max_overhang_deg"][0]] if "max_overhang_deg" in lim else []) + \
             [f["limits"]["max_overhang_deg"] for f in ann.features if "max_overhang_deg" in f.get("limits", {})]
         if angles:
             steepest = min(angles)
-            pairs += check_overhang(measure_overhang(part, steepest, layer, exclude), lim, qs, ann, pose, tol)
+            pairs += check_overhang(measure_overhang(part, steepest, layer, exclude, opened), lim, qs, ann, pose, tol)
+            if "starts_in_air" not in not_measured:
+                found, sampled["air_starts"] = check_air_starts(measure_air_starts(part, layer), qs, ann, pose, tol, supports)
+                pairs += found
         else:
-            not_measured.setdefault("max_overhang", "no overhang limit for this process (resin prints on supports)")
+            for rule in ("max_overhang", "starts_in_air"):
+                not_measured.setdefault(rule, "no overhang limit for this process (resin prints on supports)")
         kept, suppressed = _apply_suppressions(pairs, ann, tol)
     if mesh is None:
         kept, suppressed = [], []

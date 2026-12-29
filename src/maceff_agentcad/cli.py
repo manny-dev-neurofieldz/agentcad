@@ -1650,6 +1650,8 @@ def cmd_fit(args):
         said = ("UNRESOLVED (closer than the lattice spacing)" if row.get("unresolved")
                 else f"{mark}{row['interference_mm3']:.4g} mm^3")
         print(f"  insertion at {row['offset_mm']:.3g} mm out: interference {said}")
+    if res.get("insertion") and fitmod.sweep_words(res["insertion"]):
+        print(f"  insertion: {fitmod.sweep_words(res['insertion'])}")
     for name, path in (res.get("renders") or {}).items():
         print(f"  render {name}: {path}")
     if args.output_dir:

@@ -116,7 +116,7 @@ Contacts answer where the parts meet, which a window answers only for the box it
 
 ### 3.1 The Insertion Sweep
 
-`--sweep x|y|z` with `--travel MM` and `--sweep-steps N` reports the interference with B moved along the positive axis by the travel (default 10 mm) and then back to its pose in N steps (default 10), so a part that binds on the way in is seen even when it fits once seated. `--travel` and `--sweep-steps` take effect with `--sweep`; alone each is named on stderr as ignored.
+`--sweep x|y|z` with `--travel MM` and `--sweep-steps N` reports the interference with B moved along the positive axis by the travel (default 10 mm) and then back to its pose in N steps (default 10), so a part that binds on the way in is seen even when it fits once seated. A last line sums it up: free at every position tried, or from where to where it overlaps and by how much. A snap overlaps on the way by design; the exit status is that of the parts in place. `--travel` and `--sweep-steps` take effect with `--sweep`; alone each is named on stderr as ignored.
 
 ### 3.2 A Mesh on Either Side
 

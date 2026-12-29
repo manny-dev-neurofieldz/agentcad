@@ -157,11 +157,12 @@ def cmd_poses(args):
         return 0
     print(f"{session.name} v{it.number} on {printer.label}: overhang is the area past {limit:g} deg from vertical "
           f"({source}), bridges left out; the first pose is the part's own")
-    head = ("pose", "height mm", "on the bed mm2", "overhang mm2", "worst deg", "longest bridge mm")
+    head = ("pose", "height mm", "on the bed mm2", "overhang mm2", "worst deg", "longest bridge mm", "starts in the air")
     lines = [head] + [(row["name"], f"{row['height_mm']:.1f}" + ("" if row["fits"] else " (too large)"),
                        f"{row['bed_mm2']:.0f}", f"{row['overhang_mm2']:.0f}",
                        "-" if row["worst_deg"] is None else f"{row['worst_deg']:.0f}",
-                       "-" if row["longest_bridge_mm"] is None else f"{row['longest_bridge_mm']:.1f}") for row in rows]
+                       "-" if row["longest_bridge_mm"] is None else f"{row['longest_bridge_mm']:.1f}",
+                       str(row["air_starts"])) for row in rows]
     widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
     for line, row in zip(lines, [None] + rows):
         print("  " + "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(line, widths))))
