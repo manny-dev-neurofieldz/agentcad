@@ -296,3 +296,16 @@ def test_a_post_that_comes_free_of_its_wall_is_the_same_post():
     assert "rounded side r 4 along z at x -9.5, y 0: now round d 6, all the way round" in said(box(8), box(6))
     assert "round d 6 along z at x -9.5, y 0: now rounded side r 4, no longer all the way round" in said(
         box(6), box(8))
+
+
+def test_a_gap_filled_between_two_posts_is_a_change():
+    """Found by Bez: every plane of the one part is in the other too, and nothing was said."""
+    from build123d import Box, Pos
+
+    def cubes(*places):
+        first, *rest = [Pos(*p) * Box(1, 1, 1) for p in places]
+        return first + rest
+    posts = [(0, 0, 0), (0, 1, 0), (2, 0, 0), (2, 0, 1)]
+    apart, filled = cubes(*posts), cubes(*posts, (1, 0, 0))
+    for one, other in ((apart, filled), (filled, apart)):
+        assert said(one, other) == ["no side moved, came or went, but some are larger, smaller or joined"]
