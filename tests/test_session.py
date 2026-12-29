@@ -446,6 +446,7 @@ def test_every_page_and_the_summary_say_what_a_version_was_built_with(session, t
     session.note("arm made longer")
     tag = session.tag("r1", note="for the reviewer")
     pages = {"finalized": Path(session.finalize()).read_text()}
+    session.save_state()
     pages["rebuilt"] = regenerate_from_project_dir(session.project.project_dir, cfg=session.config).read_text()
     pages["tag"] = regenerate_from_project_dir(tag, cfg=session.config).read_text()
     for which, page in pages.items():
