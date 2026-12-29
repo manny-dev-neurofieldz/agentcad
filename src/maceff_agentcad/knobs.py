@@ -171,6 +171,7 @@ def knob_sweep(source: Path, knobs: Sequence[str], defines: Optional[Dict[str, s
     the base (as strings, as everywhere). The program must define ``build(**params)``.
     """
     from maceff_agentcad.engines.build123d_worker import _execute
+    from maceff_agentcad.probe import naming_the_line
 
     source = Path(source)
     if source.suffix.lower() != ".py":
@@ -182,7 +183,8 @@ def knob_sweep(source: Path, knobs: Sequence[str], defines: Optional[Dict[str, s
     if len(set(names)) != len(names):
         raise ValueError(f"a knob is given twice: {sorted(n for n in set(names) if names.count(n) > 1)}")
     defines = dict(defines or {})
-    build = _execute(str(source)).get("build")
+    with naming_the_line(str(source.absolute())):
+        build = _execute(str(source)).get("build")
     if not callable(build):
         raise ValueError(f"{source}: knobs need a parametric build(**params); this source defines none")
     bases = _base_values(build, names, defines)
