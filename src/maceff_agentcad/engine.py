@@ -69,16 +69,15 @@ Defines = Optional[Mapping[str, str]]
 #:                         record's sentence. The tray lists all of them, QC those about the mesh
 #:   mesh_checked          true where the engine compared the mesh it wrote with the part, so that no record
 #:                         about the mesh means none was found missing
-#:   faces                 each face of the part, for setting it beside the iteration before
-#:                         (``changes.kept_faces``); a session keeps it in a file of the iteration, not in its record
-#:   face_changes          written by the session: what of the faces changed since the iteration before, in words
+#:   face_changes          what of the faces changed since the shape an earlier render kept (``CADEngine.kept_shapes``),
+#:                         in words: ``same_part`` and ``lines``; a session adds ``since``, the iteration's number
 METADATA_KEYS = frozenset({
     "bbox_min", "bbox_size", "bbox", "volume", "area", "center_of_mass", "counts",
     "is_valid", "face_census", "short_edges", "min_edge_mm", "expected_solids",
     "twisted_faces", "twisted_faces_detail",
     "grid_resolution", "voxel_size", "grid_target", "occupied_voxels", "voxel_pieces", "surface",
     "kind", "runtime_s", "facet_count", "qc_annotations", "resolution_mm", "mesh_offset", "build_warnings",
-    "mesh_checked", "faces", "face_changes",
+    "mesh_checked", "face_changes",
     # engine identity lines
     "build123d_version", "openscad_version", "voxelcad_version",
 })
@@ -249,6 +248,10 @@ class CADEngine(ABC):
         return None
 
     # --- operations ---------------------------------------------------------
+
+    #: For the next render, where to keep the part's shape, and an earlier one to say the changes since (or None).
+    #: Set by a session; an engine that has no exact shape leaves it alone.
+    kept_shapes: Optional[Tuple[Path, Optional[Path]]] = None
 
     @abstractmethod
     def render(

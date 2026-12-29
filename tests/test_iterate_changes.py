@@ -48,17 +48,17 @@ def test_each_iteration_says_what_changed_since_the_last(plate, capsys):
     assert plate("x=11", "d=6") == ["hole d 5 -> 6 along z at x 11, y 0"]
     assert plate("x=11", "d=6") == ["no face"]
     record = json.loads((plate.work / "session.json").read_text())
-    assert "faces" not in record["iterations"][1]["metadata"]                # kept beside the images, not in the record
     assert record["iterations"][1]["metadata"]["face_changes"]["since"] == 1
     cli.main(["session", "status", "plate"])                                 # and read back from the record
 
 
-def test_without_the_earlier_faces_the_report_goes_on(plate):
+def test_without_the_earlier_shape_the_report_goes_on(plate):
     plate()
-    (plate.work / "v1" / "faces.json").unlink()
+    (plate.work / "v1" / "shape.brep").unlink()
     assert plate("x=11") == []
-    (plate.work / "v2" / "faces.json").write_text("[{")
+    (plate.work / "v2" / "shape.brep").write_text("no shape")
     assert plate("x=12") == []
+    assert plate("x=13") == ["hole d 5 along z at x 12, y 0: moved 1 mm to x 13, y 0"]
 
 
 def test_an_iteration_that_did_not_build_is_passed_over(plate):
@@ -77,11 +77,3 @@ def test_a_hole_that_only_moved_is_a_change():
     assert feature_effect(md, told, source_changed=True).changed
     still = feature_effect(md, dict(md, face_changes={"since": 1, "same_part": True, "lines": []}), source_changed=True)
     assert not still.changed and any("nothing measurable did" in w for w in still.warnings)
-
-
-def test_render_does_not_print_the_faces(tmp_path, capsys):
-    source = tmp_path / "plate.py"
-    source.write_text(PLATE)
-    cli.main(["render", str(source), "-e", "build123d", "-o", str(tmp_path / "out"), "--views", "iso"])
-    out = capsys.readouterr().out
-    assert "volume" in out and "spread" not in out and "  faces:" not in out

@@ -126,6 +126,8 @@ class Build123dEngine(CADEngine):
             "edge_color": self.setting("edge_color", _DEFAULTS["edge_color"]),
             "shading": str(self.setting("shading", _DEFAULTS["shading"])).lower(),
         }
+        if self.kept_shapes:
+            job["keep_shape"], job["earlier_shape"] = (str(Path(p).resolve()) if p else None for p in self.kept_shapes)
         res = self._run_worker(job, self._timeout, cwd=source_path.parent)
         images = {name: Path(p) for name, p in res.get("images", {}).items()}
         errors = list(res.get("errors", []))

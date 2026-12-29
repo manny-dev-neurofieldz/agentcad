@@ -130,7 +130,7 @@ def cmd_render(args):
             print(line, file=sys.stderr if line.lstrip().startswith("warning:") else sys.stdout)
     else:
         for key, value in result.metadata.items():
-            if key not in ("build_warnings", "faces"):       # the first is printed above, as warnings
+            if key != "build_warnings":                      # printed above, as warnings
                 print(f"  {key}: {value}")
 
     if result.success:

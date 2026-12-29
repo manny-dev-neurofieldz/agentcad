@@ -575,6 +575,18 @@ def _validate(job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["errors"].append(_last_line(e))
 
 
+def _keep(b3d, shape, job: Dict[str, Any], out: Dict[str, Any]) -> None:
+    """Keep the shape for the next iteration, and say what changed since the one an earlier iteration kept."""
+    from maceff_agentcad.changes import face_changes, short_lines
+    try:
+        b3d.export_brep(shape, job["keep_shape"])
+        if job.get("earlier_shape") and os.path.exists(job["earlier_shape"]):
+            found = face_changes(b3d.import_brep(job["earlier_shape"]), shape)
+            out["metadata"]["face_changes"] = {"same_part": bool(found.get("same_part")), "lines": short_lines(found)}
+    except Exception as e:  # kernel call on user geometry, or a file someone changed: the part is judged without it
+        out["metadata"]["face_changes_error"] = _last_line(e)
+
+
 # --- entry --------------------------------------------------------------------
 
 def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
@@ -594,13 +606,9 @@ def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["metadata"]["qc_annotations"] = notes
     if job.get("expected_solids") is not None:
         out["metadata"]["expected_solids"] = int(job["expected_solids"])
-    if mode == "render":
-        try:
-            from maceff_agentcad.changes import kept_faces
-            out["metadata"]["faces"] = kept_faces(shape)
-        except Exception as e:  # kernel call on user geometry: the part is judged without it
-            out["metadata"]["faces_error"] = _last_line(e)
     out["metadata"]["runtime_s"] = round(time.monotonic() - t0, 3)
+    if job.get("keep_shape"):
+        _keep(b3d, shape, job, out)
     if mode == "render":
         _render(b3d, shape, job, out)
     elif mode == "export":
