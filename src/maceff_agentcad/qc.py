@@ -358,6 +358,7 @@ def in_layer_necks(polys, limit: float):
     back, on = unit[before], unit
     turn = np.degrees(np.arctan2(back[:, 0] * on[:, 1] - back[:, 1] * on[:, 0], (back * on).sum(axis=1)))
     at, widths, across = [], [], []
+    own = 1.0 / math.sin(math.radians((CORNER_DEG - ANGLE_TOL) / 2.0))          # the way round a corner that is no thin wall
     for i in np.nonzero(np.abs(turn) >= INWARD_DEG)[0]:
         v = A[i]
         # between the two sides: void there means that the material is all round the corner
@@ -373,14 +374,15 @@ def in_layer_necks(polys, limit: float):
             if dist[j] < 1e-6 or j == i or j == before[i]:
                 continue
             way = d[j] / dist[j]
-            if loop[j] == loop[i]:                 # a little way along the corner's own sides is no other side
+            if loop[j] == loop[i]:                 # round a tooth or another corner of its own is no other side
                 along = abs(float(arc[j] + t[j] * sides[j] - arc[i]))
-                if min(along, float(round_[loop[i]]) - along) <= 2.0 * dist[j]:
+                if min(along, float(round_[loop[i]]) - along) <= own * dist[j]:
                     continue
-            if all(inside(v + f * d[j]) for f in (0.02, 0.5, 0.98)):
-                at.append(v)
-                widths.append(float(dist[j]))
-                across.append(way)
+            if not all(inside(v + f * d[j]) for f in (0.02, 0.5, 0.98)):
+                continue                           # across air, the other side of a slit: the material may lie beyond
+            at.append(v)
+            widths.append(float(dist[j]))
+            across.append(way)
             break
     return np.array(at).reshape(-1, 2), np.array(widths), np.array(across).reshape(-1, 2)
 
