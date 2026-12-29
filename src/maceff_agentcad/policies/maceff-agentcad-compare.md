@@ -78,7 +78,7 @@ The first lines say how the candidate differs, the original's value first: volum
 - a flat side that lies further in or out, by its coordinate, or by the distance along its normal where it is square to no axis;
 - what only one of them has: a hole, a side, or the flat sides of one pocket or boss together, with the space they span.
 
-Faces on the same plane or the same cylinder are taken as one, so a side that a slot cuts in two is still one side, and a face that is only trimmed otherwise, since its neighbour moved, is not told. Faces of other kinds (cones, balls, free-form ones) are counted and measured with the rest, and left to the distances. The least step told is 0.001 mm. Which of two sides moved is a reading: each is set beside the nearest of about its size, so after a large change a line can say "gone" and another "new" for what you would call moved.
+Faces on the same plane or the same cylinder are taken as one, so a side that a slot cuts in two is still one side, and a face that is only trimmed otherwise, since its neighbour moved, is not told. Faces of other kinds (cones, balls, rings, free-form ones) are told by how many are new, gone or changed and where; how much they changed is left to the distances, and one that a neighbour only trims otherwise counts as changed. The least step told is 0.001 mm. Which of two sides moved is a reading: each is set beside the nearest of about its size, so after a large change a line can say "gone" and another "new" for what you would call moved.
 
 A part whose every face lies on a face of the other, all moved alike, is told as **the same part**: in its place, moved, turned about an axis or mirrored. Then the numbers below show only how it lies. A mirrored part is worth a second look, since a bracket for the left does not fit the right. In `compare.json`: `facts`, `differences` and `faces`.
 
@@ -194,7 +194,7 @@ $ maceff_agentcad compare plate.step plate.step -D pitch=3
 ## 9 Anti-Patterns
 
 - **The vertex deviation as the gap**: nearest-vertex distances include the spacing of the facets; quote the point-to-triangle number.
-- **"Nothing changed" read off the words alone**: a free-form face that was pulled is in the distances, not in the list of holes and flat sides.
+- **"Nothing changed" read off the words alone**: a free-form face that was pulled is "changed" in the list; by how much, and where the most, is in the distances.
 - **The deviation alone**: a small p95 can hide a missing tooth and a misplaced wall; read the gate and the windows first.
 - **One window over two features**: the nearer feature answers for both; name a window per feature.
 - **A capped count as evidence**: a listing that kept N loops says nothing about loop N + 1.

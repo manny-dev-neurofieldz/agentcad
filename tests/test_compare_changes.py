@@ -128,6 +128,18 @@ def test_a_side_that_is_square_to_no_axis_is_told_by_its_distance():
     assert one.startswith("flat side towards (0.866, 0.5, 0) at ") and one.endswith("0.5 mm out")
 
 
+def test_a_countersink_that_grew_a_new_one_and_a_ball_that_went():
+    b = b3d()
+    plate = b.Box(40, 20, 6)
+
+    def sunk(x, r):
+        return b.Pos(x, 0, 2) * b.Cone(2, r, 2)
+    assert said(plate - sunk(-10, 3), plate - sunk(-10, 4)) == ["1 conical side, at x -10, y 0, z 2.111: changed"]
+    assert said(plate - sunk(-10, 3), plate - sunk(-10, 3) - sunk(10, 3))[0].endswith("conical side, at x 10, y 0, z 2.067: new")
+    [gone] = [s for s in said(plate + b.Pos(0, 0, 3) * b.Sphere(3), plate) if "ball" in s]
+    assert gone.startswith("1 ball side, at x 0, y 0, z ") and gone.endswith(": gone")
+
+
 # --- the command ----------------------------------------------------------------------------------------------
 
 def test_the_command_says_it_first_and_writes_it_down(bracket, tmp_path, capsys):

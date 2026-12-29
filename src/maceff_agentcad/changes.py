@@ -246,6 +246,34 @@ def _rest_words(kind: str, faces, word: str) -> List[Dict[str, Any]]:
     return out
 
 
+#: What the other surfaces are called.
+_OTHER = {"cone": "conical", "sphere": "ball", "torus": "ring-shaped"}
+
+
+def _other_words(old, new) -> List[Dict[str, Any]]:
+    """Sides that are neither flat nor cylindrical, by kind: how many came, went, or are not what they were. One
+    that a neighbour trims otherwise counts as changed, since these faces are not set beside each other in detail."""
+    import numpy as np
+
+    def alike(f, g):
+        return (abs(f["area"] - g["area"]) <= 1e-4 * f["area"] + 1e-3 and math.dist(f["at"], g["at"]) < 5 * SAME_MM
+                and np.abs(np.subtract(f["spread"], g["spread"])).max() <= 1e-3 * np.trace(f["spread"]) + 1e-6)
+    named = [[dict(f, name=_OTHER.get(f["kind"], "free-form")) for f in faces if "axis" not in f and "normal" not in f]
+             for faces in (old, new)]
+    out = []
+    for name in sorted({f["name"] for faces in named for f in faces}):
+        a, b = ([f for f in faces if f["name"] == name] for faces in named)
+        gone, came = _leftover(a, b, alike)
+        both = min(len(gone), len(came))
+        for word, n, rest in (("changed", both, came), ("gone", len(gone) - both, gone), ("new", len(came) - both, came)):
+            if n:
+                at = max(rest, key=lambda f: f["area"])["at"]
+                where = f"at {_named(at)}" if n == 1 and len(rest) == 1 else f"the largest near {_named(at)}"
+                out.append({"kind": name, "what": word, "area": sum(f["area"] for f in rest),
+                            "sentence": f"{n} {name} side{'s' if n > 1 else ''}, {where}: {word}"})
+    return out
+
+
 # --- a part that only moved -----------------------------------------------------------------------------
 
 def _arrays(faces):
@@ -402,6 +430,7 @@ def face_changes(original, candidate) -> Dict[str, Any]:
             said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g)})
         for word, rest in (("gone", gone), ("new", came)):
             said += _rest_words(kind, rest, word)
+    said += _other_words(old, new)
     return {"same_part": False, "changes": said}
 
 
