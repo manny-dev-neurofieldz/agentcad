@@ -316,16 +316,14 @@ def _through_holes(shape) -> Optional[int]:
     return twice // 2 if shells and twice % 2 == 0 else None
 
 
-def _twisted_faces(b3d, shape, samples: int = 5, max_turn_deg: float = 60.0) -> List[Dict[str, Any]]:
-    """Free-form faces whose normal turns more than ``max_turn_deg`` between
-    neighbouring samples on a grid, with each face's share of the part's area.
+def _twisted_faces(b3d, shape, lines: int = 5, steps: int = 12, max_turn_deg: float = 60.0) -> List[Dict[str, Any]]:
+    """Free-form faces that turn more than ``max_turn_deg`` about a line of their own that runs nearly straight, with
+    each face's share of the part's area.
 
-    A smooth loft turns gently; a twisted one (sections rotated against each
-    other) turns sharply along a ruling and renders crumpled even though the
-    B-rep is valid. A thread's helicoid turns just as sharply and is not a
-    defect, so the measurement is reported for every such face and the
-    report layer warns only about faces large enough to be a body of the
-    part (``area_frac``), not the slivers of a thread."""
+    That is a twisted loft: its sections rotated against each other, and it renders crumpled even though the B-rep is
+    valid. Only the turn about the line itself counts. Across a line a round section bends as well, so a swept tube
+    turns all the way round without a twist; and a line that winds, as along a spring, says nothing of the kind. The
+    turn is added up over the whole line, for a long loft twists a little at each step."""
     import numpy as np
 
     found = []
@@ -333,27 +331,25 @@ def _twisted_faces(b3d, shape, samples: int = 5, max_turn_deg: float = 60.0) -> 
         total_area = float(shape.area)
     except Exception:  # unmeasurable area: fractions are reported as None
         total_area = 0.0
+    along, across = np.linspace(0.02, 0.98, steps + 1), np.linspace(0.05, 0.95, lines)
     for f in shape.faces():
         name = str(f.geom_type).split(".")[-1].upper()
         if name not in ("BSPLINE", "BEZIER", "OTHER", "EXTRUSION", "REVOLUTION", "OFFSET"):
             continue
-        grid = np.linspace(0.05, 0.95, samples)
-        normals = np.zeros((samples, samples, 3))
+        worst = 0.0
         try:
-            for i, u in enumerate(grid):
-                for j, v in enumerate(grid):
-                    n = f.normal_at(f.position_at(u, v))
-                    normals[i, j] = (n.X, n.Y, n.Z)
+            for uv in [[(a, c) for a in along] for c in across] + [[(c, a) for a in along] for c in across]:
+                points = np.array([tuple(f.position_at(u, v)) for u, v in uv])
+                step = np.diff(points, axis=0)
+                length = np.linalg.norm(step, axis=1)
+                if length.min() < 1e-9 or np.linalg.norm(points[-1] - points[0]) < 0.9 * length.sum():
+                    continue
+                normals = np.array([tuple(f.normal_at(u, v)) for u, v in uv])
+                a, b = normals[:-1], normals[1:]
+                about = np.einsum("ij,ij->i", np.cross(a, b), step / length[:, None])
+                worst = max(worst, abs(math.degrees(np.arctan2(about, np.einsum("ij,ij->i", a, b)).sum())))
         except Exception:  # a surface that refuses evaluation is not twisted, it is unmeasured
             continue
-        worst = 0.0
-        for i in range(samples):
-            for j in range(samples):
-                for di, dj in ((1, 0), (0, 1)):
-                    if i + di < samples and j + dj < samples:
-                        a, b = normals[i, j], normals[i + di, j + dj]
-                        c = float(np.clip(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12), -1, 1))
-                        worst = max(worst, math.degrees(math.acos(c)))
         if worst > max_turn_deg:
             c = f.center()
             area = float(f.area)

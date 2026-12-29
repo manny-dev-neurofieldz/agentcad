@@ -123,7 +123,7 @@ Its warnings each name a defect a render does not show:
 - the through holes differ from the number stated in `expected_through_holes` (nothing is judged until it is set): one ends blind, was missed by its cutter, or was closed by a voxel mesh. A blind hole counts for none, a tube for one, and two holes that cross for three;
 - short edges, with the shortest length: slivers that break fillets and slicers;
 - the kernel reports the shape invalid;
-- twisted faces: a free-form face whose normal turns sharply along a ruling (a twisted loft);
+- twisted faces: a free-form face that turns by more than 60 degrees about a nearly straight line of its own (a twisted loft, or a twist that is the design); a swept tube and a coil have none;
 - nine faces in ten or more are BSpline surfaces: the representation hides analytic types, so a census of zero cylinders or cones is not evidence the part has none (`maceff-agentcad-probe-inspect`, section 3.1);
 - a measurement that failed, named by its key;
 - the source changed but nothing measurable did: the edit did not land.
