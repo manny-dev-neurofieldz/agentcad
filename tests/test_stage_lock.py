@@ -15,6 +15,7 @@ import pytest
 
 from maceff_agentcad.targets import prusaslicer_presets as presets
 from maceff_agentcad.targets import stamp as stampmod
+from tests import targetfixtures as tf
 from tests.gcode_fixtures import run_cli
 from tests.test_prusaslicer_target import base  # noqa: F401
 from tests.test_stage_stamp import resave_as_prusaslicer, restage_with_two_copies, staged_and_edited
@@ -188,6 +189,11 @@ def test_a_project_resaved_while_stage_builds_is_kept_not_lost(tmp_path, monkeyp
     assert f"kept as {kept[0].name} in {out}" in text, text
 
 
+def too_low(base):
+    """The base configuration for a printer 5 mm high: the target itself refuses the job, when the bed is checked."""
+    return tf.write_ini(base.with_name("low.ini"), tf.synthetic_config(max_print_height="5"))
+
+
 def test_a_run_that_is_refused_touches_nothing_even_over_an_edited_project(tmp_path, monkeypatch, capsys, base):
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     resave_as_prusaslicer(out / "asm.3mf")
@@ -196,9 +202,8 @@ def test_a_run_that_is_refused_touches_nothing_even_over_an_edited_project(tmp_p
     for owner, name in ((Path, "rename"), (os, "replace"), (shutil, "copyfile"), (os, "rename")):
         real = getattr(owner, name)
         monkeypatch.setattr(owner, name, lambda *a, _r=real, _n=name, **k: moves.append((_n, a[:2])) or _r(*a, **k))
-    rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", base, "-o", out,
-                            "--copies", "50")
-    assert rc == 2 and "off the bed" in err, (rc, err)
+    rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", too_low(base), "-o", out)
+    assert rc == 2 and "over the 5 mm the printer prints" in err, (rc, err)
     assert not [m for m in moves if str(out) in str(m[1])], moves
     assert {p.name: p.read_bytes() for p in out.iterdir()} == before
 
@@ -252,8 +257,7 @@ def test_a_failed_restage_still_names_the_leftovers(tmp_path, monkeypatch, capsy
     asm, out = staged_and_edited(tmp_path, monkeypatch, capsys, base)
     left = out / ".asm.3mf.99999999.abcdef0123.prev"
     left.write_text("earlier copy")
-    rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", base, "-o", out,
-                            "--copies", "50")
+    rc, text, err = run_cli(capsys, "stage", asm, "--target", "prusaslicer", "--base-config", too_low(base), "-o", out)
     assert rc == 2 and f"leftover from an interrupted stage: {left.name}" in err, (rc, err)
 
 
