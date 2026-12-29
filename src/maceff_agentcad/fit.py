@@ -33,7 +33,7 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 
 def _b3d():
@@ -746,7 +746,8 @@ def contacts(a, b, threshold: float = 0.05, tol: Optional[float] = None, step: O
     # the nearest lattice point of B is at most `spacing` farther than B's surface: prune with it
     candidates = pts_a[tree_b.query(pts_a)[0] <= threshold + lat_b[4]]
     dist = _surface_distances(candidates, lat_b, tree_b)
-    close, dist = candidates[dist <= threshold], dist[dist <= threshold]
+    near = dist <= threshold + 1e-6             # a gap of the threshold itself is within it, whichever way it rounds
+    close, dist = candidates[near], dist[near]
     if len(close) == 0:
         return []
     link = link_mm or 2.0 * max(spacing_a, 1e-6)
@@ -813,6 +814,22 @@ def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10
     return rows
 
 
+def sweep_words(rows: Sequence[Mapping[str, Any]]) -> str:
+    """What an insertion sweep comes to, in a sentence: free, binding on the way, or overlapping in place."""
+    if len(rows) < 2 or any(r["interference_mm3"] is None or not math.isfinite(r["interference_mm3"]) for r in rows):
+        return ""
+    held = [r for r in rows if r["interference_mm3"] > 0]
+    if not held:
+        return (f"free at all {len(rows)} positions tried, {abs(rows[0]['offset_mm'] - rows[1]['offset_mm']):.3g} mm apart "
+                f"(what binds only between two of them is not seen)")
+    where = f"{held[0]['offset_mm']:.3g} mm out" if len(held) == 1 else \
+        f"{held[0]['offset_mm']:.3g} to {held[-1]['offset_mm']:.3g} mm out"
+    worst = max(r["interference_mm3"] for r in held)
+    seated = rows[-1]["interference_mm3"] > 0
+    return f"overlaps at {where}, {worst:.4g} mm^3 at most, " + \
+        ("and in place" if seated else "though it is free in place: a snap has to give that much, anything else won't go in")
+
+
 def _assembly_frame(source: Path, defines):
     """A build123d program whose build() takes print_orient gets it False unless the caller set it:
     parts are compared in the assembly frame, not oriented for a print bed."""
@@ -866,7 +883,10 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
                                             f"than the finest lattice spacing {finest:.3g} mm: an overlap thinner than "
                                             f"that cannot be told from a gap")
     else:
-        result.update(interference_mm3=interference(a, b), interference_estimated=False, clearance_mm=clearance(a, b))
+        over = interference(a, b)
+        # the kernel measures between surfaces: a body deep inside the other's material is far from its surface
+        result.update(interference_mm3=over, interference_estimated=False,
+                      clearance_mm=0.0 if over > 0 else clearance(a, b))
     if windows:
         try:
             result["windows"] = window_clearances(a, b, windows, step=sample_step)

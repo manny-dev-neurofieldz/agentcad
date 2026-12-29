@@ -94,6 +94,69 @@ def test_the_ridges_of_a_knob_are_no_walls(deg, pitch):
     assert widths(np.stack([r * np.cos(a), r * np.sin(a)], axis=1), spacing=0.1).min() >= LIMIT
 
 
+# --- necks that end in a point (Bez, on #157) ---------------------------------------------------------------------
+
+SQUARE = np.array([(0, 0), (20, 0), (20, 20), (0, 20.0)])
+
+
+def necks(*loops):
+    return qc.in_layer_necks([np.asarray(p, dtype=float) for p in loops], LIMIT)[1]
+
+
+@pytest.mark.parametrize("spin", [0, 21, 90])
+@pytest.mark.parametrize("gap", [0.1, 0.3, 0.8])
+def test_two_holes_corner_to_corner_have_a_neck(gap, spin):
+    one = SQUARE[::-1] * 0.25 + (4, 4)
+    two = SQUARE[::-1] * 0.25 + (9 + gap / math.sqrt(2), 9 + gap / math.sqrt(2))
+    found = necks(*(turned(p, spin) for p in (SQUARE, one, two)))
+    assert len(found) == 2 and found == pytest.approx([gap, gap])
+
+
+def test_notches_and_a_notch_against_a_side():
+    v = [(0, 0), (20, 0), (20, 9), (10.2, 10), (20, 11), (20, 20), (0, 20), (0, 11), (9.8, 10), (0, 9)]
+    assert necks(v) == pytest.approx([0.4, 0.4])
+    assert necks([(0, 0), (20, 0), (20, 20), (12, 20), (10, 0.5), (8, 20), (0, 20)]) == pytest.approx([0.5])
+
+
+@pytest.mark.parametrize("outline", [
+    [(3.02, 2.65), (1.1, 2.86), (0.13, 1.19), (2.9, 1.29), (2.5, 0.05), (4.4, 1.02), (2.97, 1.51)],
+    [(1.15, 0.63), (0.39, 0.07), (0.18, 1.68), (0.63, 2.97), (1.3, 1.16), (2.42, 2.48), (3.88, 0.61), (2.46, 0.07)],
+    [(2.44, 3.09), (4.39, 2.98), (4.66, 2.09), (5.36, 3.61), (6.03, 1.76), (1.94, 0.54), (0.61, 1.04), (0.04, 3.22)]])
+def test_necks_between_two_points_in_outlines_drawn_at_random(outline):
+    found = necks(outline)
+    assert len(found) and found.min() < LIMIT
+
+
+@pytest.mark.parametrize("deg", [40, 50, 60])
+@pytest.mark.parametrize("pitch", [0.4, 0.8, 1.0])
+def test_the_foot_of_a_ridge_is_no_neck(deg, pitch):
+    """A fine knurl (Bez, on #159): from foot to foot of a tooth is short across and long round."""
+    n = int(round(math.pi * 20 / pitch))
+    deep = pitch / 2 / math.tan(math.radians(deg / 2))
+    a = np.arange(2 * n) * math.pi / n
+    r = np.where(np.arange(2 * n) % 2, 10 - deep, 10)
+    assert not len(necks(np.stack([r * np.cos(a), r * np.sin(a)], axis=1)))
+
+
+@pytest.mark.parametrize("wide", [0.1, 0.2, 0.4])
+def test_a_narrow_slit_hides_no_neck(wide):
+    """Two bent slits back to back: each corner has the other wall of its own slit nearer than the neck (Bez, on #159)."""
+    ell = np.array([(0, 0), (6, 0), (6, wide), (wide, wide), (wide, 6), (0, 6.0)])
+    gap = 0.4 / math.sqrt(2)
+    found = necks(SQUARE, (ell + 10 + gap / 2)[::-1], (10 - gap / 2 - ell)[::-1])
+    assert len(found) == 2 and found == pytest.approx([0.4, 0.4])
+
+
+def test_what_is_no_neck():
+    stairs = [(0, -5), (10, -5), (10, 0.3), (9, 0.3), (9, 0.6), (8, 0.6), (8, 5), (0, 5)]         # steps as low as a layer
+    gear = [(r * math.cos(a), r * math.sin(a)) for i in range(24) for r, a in
+            ((9, math.radians(15 * i)), (10, math.radians(15 * i + 4)), (10, math.radians(15 * i + 8)), (9, math.radians(15 * i + 11)))]
+    ell = [(0, 0), (10, 0), (10, 2), (2, 2), (2, 10), (0, 10)]
+    for name, loop in (("stairs", stairs), ("gear", gear), ("ell", ell), ("square", SQUARE)):
+        assert not len(necks(loop)), name
+    assert not len(necks(SQUARE, SQUARE[::-1] * 0.5 + 5))
+
+
 # --- on parts ---------------------------------------------------------------------------------------------------
 
 def _b3d():
@@ -120,6 +183,19 @@ def block(x, y, z, at=(0, 0, 0)):
 def lying(r, length, z, spin=0.0):
     b = _b3d()
     return b.Pos(0, 0, z) * b.Rot(0, 0, spin) * b.Rot(0, 90, 0) * b.Cylinder(r, length)
+
+
+@needs_build123d
+def test_a_neck_in_a_plate_is_told_but_not_on_a_mesh_read_off_a_grid(tmp_path):
+    """The steps of a grid are corners too: a neck between two of them says nothing of the part."""
+    off = 2.5 + 0.15 / math.sqrt(2)                                     # 0.3 mm between the corners
+    plate = block(30, 30, 3) - block(5, 5, 9, (off, off, -3)) - block(5, 5, 9, (-off, -off, -3))
+    stl = _mesh(tmp_path, plate)
+    qs = qc.QCSettings.from_table({})
+    told, on_grid = (qc.run(None, stl, qs, printer_override="mk4", resolution_mm=res)["findings"] for res in (None, 0.2))
+    [neck] = [f for f in told if f["rule"] in ("min_feature", "min_wall")]
+    assert "0.3" in neck["sentence"]
+    assert not [f for f in on_grid if f["rule"] in ("min_feature", "min_wall")]
 
 
 @needs_build123d
@@ -219,3 +295,62 @@ def test_a_width_at_its_limit_is_not_under_it(tmp_path):
     assert not _said(tmp_path, block(0.8998, 20, 10), "min_wall")[0]
     [found], _ = _said(tmp_path, block(0.88, 20, 10), "min_wall")
     assert "0.880 mm" in found["sentence"]
+
+
+# --- ceilings with an opening ------------------------------------------------------------------------------------
+
+def pocket(across, hole, plate=30, deep=4, square=False):
+    """A plate 10 mm thick, the pocket for a screw's head in its underside and the screw's hole through it."""
+    b = _b3d()
+    up = (b.Align.CENTER, b.Align.CENTER, b.Align.MIN)
+    head = b.Box(across, across, deep, align=up) if square else b.Cylinder(across / 2, deep, align=up)
+    part = block(plate, plate, 10) - head
+    return part - b.Cylinder(hole / 2, 40) if hole else part
+
+
+@needs_build123d
+@pytest.mark.parametrize("square", [False, True])
+@pytest.mark.parametrize("across, hole", [(6.5, 3.4), (9, 4.5), (20, 8)])
+def test_the_ring_round_a_screws_hole_is_no_bridge(tmp_path, across, hole, square):
+    part = pocket(across, hole, square=square)
+    [found], rep = _said(tmp_path, part, "max_overhang")
+    assert rep["sampled"]["bridges"] == [] and "an opening in it" in found["sentence"]
+    long = float(found["sentence"].split("strands up to ")[1].split(" mm")[0])
+    # the longest is the one that just meets the hole at its side
+    longest = across / 2 if square else math.sqrt(across ** 2 - hole ** 2) / 2
+    assert 0.55 * longest <= long <= longest + 0.1
+
+
+@needs_build123d
+def test_what_is_still_a_bridge(tmp_path):
+    b = _b3d()
+    closed = pocket(9, 0)
+    vent = block(50, 20, 10) - block(40, 10, 4) - b.Cylinder(1.5, 40)           # one small hole in a wide roof
+    pillar = pocket(20, 0) + b.Pos(0, 0, 2.5) * b.Cylinder(3, 5)
+    for name, part in (("closed", closed), ("vent", vent), ("pillar", pillar)):
+        found, rep = _said(tmp_path, part, "max_overhang")
+        assert not found and len(rep["sampled"]["bridges"]) == 1, name
+
+
+@needs_build123d
+def test_a_pose_says_how_many_pieces_start_in_the_air(tmp_path):
+    from maceff_agentcad import meshprobe, poses, printers
+    lid = block(30, 30, 2)
+    for x, y in ((-8, -8), (8, -8), (0, 8)):
+        lid += block(4, 4, 6, (x, y, 2))
+    mesh = meshprobe.load_mesh(_mesh(tmp_path, lid))
+    mk4 = printers.get("mk4")
+    rows = poses.compare(mesh, [poses.parse_up("z"), poses.parse_up("-z")], mk4, qc.limits(mk4, qc.QCSettings()))
+    assert [r["air_starts"] for r in rows] == [0, 0]                 # turned over it stands on its three posts
+    lid += block(4, 4, 9, (0, 0, 2))
+    rows = poses.compare(meshprobe.load_mesh(_mesh(tmp_path, lid)), [poses.parse_up("-z")], mk4, qc.limits(mk4, qc.QCSettings()))
+    assert rows[0]["air_starts"] == 3
+
+
+@needs_build123d
+def test_a_plate_whose_holes_almost_meet_is_told(tmp_path):
+    b = _b3d()
+    shift = 2.5 + 0.3 / math.sqrt(2) / 2
+    part = block(30, 30, 4) - b.Pos(shift, shift, 0) * b.Box(5, 5, 20) - b.Pos(-shift, -shift, 0) * b.Box(5, 5, 20)
+    [found], _ = _said(tmp_path, part, "min_feature")
+    assert "0.300 mm" in found["sentence"] and "20 layer(s)" in found["sentence"]

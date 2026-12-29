@@ -89,8 +89,8 @@ def share_in_box(tri, box: Sequence[float], tol: float = 0.0):
 def compare(mesh, poses: Sequence[Mapping[str, Any]], printer, limits: Mapping[str, Any], features=(),
             layer: float = 0.2, tol: float = 0.05) -> List[Dict[str, Any]]:
     """For each pose of ``mesh`` (as the program built it): its height and whether it fits ``printer``, the area
-    the first layer covers, the area that overhangs past the limit and is no bridge, and the longest bridge. For each of
-    ``features`` (``qc.Annotated.features``) the areas in its box, the overhang by its own limit if it has one."""
+    the first layer covers, the area that overhangs past the limit and is no bridge, the longest bridge, and how many pieces
+    start in the air. For each of ``features`` (``qc.Annotated.features``) the areas in its box, the overhang by its own limit if it has one."""
     import numpy as np
     limit = float(limits["max_overhang_deg"][0])
     shares = [(f, share_in_box(mesh.tri, f["box"], tol), float(f.get("limits", {}).get("max_overhang_deg", limit)))
@@ -113,6 +113,7 @@ def compare(mesh, poses: Sequence[Mapping[str, Any]], printer, limits: Mapping[s
             "bed_mm2": float(on_bed.sum()), "overhang_mm2": float(area[over].sum()),
             "worst_deg": float(angle[over].max()) if over.any() else None,
             "longest_bridge_mm": bridged["bridges"][0]["span_mm"] if bridged["bridges"] else None,
+            "air_starts": len(qc.measure_air_starts(part, layer)),
             "features": [{"name": f["name"], "bed_mm2": float((on_bed * share).sum()),
                           "overhang_mm2": float((area * share)[hangs & (angle > own + qc.ANGLE_TOL)].sum())}
                          for f, share, own in shares],
