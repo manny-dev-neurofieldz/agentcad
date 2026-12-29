@@ -274,3 +274,9 @@ def test_a_folder_the_assembly_does_not_list_is_no_part_of_it(tmp_path, monkeypa
     assert find_project(bar).assembly() is None and qc.settings_with_assembly(find_project(bar)) is None
     (asm / "maceff-agentcad.toml").write_text("[project")      # and one that can't be read is passed over
     assert find_project(bar).assembly() is None
+
+
+@pytest.mark.parametrize("key, value", [("severity", "error"), ("limits", [1]), ("pose", "up")])
+def test_a_qc_key_that_should_be_a_table_says_what_one_looks_like(key, value):
+    with pytest.raises(ValueError, match=rf"\[qc\] can't be used: {key} is a table, such as {{ .* }}, not "):
+        qc.settings(ProjectConfig(qc={key: value}))
