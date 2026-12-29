@@ -360,4 +360,4 @@ PrusaSlicer refuses a part that leaves the bed. Of a brim, a skirt or a support 
 
 What the start and end G-code push out is left out (the lines under `;TYPE:Custom`, and what comes before the first layer): a printer's purge line belongs beside the bed. Nothing is checked, and a `not checked:` line says why, for a file without `;TYPE:` comments, which cannot tell a purge line from the print, and for one whose configuration carries no `bed_shape`. A 3MF project holds no lines.
 
-`maceff_agentcad stage` keeps the room a brim, a raft or a skirt needs (`maceff-agentcad-print-intent`), so an error here on a staged plate is a skirt it warned about, a minimum skirt length, or a support that leans out: put fewer parts on the plate, or change that setting.
+`maceff_agentcad stage` keeps the room a brim, a raft or a skirt needs (`maceff-agentcad-print-intent`), so an error here on a staged plate is a skirt it warned about, a minimum skirt length, the point a raft grows beside a corner of its part, or a support that leans out: put fewer parts on the plate, or change that setting.
