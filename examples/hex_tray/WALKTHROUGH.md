@@ -22,15 +22,15 @@ counts     solids 1
 # image: examples/hex_tray/_work/v1/hex_tray_v1_top.png -> v1_top.png
 # image: examples/hex_tray/_work/v1/hex_tray_v1_iso.png -> v1_iso.png
 $ maceff_agentcad qc examples/hex_tray
-warning: min_wall: a wall 0.564 mm thick
-qc: 0 error(s), 27 warning(s)
+warning: min_feature: a wall 0.036 mm thick
+qc: 0 error(s), 4 warning(s)
 ```
 
 ![Iteration 1, top view](../../docs/images/hex_tray/v1_top.png)
 
 **Looked at**: the top view shows hexagons with a corner, not a flat, facing along each row, so neighbours in a row meet corner to corner with only small triangles of material between them, and the last pocket of the middle row runs out through the right edge. One solid, so the tray is still in one piece.
 
-**Measured**: QC puts numbers on it: walls of 0.56 mm between the offset rows, against the 0.9 mm the printer's process asks for, and slivers along the rim.
+**Measured**: QC finds four slivers along the rim, where a pocket cuts the chamfer, and says nothing of the walls: the pockets overlap at their corners by 0.3 mm, so the walls the source asks for (`wall = 2`) aren't thin, they are not there, and QC measures the material a part has. The small triangles left between the pockets are stout enough.
 
 **Changed**: the source draws `cylinder($fn = 6)`, which puts a corner on the x axis. Turned 30 degrees, every neighbour meets flat to flat across the intended 2 mm wall.
 
@@ -91,7 +91,7 @@ Session finalized.
 
 ## What this session shows
 
-- The render is the first instrument, not the last: it showed the corners meeting before QC did, and QC said by how much and where.
+- The render is the first instrument, not the last: it showed the pockets running into each other, which QC can't tell: a wall that is missing is not a thin wall.
 - A fix to one relation (the pocket's orientation) moved the defect to the relations that depended on it (the outline), which only a second look found.
 - The outline is now derived from the pocket and the wall, so changing `across` or `wall` keeps it right.
 

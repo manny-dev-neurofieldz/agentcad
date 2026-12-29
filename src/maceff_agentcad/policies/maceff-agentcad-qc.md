@@ -217,7 +217,7 @@ With `[qc] gate = true`, an error holds the part back: finalize still writes the
 
 ## 6 Recipes
 
-The hex tray example's first version (`walkthrough/v1.scad`, before its walkthrough fixed it) judged against the default printer. Its top view already shows pockets meeting corner to corner; QC puts numbers and places on it: walls of 0.56 mm between the offset rows against a 0.9 mm limit.
+The hex tray example's first version (`walkthrough/v1.scad`, before its walkthrough fixed it) judged against the default printer. QC finds the slivers its pockets leave along the rim, against the 0.45 mm of the smallest feature.
 
 ```console
 # recipe: examples
@@ -228,12 +228,12 @@ Iteration v1 recorded
 $ maceff_agentcad qc examples/hex_tray
 hex_tray v1 against Original Prusa MK4
 ok: build_volume
-warning: min_wall: a wall 0.564 mm thick
+warning: min_feature: a wall 0.036 mm thick
 limits: min_wall_mm 0.9
-qc: 0 error(s), 27 warning(s)
+qc: 0 error(s), 4 warning(s)
 ```
 
-Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. Here the cause is in the source: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours nearly meet. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
+Each warning gives the wall, where it is in the part's frame, which layers it spans and the limit with the layer that set it. What it doesn't say is as telling: the hexagonal pockets have a vertex, not a flat, along the row, so neighbours run into each other and the walls between them are missing. QC measures the material a part has, and a wall that isn't there is not a thin one: the top view shows it. Next: fix the source, iterate, and run QC again until the warnings that matter are gone; the hex tray walkthrough does that in two steps, and its last version is the example's source.
 
 The same tray in other poses, before one is declared:
 
