@@ -47,14 +47,14 @@ Iteration v2 recorded
 counts     solids 1 (+0)
 # image: examples/hex_tray/_work/v2/hex_tray_v2_top.png -> v2_top.png
 $ maceff_agentcad qc examples/hex_tray
-qc: 0 error(s), 6 warning(s)
+qc: 0 error(s), 4 warning(s)
 ```
 
 ![Iteration 2, top view](../../docs/images/hex_tray/v2_top.png)
 
 **Looked at**: even webs between every pair of pockets now. But the middle row's last pocket still breaks through the right edge, and the bottom row's points reach the front edge.
 
-**Measured**: six warnings left, all at the outline: slivers along the front edge and thin wall at the right.
+**Measured**: four warnings left, all along the front edge: slivers where the pockets' points cut the chamfer.
 
 **Changed**: the outline was computed for the old orientation. The new source derives it from the pockets themselves: their size across the corners, the half pitch the odd rows sit over, and a wall all round.
 
