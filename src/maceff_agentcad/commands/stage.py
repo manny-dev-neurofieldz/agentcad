@@ -1,5 +1,5 @@
-"""``maceff_agentcad stage``: a finalized project's parts, posed and placed on the bed, written by an
-output target."""
+"""``maceff_agentcad stage``: a finalized project's parts, or the items of a print job's ``job.toml``, posed and
+placed on the bed, written by an output target."""
 
 import os
 import sys
@@ -136,6 +136,56 @@ def _differs(printer, other):
     return f"whose {said} {'differ' if len(names) > 1 else 'differs'}"
 
 
+def _job_file(arg):
+    """The job record ``arg`` names, a TOML file or a folder with a ``job.toml`` and no project file, else None."""
+    from maceff_agentcad.config import CONFIG_FILENAME, OLD_CONFIG_FILENAME, default_designs_dir
+    from maceff_agentcad.records import JOB_FILE
+    path = default_designs_dir() / arg
+    path = path if path.exists() else Path(arg)
+    if path.is_dir():
+        project = any((path / n).is_file() for n in (CONFIG_FILENAME, OLD_CONFIG_FILENAME))
+        return path / JOB_FILE if not project and (path / JOB_FILE).is_file() else None
+    return path if path.is_file() and path.suffix == ".toml" and path.name != CONFIG_FILENAME else None
+
+
+def _job_items(path):
+    """What a job record stages: (its settings, [(name, stl, settings of the item)], its [stage] base_config or
+    None, notes). The items' settings are the job's with the item's own quantity and pose. ValueError names the
+    first thing that keeps the job from being staged as it is written."""
+    from dataclasses import replace
+    from maceff_agentcad import qc as qcmod
+    from maceff_agentcad.config import ProjectConfig, read_toml
+    data, cfg = read_toml(path), ProjectConfig.load(path)
+    items, stage, outcome = data.get("item"), data.get("stage") or {}, data.get("outcome") or {}
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise ValueError(f"{path} lists no [[item]] to stage")
+    found, names = [], {}
+    for n, item in enumerate(items, 1):
+        which = f"{path}: [[item]] {n} ({item.get('part') or 'no part named'})"
+        stl, quantity = item.get("stl"), item.get("quantity", 1)
+        if not isinstance(stl, str) or not stl.strip():
+            raise ValueError(f"{which} names no mesh: state stl, a file in the job's folder")
+        if Path(stl).suffix.lower() != ".stl" or not (path.parent / stl).is_file():
+            raise ValueError(f"{which}: stl = {stl!r} is not an STL file in {path.parent}")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            raise ValueError(f"{which}: quantity = {quantity!r} is not a whole number of at least 1")
+        pose = item.get("pose") or (cfg.qc or {}).get("pose")
+        try:
+            qcmod.pose_rotation(pose)
+        except (AttributeError, TypeError, ValueError) as e:
+            raise ValueError(f"{which}: its pose cannot be used: {e}") from e
+        name = Path(stl).stem
+        names[name] = names.get(name, 0) + 1
+        name += f"_{names[name]}" if names[name] > 1 else ""
+        found.append((name, path.parent / stl, replace(cfg, quantity=quantity, qc={**(cfg.qc or {}), "pose": pose})))
+    notes = []
+    if outcome.get("verdict") in ("failed", "partial", "cancelled"):
+        notes.append(f"the record's verdict on this job is {outcome['verdict']!r}: read its [outcome] before printing it again")
+    if stage.get("overrides"):
+        notes.append("[stage] overrides is not read: a setting is stated in [print] or in [slice.<target>]")
+    return cfg, found, stage.get("base_config") or None, notes
+
+
 def cmd_stage(args):
     try:
         return _cmd_stage(args)
@@ -154,7 +204,15 @@ def _cmd_stage(args):
 
     if args.copies is not None and args.copies < 1:
         return _refuse(f"--copies {args.copies}: a count of copies is at least 1; nothing was staged")
-    cfg, _, name = _resolve_project(args.project)
+    record, items, base_config, record_notes = _job_file(args.project), [], args.base_config, []
+    if record:
+        try:
+            cfg, items, stated, record_notes = _job_items(record)
+        except ValueError as e:
+            return _refuse(f"{e}; nothing was staged")
+        name = record.resolve().parent.name
+    else:
+        cfg, _, name = _resolve_project(args.project)
     try:
         target = targets.get_target(args.target)
     except ValueError as e:
@@ -172,6 +230,13 @@ def _cmd_stage(args):
     if args.base_config and "base_config" not in target.job_options:
         return _refuse(f"target {target.name!r} takes no base configuration (--base-config); it starts from "
                        f"nothing the user supplies")
+    if record and stated and "base_config" not in target.job_options:
+        record_notes.append(f"[stage] base_config is not used: target {target.name!r} takes no base configuration")
+    elif record and stated and not base_config:
+        base_config = record.parent / str(stated)
+        if not base_config.is_file():
+            return _refuse(f"{record}: [stage] base_config = {str(stated)!r} is not a file in {record.parent}; correct "
+                           f"it, or pass --base-config PATH; nothing was staged")
     intent = dict(cfg.print_intent)
     mapped, unmapped = {}, []
     if "map_intent" in target.capabilities:
@@ -181,10 +246,10 @@ def _cmd_stage(args):
             return _refuse(e)
     qs = qcmod.settings(cfg) or qcmod.QCSettings()
     qc_printer = qcmod.printer_for(cfg, qs)
-    options = {"base_config": Path(args.base_config)} if args.base_config else {}
-    folders = cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
+    options = {"base_config": Path(base_config)} if base_config else {}
+    folders = [] if record else cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
     incomplete = []                                 # what an export's engine found missing from the mesh it wrote
-    finalized = []                                  # the parts first: "finalize it first" before any target setting
+    finalized = list(items)                         # the parts first: "finalize it first" before any target setting
     for folder, part_cfg in folders:
         try:
             session = DesignSession.load_state(Path(folder).name, engine=_engine_for(None, part_cfg), config=part_cfg)
@@ -266,10 +331,12 @@ def _cmd_stage(args):
         print(f"  {path}")
     for note in getattr(written, "notes", ()):
         print(f"  note: {note}")
-    if printer is not qc_printer and _size(printer) != _size(qc_printer):
+    if not record and printer is not qc_printer and _size(printer) != _size(qc_printer):
         print(f"  note: QC judged the parts against {qc_printer.label} ({_size(qc_printer)}); they are placed on "
               f"{printer.label} ({_size(printer)}), {_differs(printer, qc_printer)}")
-    for note in _own_settings(finalized, cfg, target.name):
+    for note in record_notes:
+        print(f"  note: {note}")
+    for note in [] if record else _own_settings(finalized, cfg, target.name):
         print(f"  note: {note}")
     for c in conflicts:
         print(f"  conflict: {c}")
@@ -277,13 +344,13 @@ def _cmd_stage(args):
         print(f"  not mapped: {u}")
     try:
         warnings = _advisories(job, written, target, intent, parts, needs, grid_parts, qc_printer,
-                               base_config=args.base_config)
+                               base_config=base_config)
     except Exception as e:                          # advisory only: the files are written, the exit status is not its to change
         print(f"warning check failed: {e}", file=sys.stderr)
         warnings = []
     for w in incomplete + warnings:
         print(f"  warning: {w}")
-    status = _slice_and_read(target, written, out_dir, cfg) if args.slice else 0
+    status = _slice_and_read(target, written, out_dir, record or cfg.project_dir) if args.slice else 0
     for path, mtime in earlier.items():
         if path.is_file() and path.stat().st_mtime_ns == mtime:
             print(f"  note: {path.name} was there before this stage, sliced from an earlier project: it does not show "
@@ -321,9 +388,10 @@ def _report_leftovers(stamp, out_dir, names, file):
             print(f"  note: leftover from an interrupted stage: {shown} ({what})", file=file)
 
 
-def _slice_and_read(target, written, out_dir, cfg):
+def _slice_and_read(target, written, out_dir, intent_from):
     """Slice the staged project headless, then read what came out as gcode check and gcode supports would:
-    the settings against the project's intent (exit 1 on an error), and where supports touch the parts.
+    the settings against the intent of ``intent_from``, a project's folder or a job record (exit 1 on an error), and
+    where supports touch the parts.
 
     All of it happens on this run's own files, in a hidden folder beside the project: a copy of the project this run
     wrote and of its placement, and the G-code made from them. The G-code is given its place under the folder's lock,
@@ -376,7 +444,7 @@ def _slice_and_read(target, written, out_dir, cfg):
                 return 1
             sliced = _give_place(made, out_dir)
         print(f"sliced: {sliced}")
-        checked = cmd_gcode_check(Namespace(file=str(made), project=str(cfg.project_dir), intent=None, json=False))
+        checked = cmd_gcode_check(Namespace(file=str(made), project=str(intent_from), intent=None, json=False))
         # Where supports touch is advisory: a contact in a cavity is printed, not counted. A support map that cannot
         # be read at all is counted, so exit 0 still means everything that was sliced was read. Only the reading is
         # caught: a failure in the analysis after it is a bug, and surfaces as one.
@@ -419,15 +487,17 @@ def _give_place(made, out_dir):
 
 
 def register(subparsers, groups):
-    p = subparsers.add_parser("stage", help="Write a finalized project's parts, posed and placed, for an output target")
-    p.add_argument("project", help="Project name (folder under designs_dir) or path; an assembly stages its parts")
+    p = subparsers.add_parser("stage", help="Write a finalized project's parts, or a print job's items, posed and placed, for an "
+                                        "output target")
+    p.add_argument("project", help="Project name (folder under designs_dir) or path; an assembly stages its parts. Or a print "
+                                   "job: its job.toml, or the folder that holds it")
     p.add_argument("--target", required=True, help="Output target name (see maceff_agentcad targets)")
     p.add_argument("-o", "--output", default=None, help="Folder for the staged files (default: exports/stage_<target>)")
     p.add_argument("--copies", type=int, default=None,
-                   help="Copies of each part (default: each part's [project] quantity)")
+                   help="Copies of each part (default: each part's [project] quantity, or a job item's quantity)")
     p.add_argument("--base-config", default=None,
                    help="Complete configuration a slicer target starts from: an exported .ini, a project 3MF or a "
-                        "sliced .gcode/.bgcode (default: the target's entry in targets.toml in the maceff-agentcad user "
+                        "sliced .gcode/.bgcode (default: a job's [stage] base_config, else the target's entry in targets.toml in the maceff-agentcad user "
                         "config folder)")
     p.add_argument("--slice", action="store_true",
                    help="Also slice the staged project headless (targets that slice; see maceff_agentcad targets), then "

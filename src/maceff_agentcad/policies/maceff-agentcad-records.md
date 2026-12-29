@@ -122,6 +122,7 @@ The structured fields of a `job.toml`:
 - `[job] date`: the day the job was staged (its files ready for the slicer or printer), required.
 - `[job] planned`: the day the print is planned for, when there is one.
 - `[[item]]`: one table per part the job prints, at least one. `part` names the part's slug (required); `quantity`, when present, is a whole number of at least 1; `stl`, when present, names a file in the job's folder; `verdict` (section 3.1) may judge one item apart from the rest, as when a job prints two variants and one fits.
+- What `maceff_agentcad stage` reads to stage the job again (`maceff-agentcad-print-intent`, section 3.1): each item's `stl`, `quantity` and `pose`, the tables `[print]`, `[slice.<target>]` and `[qc]`, and `[stage] base_config`, the configuration file kept beside the record. The check reads the quantity and whether the mesh is there, and leaves the rest to stage. A job kept with them can be printed again without its project.
 - `[outcome] date_printed`: the day it printed, or empty while it has not.
 - `[outcome] verdict`: the verdict on the print (section 3.1).
 

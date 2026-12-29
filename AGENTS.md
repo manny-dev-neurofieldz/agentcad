@@ -77,7 +77,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad session start`: Start a new design session
 - `maceff_agentcad session status`: Show session state
 - `maceff_agentcad session tag`: Freeze the latest iteration under tags/<name>/ for a review
-- `maceff_agentcad stage`: Write a finalized project's parts, posed and placed, for an output target
+- `maceff_agentcad stage`: Write a finalized project's parts, or a print job's items, posed and placed, for an output target
 - `maceff_agentcad status`: Show project status
 - `maceff_agentcad targets`: Registered output targets and the capabilities each declares
 - `maceff_agentcad tool run`: Run one tool call (a name and its JSON input) and print the command line, exit status, stdout and stderr as JSON
@@ -560,6 +560,10 @@ Commands: `maceff_agentcad stage`
 - How is a part posed and placed on the bed?
 - How does a target that starts from the user's own configuration get it?
 - What does stage print besides the files, and how does a refusal look?
+
+**3.1 A Print Job Again**
+- How is a print made before staged again, from its job record alone?
+- What must the record hold for that?
 
 **4 Recipes**
 - How is a finished part staged for a target, and what is refused before anything is written?

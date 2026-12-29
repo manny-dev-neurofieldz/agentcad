@@ -13,6 +13,7 @@ How a part should print is decided once, by the designer, and should not be rewr
 
 - Saying how a part should print, in terms any target understands: the `[print]` table (section 1).
 - Writing finished parts as a job for an output target: `maceff_agentcad stage PROJECT --target NAME`.
+- Printing a recorded job again: `maceff_agentcad stage JOB --target NAME` (section 3.1).
 - Which targets exist and what each can do: `maceff_agentcad targets` (`maceff-agentcad-targets`).
 - Reading what the slicer produced from a staged project: `maceff_agentcad gcode check` (`maceff-agentcad-gcode`).
 
@@ -32,6 +33,10 @@ How a part should print is decided once, by the designer, and should not be rewr
 - How is a part posed and placed on the bed?
 - How does a target that starts from the user's own configuration get it?
 - What does stage print besides the files, and how does a refusal look?
+
+**3.1 A Print Job Again**
+- How is a print made before staged again, from its job record alone?
+- What must the record hold for that?
 
 **4 Recipes**
 - How is a finished part staged for a target, and what is refused before anything is written?
@@ -67,6 +72,29 @@ A target's settings are the intent as the target maps it, then its native tables
 With `--slice`, stage also slices what it wrote, headless, through the target (a target that does not declare `slice` is refused with its capabilities, and one whose slicer is not installed here is refused with what it is missing, both before anything is written, `maceff-agentcad-targets`). It prints `sliced:` and the file, then reads it as `maceff_agentcad gcode check` does against this project's intent, and as `maceff_agentcad gcode supports` does with the placement sidecar (`maceff-agentcad-gcode`). The exit status is the check's: 1 when a setting the intent states disagrees with the sliced file, so a staged and sliced plate that does not say what the designer wrote never passes in silence. A slicer that fails or writes nothing is one `Error:` line naming the project and the slicer's last word, exit 2. Where supports touch is advisory and does not change the exit status, but a support map that cannot be read at all is one `Error:` line naming the sliced file, exit 1: exit 0 means everything that was sliced was read. Only reading the file and the placement is reported that way; a failure in the support analysis after the reading is a defect in maceff-agentcad and surfaces as one, never as an unreadable file.
 
 It prints which printer placed the parts and where its bed came from, the files written, then one `note:` line for each thing the target left out or changed and why (and one when QC judged the parts against a printer with another build volume, naming the width, depth or height that differs), one for each part of an assembly that states settings of its own the plate does not carry (a plate has the assembly's settings only), one when G-code of an earlier project still lies beside the new one, every `conflict:` between intent and native settings, and every `not mapped:` intent key with its reason. A target that does not write jobs is refused with its capabilities, and a part without an export of its latest iteration is refused with "finalize it first", before the target reads its base configuration. Any other refusal (a missing or incomplete base configuration, a native key the base configuration does not carry, a placement that leaves the bed) is one line on stderr beginning `Error:` with exit status 2, and no file is written.
+
+### 3.1 A Print Job Again
+
+`maceff_agentcad stage JOB --target NAME`, where JOB is a print job's `job.toml` or the folder that holds it (and no `maceff-agentcad.toml`), stages what the record lists, from the files kept beside it, with no project at hand. What it reads:
+
+- each `[[item]]`: `stl` (required here, relative to the record), `quantity` (default 1) and `pose` (the form of `[qc] pose`); an item without a pose takes the job's `[qc] pose`, else it lies as its mesh does;
+- `[print]`, `[slice.<target>]`, `[qc]` and `[printers.<name>]`, as in a project (sections 1 and 2);
+- `[stage] base_config`: the configuration the job was staged with, a file relative to the record. `--base-config` comes before it, as `--copies` comes before every quantity.
+
+```toml
+[[item]]
+part = "clip"
+stl = "clip.stl"
+quantity = 4
+
+[print]
+supports = false
+
+[stage]
+base_config = "mk4_petg.ini"
+```
+
+A record that cannot be staged as it is written is refused by the item's number and nothing is written: an item without a mesh, a mesh or a base configuration that is not there, a quantity below one. Leaving such an item out would print a plate the record doesn't describe. Staging never changes the record; a print made again is a job of its own, with its own day (`maceff-agentcad-records`, section 3). The files go to `exports/stage_<target>` in the job's folder unless `-o` names another, and `--slice` checks the slice against the record as `gcode check --intent job.toml` does. A record whose verdict is `failed`, `partial` or `cancelled` is staged with a note that says so.
 
 ## 4 Recipes
 
@@ -161,6 +189,7 @@ Next: diff the kept copy's settings against the intent with `maceff_agentcad gco
 - Support thresholds are warned about only when both parts say what they need: a part with no stated `[qc.limits] max_overhang_deg` never needs support left out, faces on the bed and under 4 mm2 in all are ignored, and each need is the lowest (or, left out, the highest) angle at which the faces reach that area, so a lone sliver does not warn. Unsure is no warning (tests/test_stage_warnings.py: a compatible pair, a pair with no stated limits, a voxelcad part on a mixed plate, and a pair covered by a per-object threshold stay silent). The rule does not read per-feature overhang limits from a program's annotations, bridge ceilings, or the layer height of the bed band.
 - A base's filament settings are compared with the preset it names: `maceff_agentcad stage --base-config` warns, naming each key with both values, when a key differs from the preset's chain or, where the chain is silent, from the slicer's default, and stays silent for a base built from that preset; no name, an unknown name, or different filaments per extruder is a note (tests/test_stage_filament_preset.py).
 - A project another program saved is reported, and a restage keeps it: `maceff_agentcad gcode check PROJECT.3mf` prints `warning: ... was written by <application> at <time>, not by maceff-agentcad` when the md5 differs from `<name>.stamp.json`, and nothing for an untouched or unstamped project; `maceff_agentcad stage` renames a changed project to `<name>.edited-<time>.3mf` instead of overwriting it (tests/test_stage_stamp.py: a neighbour's project in the same folder is left alone, a failed write leaves the old project, placement and stamp whole, a read-only folder is refused in a sentence for a changed project and rewritten in place for an untouched one, a link stays a link with its target updated, files of your own named `.tmp` or `.prev` are untouched, an edited linked project stays a link with the edited bytes kept as a copy, a leftover of a killed stage is named, an Application with a newline stays one line).
+- A job record is staged whole or not at all: `maceff_agentcad stage job.toml` names the first `[[item]]` without a mesh, and writes nothing (tests/test_stage_job.py).
 - A count of copies is at least 1: `maceff_agentcad stage --copies N` refuses below that by name.
 
 ## 6 Integration with Other Policies
