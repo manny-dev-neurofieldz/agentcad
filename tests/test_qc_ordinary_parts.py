@@ -1,0 +1,221 @@
+"""QC on what ordinary parts have: corners that aren't square, holes that lie on their side, pieces that start in
+the air. Each was wrong, or not told, on a mug, a cable clip or a shelf bracket."""
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from maceff_agentcad import qc
+from maceff_agentcad.engines import get_engine, list_engines
+
+needs_build123d = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
+                                     reason="build123d backend not available")
+LIMIT = 0.9
+
+
+def widths(*loops, spacing=0.05):
+    return qc.in_layer_widths([np.asarray(p, dtype=float) for p in loops], spacing, corner=LIMIT)[1]
+
+
+def turned(points, deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.asarray(points, dtype=float) @ np.array([[c, s], [-s, c]])
+
+
+def wedge(deg, side=20.0):
+    """A triangle with one corner of ``deg`` between two sides as long."""
+    return [(0, 0), (side, 0), (side * math.cos(math.radians(deg)), side * math.sin(math.radians(deg)))]
+
+
+def corner_of(deg, side=20.0):
+    """A block with one corner of ``deg``, none of the others under 30."""
+    end = (side * math.cos(math.radians(deg)), side * math.sin(math.radians(deg)))
+    return [(0, 0), (side, 0), end] if deg <= 90 else [(0, 0), (side, 0), (side, 2 * side), (end[0], 2 * side), end]
+
+
+@pytest.mark.parametrize("deg", [35, 45, 60, 65, 83, 89, 91, 120, 170])
+@pytest.mark.parametrize("spin", [0, 17, 90])
+def test_a_corner_is_no_thin_wall_whatever_its_angle(deg, spin):
+    assert widths(turned(corner_of(deg), spin)).min() >= LIMIT
+
+
+@pytest.mark.parametrize("deg", [5, 12, 20])
+def test_a_blade_is_still_thin_at_its_edge(deg):
+    assert widths(wedge(deg)).min() < LIMIT
+
+
+@pytest.mark.parametrize("deg", [50, 65, 90])
+def test_a_corner_between_a_straight_and_a_round_side(deg):
+    """Where a slot is cut through a ring: the side bends away or towards the cut."""
+    a = np.linspace(math.radians(-deg), math.radians(deg), 80)
+    loop = np.stack([6.0 * np.cos(a), 6.0 * np.sin(a)], axis=1)               # what the cut leaves of a disc
+    assert widths(loop).min() >= LIMIT
+
+
+@pytest.mark.parametrize("web", [0.2, 0.5, 0.8])
+def test_webs_necks_and_walls_are_still_read(web):
+    neck = [(0, 0), (10, 0), (10, 4), (5 + web / 2, 4.8), (5 + web / 2, 5.2), (10, 6), (10, 10),
+            (0, 10), (0, 6), (5 - web / 2, 5.2), (5 - web / 2, 4.8), (0, 4)]
+    assert widths(neck).min() == pytest.approx(web)
+    plate = [(0, 0), (20, 0), (20, web), (0, web)]
+    assert widths(plate).min() == pytest.approx(web)
+    hole = [(web, web), (web, 10), (10, 10), (10, web)]             # a corner post between a hole and two sides
+    assert widths([(0, 0), (20, 0), (20, 20), (0, 20)], hole).min() == pytest.approx(web)
+    tip = [(0, 0), (20, 0), (20, 10), (web, 1.0), (0, 1.0)]        # a wedge cut off to a stub as wide as the web
+    assert widths(turned(tip, 30)).min() <= 1.0
+
+
+@pytest.mark.parametrize("side", [0.4, 0.8, 1.4])
+def test_a_three_sided_pin_is_as_wide_as_the_circle_in_it(side):
+    """Its longest line across is its height, half as much again (Bez, on #157)."""
+    assert widths(wedge(60, side), spacing=0.02).min() == pytest.approx(side / math.sqrt(3))
+    assert widths(wedge(60, 1.7), spacing=0.02).min() >= LIMIT            # a circle of 0.98 mm
+
+
+def test_a_corner_of_thirty_degrees_is_one_however_it_lies():
+    """A 30-60-90 gusset, its coordinates rounded as a file rounds them, was told in half of its turns (Bez)."""
+    gusset = np.array([(0, 0), (20, 0), (20, 20 * math.tan(math.radians(30)))]) + 100
+    blade = np.array([(0, 0), (20, 0), (20, 20 * math.tan(math.radians(29)))]) + 100
+    for spin in np.linspace(0, 359, 60):
+        assert widths(turned(gusset, spin).astype(np.float32), spacing=0.2).min() >= LIMIT
+        assert widths(turned(blade, spin).astype(np.float32), spacing=0.2).min() < LIMIT
+
+
+@pytest.mark.parametrize("deg", [50, 70, 90])
+@pytest.mark.parametrize("pitch", [0.8, 1.5, 3.0])
+def test_the_ridges_of_a_knob_are_no_walls(deg, pitch):
+    """Behind a corner's other side a ray crosses air to the next ridge (Bez)."""
+    n = int(round(math.pi * 20 / pitch))
+    deep = math.pi * 20 / n / 2 / math.tan(math.radians(deg / 2))
+    a = np.arange(2 * n) * math.pi / n
+    r = np.where(np.arange(2 * n) % 2, 10 - deep, 10)
+    assert widths(np.stack([r * np.cos(a), r * np.sin(a)], axis=1), spacing=0.1).min() >= LIMIT
+
+
+# --- on parts ---------------------------------------------------------------------------------------------------
+
+def _b3d():
+    import build123d
+    return build123d
+
+
+def _mesh(tmp_path: Path, shape, name="part"):
+    path = tmp_path / f"{name}.stl"
+    _b3d().export_stl(shape, str(path), tolerance=0.01, angular_tolerance=0.1)
+    return path
+
+
+def _said(tmp_path, shape, rule, cfg=None, **table):
+    rep = qc.run(cfg, _mesh(tmp_path, shape), qc.QCSettings.from_table(table), printer_override="mk4")
+    return [f for f in rep["findings"] if f["rule"] == rule], rep
+
+
+def block(x, y, z, at=(0, 0, 0)):
+    b = _b3d()
+    return b.Pos(*at) * b.Box(x, y, z, align=(b.Align.CENTER, b.Align.CENTER, b.Align.MIN))
+
+
+def lying(r, length, z, spin=0.0):
+    b = _b3d()
+    return b.Pos(0, 0, z) * b.Rot(0, 0, spin) * b.Rot(0, 90, 0) * b.Cylinder(r, length)
+
+
+@needs_build123d
+@pytest.mark.parametrize("spin", [0, 33])
+@pytest.mark.parametrize("d, thick", [(3.2, 3), (3.2, 20), (5.4, 4), (5.4, 3.82), (12, 4), (12, 30)])
+def test_a_hole_on_its_side_is_one_crown_with_its_width(tmp_path, d, thick, spin):
+    b = _b3d()
+    part = b.Rot(0, 0, spin) * block(thick, 40, 40) - lying(d / 2, 80, 20, spin)
+    found, _ = _said(tmp_path, part, "max_overhang")
+    assert len(found) == 1, [f["sentence"] for f in found]
+    across = float(found[0]["sentence"].split("a crown ")[1].split(" mm")[0])
+    assert across == pytest.approx(d * math.sin(math.radians(45)), abs=0.12 * d)
+    assert "teardrop" in found[0]["sentence"]
+
+
+@needs_build123d
+def test_a_dome_is_a_crown_and_ledges_and_threads_are_not(tmp_path):
+    b = _b3d()
+    dome = b.Sphere(20) - b.Sphere(18) - b.Pos(0, 0, -25) * b.Box(60, 60, 50)
+    [found], _ = _said(tmp_path, dome, "max_overhang")
+    assert "a crown" in found["sentence"]
+    ledge = block(10, 10, 20) + block(30, 10, 2, (10, 0, 18))
+    # a collar inside a tube, open in its middle
+    collar = b.Cylinder(20, 20) - b.Cylinder(17, 20) + (b.Cylinder(18, 4) - b.Cylinder(12, 4) - b.Pos(0, 0, -0.5) * b.Cone(17, 12, 3))
+    for part in (ledge, collar):
+        found, _ = _said(tmp_path, part, "max_overhang")
+        assert len(found) == 1 and "crown" not in found[0]["sentence"]
+
+
+@needs_build123d
+def test_a_teardrop_hole_says_nothing(tmp_path):
+    b = _b3d()
+    roof = b.Pos(0, 0, 20) * b.Rot(45, 0, 0) * b.Pos(0, 1.5, 1.5) * b.Box(20, 3, 3)
+    found, _ = _said(tmp_path, block(10, 30, 40) - lying(3, 20, 20) - roof, "max_overhang")
+    assert found == []
+
+
+@needs_build123d
+def test_a_piece_that_starts_in_the_air_is_told_once(tmp_path):
+    b = _b3d()
+    handle = b.Pos(14, 0, 20) * b.Rot(90, 0, 0) * (b.Cylinder(12, 6) - b.Cylinder(8, 6))
+    mug = b.Pos(0, 0, 20) * b.Cylinder(10, 40) + handle
+    [found], rep = _said(tmp_path, mug, "starts_in_air")
+    assert "z 8.0" in found["sentence"] and "supports are not planned" in found["sentence"]
+    assert rep["sampled"]["air_starts"][0]["joins_mm"] == pytest.approx(20 - 144 ** 0.5 * math.sin(math.acos(-4 / 12)), abs=0.7)
+    assert not _said(tmp_path, mug, "starts_in_air", severity={"starts_in_air": "off"})[0]
+
+
+@needs_build123d
+def test_a_start_with_supports_planned_is_listed_and_not_told(tmp_path):
+    from types import SimpleNamespace
+    hanging = block(40, 10, 2, (0, 0, 20)) + block(4, 4, 20, (-15, 0, 0)) + block(4, 4, 6, (10, 0, 14))
+    [found], _ = _said(tmp_path, hanging, "starts_in_air")
+    assert "z 14.00" in found["sentence"] and "only at z 20.00" in found["sentence"]
+    cfg = SimpleNamespace(qc={}, print=None, print_intent={"supports": True}, printers={})
+    found, rep = _said(tmp_path, hanging, "starts_in_air", cfg=cfg)
+    assert not found and rep["sampled"]["air_starts"][0]["verdict"] == "supports planned"
+
+
+@needs_build123d
+def test_posts_that_hang_are_each_a_start(tmp_path):
+    lid = block(4, 40, 30, (-20, 0, 0)) + block(40, 40, 2, (0, 0, 30))
+    for x, y in ((0, -12), (0, 12), (12, -12), (12, 12)):
+        lid += block(4, 4, 6, (x, y, 24))
+    found, _ = _said(tmp_path, lid, "starts_in_air")
+    assert len(found) == 4
+
+
+@needs_build123d
+def test_what_does_not_start_in_the_air(tmp_path):
+    b = _b3d()
+    parts = {
+        "ledge": block(10, 10, 20) + block(30, 10, 2, (10, 0, 18)),
+        "pocket": block(20, 20, 20) - block(10, 10, 15, (0, 0, 5)),
+        "round pocket": block(20, 20, 20) - b.Pos(0, 0, 20) * b.Sphere(8),
+        "sealed hollow": block(20, 20, 20) - b.Pos(0, 0, 10) * b.Sphere(6),
+        "bar from a wall": block(4, 20, 30, (-10, 0, 0)) + lying(3, 20, 15),
+        "ball on the bed": b.Sphere(10),
+        "two on the bed": block(5, 5, 5) + block(5, 5, 9, (20, 0, 0)),
+        "bridge": block(4, 10, 10, (-10, 0, 0)) + block(4, 10, 10, (10, 0, 0)) + block(24, 10, 2, (0, 0, 10)),
+        "sideways hole": block(20, 20, 20) - lying(4, 40, 10),
+    }
+    for name, part in parts.items():
+        assert not _said(tmp_path, part, "starts_in_air")[0], name
+
+
+@needs_build123d
+def test_a_body_that_joins_nothing(tmp_path):
+    loose = block(20, 20, 2) + block(5, 5, 5, (0, 0, 10))
+    [found], _ = _said(tmp_path, loose, "starts_in_air")
+    assert "a body of its own" in found["sentence"]
+
+
+@needs_build123d
+def test_a_width_at_its_limit_is_not_under_it(tmp_path):
+    """0.8998 mm read off a rounded STL was told as `0.900 mm ... is thinner than ... 0.9 mm`."""
+    assert not _said(tmp_path, block(0.8998, 20, 10), "min_wall")[0]
+    [found], _ = _said(tmp_path, block(0.88, 20, 10), "min_wall")
+    assert "0.880 mm" in found["sentence"]

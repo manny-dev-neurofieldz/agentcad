@@ -1058,6 +1058,10 @@ Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 - What says that a wall is missing from the mesh QC measures?
 - How is such a loss made an error, or accepted?
 
+**1.3 Crowns and Starts in the Air**
+- What does QC say of a round hole that lies on its side, and what helps?
+- When does a piece start in the air, and why is that worse than an overhang?
+
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?
 - How is a rule's severity changed or a rule turned off?
