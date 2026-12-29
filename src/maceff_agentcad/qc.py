@@ -243,8 +243,9 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
     read from inside itself (two edges meeting, a tessellation step), not the far side of a wall,
     and is skipped. The far side of a wall lies further round the boundary, or, on a pin thinner than
     that, faces the point (within 20 degrees). So is the other side of a corner of ``CORNER_DEG`` or more
-    a little further out, as far along the boundary as two straight sides at that angle put it. A loop that
-    is all corners and nowhere as wide as ``corner`` is a pin, as wide as it is at its widest."""
+    a little further out, as far along the boundary as two straight sides at that angle put it. What lies
+    behind a corner's other side is across air, the next tooth of a knurl, and is no width either. A loop that is
+    all corners is a pin, as wide as the circle in it: four times its area over its perimeter, exact for a triangle."""
     import numpy as np
     A = np.concatenate(polys)
     B = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
@@ -286,25 +287,28 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
         u = (w[..., 0] * N[:, None, 1] - w[..., 1] * N[:, None, 0]) / den
     hit = (np.abs(den) > 1e-12) & (dist > 1e-6) & (u >= -1e-9) & (u <= 1 + 1e-9)
     if corner > 0:
-        anywhere = np.where(hit, dist, np.inf).min(axis=1)
         same = P_loop[:, None] == loop[None, :]
         along = np.abs(P_arc[:, None] - (starts[None, :] + np.clip(u, 0, 1) * lengths[None, :]))
         along = np.minimum(along, perimeter[P_loop][:, None] - along)
         inward = np.zeros_like(E)           # of each edge, from its own points
         inward[at_edge] = N
         faces = (N[:, None, :] * inward[None, :, :]).sum(axis=2) < -math.cos(math.radians(20.0))
-        hit &= ~(same & (along < corner) & ~faces)
+        near = same & (along < corner) & ~faces
         # sides at an angle a that meet s and t from here: across = s tan a, along = s + t = across / tan(a / 2)
         cos = np.clip(-(N[:, None, :] * inward[None, :, :]).sum(axis=2), -1.0, 1.0)
         half = np.sqrt((1.0 - cos) / np.maximum(1.0 + cos, 1e-12))
-        wedge = same & (cos <= math.cos(math.radians(CORNER_DEG))) & (along * half <= 1.1 * np.abs(dist))
-        hit &= ~wedge
+        wedge = same & (cos <= math.cos(math.radians(CORNER_DEG - ANGLE_TOL))) & (along * half <= 1.1 * np.abs(dist))
+        # the first hit is where the ray leaves the material: where that is a corner's other side, the rest is behind air
+        first = np.where(hit, dist, np.inf).argmin(axis=1)
+        hit[((near | wedge) & hit)[np.arange(len(P)), first]] = False
     widths = np.where(hit, dist, np.inf).min(axis=1)
     if corner > 0:
         for k in np.unique(P_loop):
             on = P_loop == k
-            if anywhere[on].max() < corner and not np.isfinite(widths[on]).any():
-                widths[on] = anywhere[on].max()
+            area = abs(float((polys[k][:, 0] * np.roll(polys[k][:, 1], -1) - np.roll(polys[k][:, 0], -1) * polys[k][:, 1]).sum())) / 2.0
+            across = 4.0 * area / perimeter[k]
+            if across < corner and widths[on].min() >= corner and (same[on] | ~hit[on]).all():
+                widths[on] = across
     return (P, widths, N) if with_normals else (P, widths)
 
 

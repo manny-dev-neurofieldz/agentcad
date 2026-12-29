@@ -67,9 +67,31 @@ def test_webs_necks_and_walls_are_still_read(web):
     assert widths(turned(tip, 30)).min() <= 1.0
 
 
-@pytest.mark.parametrize("side", [0.4, 0.8])
-def test_a_three_sided_pin_thinner_than_a_wall_is_still_read(side):
-    assert widths(wedge(60, side), spacing=0.02).min() < LIMIT
+@pytest.mark.parametrize("side", [0.4, 0.8, 1.4])
+def test_a_three_sided_pin_is_as_wide_as_the_circle_in_it(side):
+    """Its longest line across is its height, half as much again (Bez, on #157)."""
+    assert widths(wedge(60, side), spacing=0.02).min() == pytest.approx(side / math.sqrt(3))
+    assert widths(wedge(60, 1.7), spacing=0.02).min() >= LIMIT            # a circle of 0.98 mm
+
+
+def test_a_corner_of_thirty_degrees_is_one_however_it_lies():
+    """A 30-60-90 gusset, its coordinates rounded as a file rounds them, was told in half of its turns (Bez)."""
+    gusset = np.array([(0, 0), (20, 0), (20, 20 * math.tan(math.radians(30)))]) + 100
+    blade = np.array([(0, 0), (20, 0), (20, 20 * math.tan(math.radians(29)))]) + 100
+    for spin in np.linspace(0, 359, 60):
+        assert widths(turned(gusset, spin).astype(np.float32), spacing=0.2).min() >= LIMIT
+        assert widths(turned(blade, spin).astype(np.float32), spacing=0.2).min() < LIMIT
+
+
+@pytest.mark.parametrize("deg", [50, 70, 90])
+@pytest.mark.parametrize("pitch", [0.8, 1.5, 3.0])
+def test_the_ridges_of_a_knob_are_no_walls(deg, pitch):
+    """Behind a corner's other side a ray crosses air to the next ridge (Bez)."""
+    n = int(round(math.pi * 20 / pitch))
+    deep = math.pi * 20 / n / 2 / math.tan(math.radians(deg / 2))
+    a = np.arange(2 * n) * math.pi / n
+    r = np.where(np.arange(2 * n) % 2, 10 - deep, 10)
+    assert widths(np.stack([r * np.cos(a), r * np.sin(a)], axis=1), spacing=0.1).min() >= LIMIT
 
 
 # --- on parts ---------------------------------------------------------------------------------------------------
