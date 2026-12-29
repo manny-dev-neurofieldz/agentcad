@@ -974,7 +974,9 @@ def cmd_probe_inventory(args):
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     inv = probe.inventory(shape, planes=args.planes or [], max_loops=args.max_loops)
-    print(f"bbox_min {inv.get('bbox_min')}  bbox_size {inv.get('bbox_size')}")
+    def mm(values):                                    # the kernel's noise (-1e-15) is not a place
+        return [round(v, 6) + 0.0 for v in values] if values else values
+    print(f"bbox_min {mm(inv.get('bbox_min'))}  bbox_size {mm(inv.get('bbox_size'))}")
     print(f"volume {inv.get('volume')}  area {inv.get('area')}  counts {inv.get('counts')}  valid {inv.get('is_valid')}")
     print(f"census {inv.get('face_census')}")
     notes = inv.get("census_notes") or []

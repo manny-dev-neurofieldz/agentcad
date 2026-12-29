@@ -312,7 +312,7 @@ def probe_rays(source: Path, lines: Sequence[Dict[str, Any]], defines: Optional[
 
 
 def _p(point: Sequence[float]) -> str:
-    return "(" + ", ".join(f"{x:.3f}" for x in point) + ")"
+    return "(" + ", ".join(f"{round(x, 3) + 0.0:.3f}" for x in point) + ")"
 
 
 def render_rays(res: Dict[str, Any], show: int = 12) -> List[str]:

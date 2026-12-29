@@ -242,3 +242,14 @@ def test_an_export_in_pieces_says_so_and_an_error_names_its_line(monkeypatch, ca
         with pytest.raises(SystemExit) as e:
             _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
         assert e.value.code == 1 and where in capsys.readouterr().err
+
+
+def test_a_probe_prints_no_rounding_noise(monkeypatch, capsys, plain):
+    monkeypatch.chdir(plain.parent)
+    plain.write_text("from build123d import *\nresult = Pos(2.5, 15, 20) * Box(5, 30, 40) - Pos(0, 15, 25) * Rotation(0, 90, 0) * Cylinder(6, 20)\n")
+    _run(monkeypatch, ["probe", "inventory", "plain.py"])
+    out = capsys.readouterr().out
+    assert out.startswith("bbox_min [0.0, 0.0, 0.0]  bbox_size [5.0, 30.0, 40.0]\n"), out
+    _run(monkeypatch, ["probe", "rays", "plain.py", "--line=-10,3,25:1,0,0"])
+    out = capsys.readouterr().out
+    assert "-0.000" not in out and "(0.000, 3.000, 25.000) -> (5.000, 3.000, 25.000)" in out
