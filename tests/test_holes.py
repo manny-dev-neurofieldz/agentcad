@@ -71,7 +71,7 @@ def test_a_slot_and_its_direction_across(b):
     from maceff_agentcad.holes import read_holes, record
     slot = b.extrude(b.Pos(0, 0, -5) * b.Rot(0, 0, 90) * b.SlotOverall(12, 4), 10)
     part = drilled(b, slot, box=(30, 30, 10))
-    assert said(part) == ["slot 4 wide, 12 long, along z, through, 10 long: at x 0, y 0, z -5 to 5"]
+    assert said(part) == ["slot 4 wide, 12 long towards y, along z, through, 10 long: at x 0, y 0, z -5 to 5"]
     rec, = record(read_holes(part))
     assert rec["slot_direction"] == pytest.approx([0, 1, 0], abs=1e-6) and rec["open"] == [True, True]
 
@@ -79,6 +79,33 @@ def test_a_slot_and_its_direction_across(b):
 def test_the_two_round_ends_of_two_slots_are_not_a_third(b):
     slots = [b.extrude(b.Pos(x, 0, -5) * b.SlotOverall(12, 4), 10) for x in (-8, 8)]
     assert said(drilled(b, *slots, box=(40, 20, 10)))[0].startswith("2 x slot 4 wide, 12 long")
+
+
+def test_slots_that_cross_say_which_way_each_runs(b):
+    slot = b.extrude(b.Pos(0, 0, -5) * b.SlotOverall(20, 4), 10)
+    assert said(drilled(b, slot, b.Rot(0, 0, 90) * slot, box=(30, 30, 10))) == [
+        f"slot 4 wide, 20 long towards {way}, along z, through, 10 long: at x 0, y 0, z -5 to 5" for way in "xy"]
+
+
+def test_an_end_open_in_part(b):
+    """Found by Bez: one point on the axis can't tell. A floor that breaks into a cavity at its side, and a step set
+    beside its hole."""
+    floor = drilled(b, b.Pos(0, 0, 4) * b.Cylinder(3, 12), b.Pos(6, 0, -4) * b.Box(10, 10, 4))
+    assert said(floor) == ["hole d 6 along z, 12 long, its +z end open and its -z end open in part: at x 0, y 0, z -2 to 10"]
+    aside = drilled(b, b.Cylinder(2, 10), b.Pos(0.5, 0, 2.5) * b.Cylinder(4, 5), box=(20, 20, 10))
+    assert "hole d 8 along z, 5 long, its +z end open and its -z end open in part: at x 0.5, y 0, z 0 to 5" in said(aside)
+
+
+def test_a_slots_floor_open_in_part(b):
+    slot = b.extrude(b.SlotOverall(16, 4), 5)
+    line, = said(drilled(b, slot, b.Pos(8, 0, -2) * b.Box(6, 10, 4), box=(30, 30, 10)))
+    assert line.startswith("slot 4 wide, 16 long towards x, along z, 5 long, its +z end open and its -z end open in part")
+
+
+def test_a_rounded_rim_says_both_widths(b):
+    part = drilled(b, b.Cylinder(3, 10), box=(20, 20, 10))
+    rim = part.edges().filter_by(b.GeomType.CIRCLE).sort_by(b.Axis.Z)[-1:]
+    assert said(b.fillet(rim, 1))[0].startswith("hole along z, d 8 rounding to 6 in 1, then d 6 for 9, through, 10 long")
 
 
 def test_a_rounded_pocket_has_no_slot(b):
