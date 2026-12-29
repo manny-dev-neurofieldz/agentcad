@@ -214,6 +214,40 @@ def test_probe_fillet_names_the_pairs_that_fail_together(tmp_path, capsys, monke
     assert "    tried: the nearest 1 of 28 pairs" in out.splitlines()
 
 
+def test_probe_fillet_names_the_file_a_helpers_line_is_in(tmp_path, capsys):
+    (tmp_path / "low_f").mkdir()
+    rim = "from build123d import *\ndef {0}(b, r):\n    return fillet(b.edges().filter_by(Axis.Z), r)\n"
+    (tmp_path / "beside_f.py").write_text(rim.format("rim"))
+    (tmp_path / "low_f" / "lib.py").write_text(rim.format("low"))
+    rc, out, err = _fillet(capsys, tmp_path, "from build123d import *\nfrom beside_f import rim\nfrom low_f.lib import low\n"
+                           "def build():\n    low(Box(9, 9, 9), 1)\n    return rim(Box(10, 10, 10), 9)\n")
+    below = str(Path("low_f") / "lib.py")
+    assert rc == 0 and "size 9, beside_f.py line 3: FAILS" in out, out + err
+    assert f"fillet 0 ({below} line 3) builds, fillet 1 (beside_f.py line 3) FAILS" in out
+
+
+def test_probe_fillet_says_when_the_program_fails_after_its_calls(tmp_path, capsys):
+    text = ("from build123d import *\ndef build(r=1.0):\n    b = fillet(Box(9, 9, 9).edges(), r)\n"
+            "    return b - Cylinder(-3, 5)\n")
+    rc, out, _ = _fillet(capsys, tmp_path, text)
+    assert "size 1.0, line 3: builds" in out and "every call builds; the program fails after them: " in out
+    assert "(part.py line 4: return b - Cylinder(-3, 5))" in out
+
+
+def test_probe_fillet_says_when_nothing_was_selected(tmp_path, capsys):
+    text = "from build123d import *\ndef build():\n    return fillet(Box(9, 9, 9).edges().filter_by(GeomType.CIRCLE), 1)\n"
+    rc, out, _ = _fillet(capsys, tmp_path, text)
+    assert "0 edge(s) selected" in out and "nothing was selected" in out and "carry no parent" not in out
+
+
+def test_an_edge_alone_never_takes_less_than_all_of_them(tmp_path):
+    from maceff_agentcad import probe
+    (tmp_path / "part.py").write_text("from build123d import *\ndef build(r=14.0):\n"
+                                      "    return fillet(Box(20, 20, 8).edges().filter_by(Axis.X), r)\n")
+    res = probe.fillet_probe(tmp_path / "part.py")
+    assert 3.5 < res["largest"] < 4 and all(row["takes"] >= res["largest"] for row in res["each"])
+
+
 def test_probe_fillet_sees_a_solids_own_method_and_an_iterator_of_edges(tmp_path, capsys):
     text = ("from build123d import *\ndef build(r=6.0):\n    b = Box(20, 10, 8)\n"
             "    b = b.fillet(1.0, (e for e in b.edges().filter_by(Axis.Z)))\n"

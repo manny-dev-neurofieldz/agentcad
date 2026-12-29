@@ -828,3 +828,13 @@ def test_a_knob_that_only_moves_or_spreads_features_is_live_by_centroid_or_inert
     assert at["plus"]["centroid"][0] < 0                            # material shifts away from the hole
     assert pitch["verdict"] == "live" and pitch["plus"]["centroid"] == [0.0, 0.0, 0.0]
     assert any(pitch["plus"]["inertia"])                            # only the spread sees it
+
+
+@pytest.mark.parametrize("command", [("probe", "knobs", "--knob", "w=1"), ("variants", "--sweep", "w=1,2")])
+def test_a_sweep_of_a_program_whose_module_code_fails_is_one_sentence(tmp_path, capsys, command):
+    from tests.gcode_fixtures import run_cli
+    bad = tmp_path / "bad.py"
+    bad.write_text("from build123d import *\nresult = fillet(Box(5, 5, 5).edges(), 9)\n")
+    rc, out, err = run_cli(capsys, *command, bad)
+    said = [line for line in err.splitlines() if "bad.py line 2" in line]
+    assert rc and len(said) == 1 and "Traceback" not in err

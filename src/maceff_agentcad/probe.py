@@ -658,9 +658,11 @@ class Call:
     """One call of fillet or chamfer as a program made it: its edges (or, on a sketch, its corners) with the live part
     still attached, its size and other arguments, and how it ended."""
 
-    def __init__(self, op: str, objects, size, extra, target=None, line: Optional[int] = None):
+    def __init__(self, op: str, objects, size, extra, target=None, line: Optional[int] = None,
+                 file: Optional[str] = None):
         self.op, self.objects, self.size, self.extra = op, list(objects), size, dict(extra)
         self.target, self.line = target, line             # target: the shape whose own method was called
+        self.file = file                                  # the user's file the line is in, from the program's folder
         self.made, self.error = None, None
 
     def failure(self) -> Optional[str]:
@@ -711,6 +713,7 @@ def record_calls(source: Path, defines: Optional[Dict[str, str]] = None) -> Tupl
     from build123d.build_common import flatten_sequence
     from build123d.topology.three_d import Mixin3D
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
+    from maceff_agentcad.engines.subprocess_worker import users_file
     from maceff_agentcad.textfile import FileError
 
     path = str(Path(source).resolve())
@@ -718,13 +721,14 @@ def record_calls(source: Path, defines: Optional[Dict[str, str]] = None) -> Tupl
     calls: List[Call] = []
     state = {"on": True, "inside": False, "module": True}
 
-    def line() -> Optional[int]:
+    def place() -> Dict[str, Any]:
         frame = sys._getframe(2)
         while frame is not None:
-            if frame.f_code.co_filename == path or str(Path(frame.f_code.co_filename).parent) == folder:
-                return frame.f_lineno
+            file = users_file(frame.f_code.co_filename, folder)
+            if file:
+                return {"file": file, "line": frame.f_lineno}
             frame = frame.f_back
-        return None
+        return {}
 
     def recorder(real, names, method: bool):
         op = real.__name__
@@ -743,7 +747,7 @@ def record_calls(source: Path, defines: Optional[Dict[str, str]] = None) -> Tupl
             size = given.pop("radius" if op == "fillet" else "length", None)
             objects = [] if kept is None else list(flatten_sequence(kept))
             call = Call(op, objects, size, {k: v for k, v in given.items() if k != "self" and v is not None},
-                        target=given.get("self"), line=line())
+                        target=given.get("self"), **place())
             calls.append(call)
             state["inside"] = True
             try:
@@ -884,13 +888,21 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
         live = getattr(cap.objects[0], "topo_parent", None)
     size = float(cap.size) if isinstance(cap.size, (int, float)) else None
     out: Dict[str, Any] = {
-        "source": str(source), "op": cap.op, "index": index, "line": cap.line, "size_in_source": cap.size,
+        "source": str(source), "op": cap.op, "index": index, "file": cap.file, "line": cap.line, "size_in_source": cap.size,
         "builds": failed is None, "error": failed,
-        "calls": [{"op": c.op, "index": numbers[id(c)], "line": c.line, "size": c.size, "error": c.failure()} for c in calls],
+        "calls": [{"op": c.op, "index": numbers[id(c)], "file": c.file, "line": c.line, "size": c.size, "error": c.failure()} for c in calls],
         "n_selected": len(cap.objects), "live_part": None, "chain": [], "steps": [], "whole": {}, "largest": None,
         "each": [], "clashes": None, "watertight": None, "note": None}
     if early and defines:
         out["note"] = f"the module code fails before -D {', '.join(sorted(defines))} is used: this is the program at its defaults"
+    if ended is not None and not any(c.failure() for c in calls):
+        from maceff_agentcad.engines.build123d_worker import _last_line
+        from maceff_agentcad.engines.subprocess_worker import place_in_source
+        after = f"every call builds; the program fails after them: {_last_line(ended)}{place_in_source(ended, str(Path(source).resolve()))}"
+        out["note"] = f"{out['note']}; {after}" if out["note"] else after
+    if not cap.objects:
+        out["no_part"] = "nothing was selected: the filter before this call finds no edge on the part as it is there"
+        return out
     if live is None:
         out["no_part"] = "the selected edges carry no parent shape; select from part.edges() or part.faces()[i].edges()"
         return out
@@ -942,7 +954,7 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
                 fails = middle
         out["largest"] = takes or None
     if sizes:
-        tried = sorted(set(sizes) | ({size} if own else set()), reverse=True)
+        tried = sorted(set(sizes) | ({size} if own else set()) | ({out["largest"]} if out["largest"] else set()), reverse=True)
         for i, e in enumerate(cap.objects):
             row = {"i": i, "takes": None, "results": {}}
             for r in tried:
@@ -965,14 +977,19 @@ def _mm(values) -> str:
 
 def render_fillet_probe(res: Dict[str, Any]) -> List[str]:
     size = res["size_in_source"]
+    program = Path(res["source"]).name
+
+    def _place(call) -> str:
+        return ("" if call["file"] in (None, program) else f"{call['file']} ") + f"line {call['line']}"
+
     what = "corner" if res["chain"] and res["chain"][0]["type"] == "corner" else "edge"
     lines = [f"{res['op']} call {res['index']} in {res['source']}: {res['n_selected']} {what}(s) selected, size {size}"
-             + (f", line {res['line']}" if res["line"] else "")
+             + (f", {_place(res)}" if res["line"] else "")
              + (": builds" if res["builds"] else f": FAILS ({res['error']})")]
     if res["note"]:
         lines.append(f"  {res['note']}")
     if len(res["calls"]) > 1:
-        told = [f"{c['op']} {c['index']}" + (f" (line {c['line']})" if c["line"] else "") + (" FAILS" if c["error"] else " builds")
+        told = [f"{c['op']} {c['index']}" + (f" ({_place(c)})" if c["line"] else "") + (" FAILS" if c["error"] else " builds")
                 for c in res["calls"]]
         lines.append(f"  the program's calls: {', '.join(told[:8])}" + (f" and {len(told) - 8} more" if len(told) > 8 else ""))
     if res.get("no_part"):
