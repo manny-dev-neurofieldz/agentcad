@@ -1447,7 +1447,7 @@ def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
     ``why`` is None.
 
     Every strip is judged before it is joined to its neighbours, so a contact inside a bore stays a band of its own
-    beside one across the wall. An object whose contacts don't lie under its part is not where its placement says (it
+    beside one across the wall, and a shallow screw hole beside the wide ceiling it is in. An object whose contacts don't lie under its part is not where its placement says (it
     was moved, turned or scaled in the slicer), and is not judged."""
     from maceff_agentcad.gcode import supports
 
@@ -1463,31 +1463,28 @@ def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
                 [supports.to_part(p, c) for c in cells[::max(1, len(cells) // 60)]], mesh, axes=axes):
             mesh, why = None, ("its supports don't lie under the part where the placement puts it (moved, turned or scaled "
                                "in the slicer?): no region check")
-        placed[label] = p, axes, mesh, why
+        placed[label] = p, axes, mesh, why, supports.WaysDown(mesh, axes) if mesh is not None else None
     judged = {}
     for s in strips:
-        p, axes, mesh, _ = placed[s.object]
+        p, axes, mesh, _, down = placed[s.object]
         votes = supports.band_enclosure(s, placement, mesh, min(40, max(3, s.points // 10))) if mesh is not None else None
-        where = max(votes, key=votes.get) if votes else None
+        where, wide = max(votes, key=votes.get) if votes else None, None
         if where == "cavity":
-            some = s.cells[::max(1, len(s.cells) // 9)]
-            if 2 * sum(supports.free_below(supports.to_part(p, c), mesh, axes) for c in some) > len(some):
-                where = "below"
-        judged.setdefault((s.object, where), []).append((s, votes))
+            some = [supports.to_part(p, c) for c in s.cells[::max(1, len(s.cells) // 9)]]
+            if 2 * sum(supports.free_below(c, mesh, axes) for c in some) > len(some):
+                wide = sorted(down.width(c) for c in some)[len(some) // 2]
+                where = "below" if wide >= supports.WIDE else "narrow"
+        judged.setdefault((s.object, where), []).append((s, votes, wide))
     out = []
     for (label, where), found in judged.items():
-        p, axes, mesh, why = placed[label]
-        for b in supports.join([s for s, _ in found]):
+        why = placed[label][3]
+        for b in supports.join([s for s, _, _ in found]):
             cells = set(b.cells or [])
-            votes = [v for s, v in found if v and cells.issuperset(s.cells or [])]
+            own = [(v, w) for s, v, w in found if v and cells.issuperset(s.cells or [])]
+            votes, widths = [v for v, _ in own], sorted(w for _, w in own if w)
             total = {k: sum(v.get(k, 0) for v in votes) for k in sorted({k for v in votes for k in v})}
-            region, wide = where, None
-            if where == "below":
-                some = b.cells[::max(1, len(b.cells) // 9)]
-                widths = sorted(supports.width_below(supports.to_part(p, c), mesh, axes) for c in some)
-                wide = widths[len(widths) // 2]
-                region = "below" if wide >= supports.WIDE else "cavity"
-            out.append((b, (supports.in_object_frame(b, placement), None, region, total or None, why, wide or None)))
+            out.append((b, (supports.in_object_frame(b, placement), None, "cavity" if where == "narrow" else where,
+                            total or None, why, widths[len(widths) // 2] if widths else None)))
     return out
 
 
