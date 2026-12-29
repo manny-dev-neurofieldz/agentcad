@@ -84,10 +84,12 @@ class Written(list):
 @dataclass(frozen=True)
 class Reach:
     """How far past the parts a job's first layer reaches, mm: ``part`` round each one (a brim, a raft), ``plate``
-    beyond that round all of them (a skirt). ``why`` names the settings behind ``part``."""
+    beyond that round all of them (a skirt). ``why`` names the settings behind ``part``, ``beyond`` what
+    can go further all the same."""
     part: float = 0.0
     plate: float = 0.0
     why: str = ""
+    beyond: str = ""
 
 
 class OutputTarget(ABC):

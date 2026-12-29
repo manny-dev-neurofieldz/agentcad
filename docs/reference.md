@@ -62,7 +62,8 @@ and which export formats it supports.
 
 `examples/` holds one project per design across the three engines: a
 gyroid electrode support plug (VoxelCAD), a pegboard J-hook, a printed M6
-thread pair and a peg-and-plate assembly with part subprojects (build123d), and a
+thread pair, a compression spring, a snap arm, a plate rebuilt from its STEP and a
+peg-and-plate assembly with part subprojects (build123d), and a
 BOSL2 L-bracket and a hex pocket tray (OpenSCAD). Each is a plain maceff-agentcad
 project (`maceff-agentcad.toml`, `source/`, a README saying what it exercises).
 

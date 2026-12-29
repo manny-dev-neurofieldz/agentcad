@@ -31,7 +31,7 @@ _CENSUS_ORDER = ("plane", "cylinder", "cone", "sphere", "torus", "bspline", "oth
 _ANALYTIC_CURVED = ("cylinder", "cone", "sphere", "torus")
 _COUNT_ORDER = ("solids", "faces", "edges", "vertices", "through_holes")
 _ZERO_CHANGE_REL = 1e-9
-_TWIST_AREA_FRAC = 0.02   # a twisted face smaller than this share of the part is a thread flank, not a loft
+_TWIST_AREA_FRAC = 0.02   # a twisted face smaller than this share of the part is a sliver of a detail, not a loft
 BSPLINE_HIDES_FRACTION = 0.9   # at or above this share of BSpline faces the census cannot see analytic types
 
 
@@ -267,7 +267,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                  why="a census of splines cannot count cylinders, cones, spheres or tori",
                  fix="measure the features with probe section or probe rays instead of reading the census")
     if cur.get("twisted_faces"):
-        # warn about faces that are a body of the part, not thread slivers
+        # warn about faces that are a body of the part, not slivers
         detail = [d for d in (cur.get("twisted_faces_detail") or [])
                   if d.get("area_frac") is None or d["area_frac"] >= _TWIST_AREA_FRAC]
         if detail:
@@ -275,7 +275,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                               f"({100 * (d.get('area_frac') or 0):.0f}% of the area)" for d in detail[:3])
             rep.warn("twisted_face", "twisted_faces", len(detail), "none",
                      f"{len(detail)} twisted free-form face(s): {where}",
-                     fix="align the loft's sections so they do not rotate against each other")
+                     fix="align the loft's sections so they do not rotate against each other, unless the twist is the design")
     for key in sorted(cur):
         if key.endswith("_error"):
             rep.warn("measured", key[:-6], None, "a measurement", f"{key[:-6]} not measured: {cur[key]}")

@@ -357,6 +357,8 @@ def _cmd_stage(args):
               f"{printer.label} ({_size(printer)}), {_differs(printer, qc_printer)}")
     for note in record_notes:
         print(f"  note: {note}")
+    if reach.beyond and not args.slice:
+        print(f"  note: {reach.beyond}; --slice tells whether it stays on the bed")
     for note in [] if record else _own_settings(finalized, cfg, target.name):
         print(f"  note: {note}")
     for c in conflicts:

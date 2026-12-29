@@ -1,0 +1,9 @@
+[project]
+name = "compression_spring"
+engine = "build123d"
+description = "A compression spring with closed, ground ends: a circle swept along a helix whose pitch changes"
+[output]
+base_dir = ".."
+sub_dir = "."
+image_size = 512
+default_views = ["iso", "front", "top", "right"]
