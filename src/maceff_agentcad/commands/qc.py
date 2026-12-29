@@ -71,7 +71,7 @@ def cmd_qc(args):
 
     cfg, _, project_name = _resolve_project(args.project)
     try:
-        qs = qcmod.settings(cfg) or qcmod.QCSettings()
+        qs = qcmod.settings_with_assembly(cfg) or qcmod.QCSettings()
         session = DesignSession.load_state(project_name, engine=_engine_for(None, cfg), config=cfg)
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -126,7 +126,7 @@ def cmd_poses(args):
     cfg, _, project_name = _resolve_project(args.project)
     try:
         asked = [poses.parse_up(text) for text in args.up or []]
-        qs = qcmod.settings(cfg) or qcmod.QCSettings()
+        qs = qcmod.settings_with_assembly(cfg) or qcmod.QCSettings()
         printer = qcmod.printer_for(cfg, qs, args.printer)
         limits = qcmod.limits(printer, qs)
         if "max_overhang_deg" not in limits:

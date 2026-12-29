@@ -221,9 +221,10 @@ def _unturned(part, stl):
             if not (export.is_file() and export.stat().st_size == len(data) and export.read_bytes() == data):
                 continue
             ann = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
-            settings = qcmod.settings(cfg)
+            settings = qcmod.settings_with_assembly(cfg)
             pose, where = (ann.pose, ann.pose_source) if ann.pose is not None else \
-                (settings.pose if settings else None, f"[qc] pose of {folder.name}")
+                (settings.pose if settings else None, f"[qc] pose of {folder.name}" if settings and settings.pose_from ==
+                 "[qc] pose" else getattr(settings, "pose_from", ""))
             if pose is None or abs(qcmod.pose_rotation(pose) - qcmod.pose_rotation(None)).max() < 1e-9:
                 return None
             keys = ("matrix",) if pose.get("matrix") is not None else ("up", "spin_deg")
@@ -345,7 +346,7 @@ def _cmd_stage(args):
             mapped, unmapped = target.map_intent(intent)
         except targets.TargetError as e:
             return _refuse(e)
-    qs = qcmod.settings(cfg) or qcmod.QCSettings()
+    qs = qcmod.settings_with_assembly(cfg) or qcmod.QCSettings()
     qc_printer = qcmod.printer_for(cfg, qs)
     options = {"base_config": Path(base_config)} if base_config else {}
     folders = [] if record else cfg.part_projects() or [(Path(cfg.project_dir), cfg)]
@@ -364,7 +365,7 @@ def _cmd_stage(args):
         finalized.append((session.name, stl, part_cfg))
         declared[session.name] = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
         incomplete += [f"{session.name}: {text}" for text in
-                       qcmod.lost_from_mesh(it.metadata, qcmod.settings(part_cfg) or qs)]
+                       qcmod.lost_from_mesh(it.metadata, qcmod.settings_with_assembly(part_cfg) or qs)]
     try:
         printer = target.job_printer(options)       # the bed the target will check, when it has one of its own
     except targets.TargetError as e:
@@ -377,7 +378,7 @@ def _cmd_stage(args):
     air = []                                        # the parts with a piece that starts in the air, and where
     placed = []                                     # each part posed and centred on the bed, with its size there
     for part_name, stl, part_cfg in finalized:
-        part_qc = qcmod.settings(part_cfg) or qs
+        part_qc = qcmod.settings_with_assembly(part_cfg) or qs
         try:
             V, _ = read_stl(stl)
         except (OSError, ValueError, struct.error) as e:
