@@ -594,6 +594,12 @@ def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["metadata"]["qc_annotations"] = notes
     if job.get("expected_solids") is not None:
         out["metadata"]["expected_solids"] = int(job["expected_solids"])
+    if mode == "render":
+        try:
+            from maceff_agentcad.changes import kept_faces
+            out["metadata"]["faces"] = kept_faces(shape)
+        except Exception as e:  # kernel call on user geometry: the part is judged without it
+            out["metadata"]["faces_error"] = _last_line(e)
     out["metadata"]["runtime_s"] = round(time.monotonic() - t0, 3)
     if mode == "render":
         _render(b3d, shape, job, out)

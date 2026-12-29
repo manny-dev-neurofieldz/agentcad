@@ -413,10 +413,24 @@ def motion_words(R, t) -> str:
 def face_changes(original, candidate) -> Dict[str, Any]:
     """What of ``original``'s faces moved, grew, went or came in ``candidate`` (both build123d shapes): ``same_part``
     with the ``motion`` when it is the same part laid otherwise, else ``changes``, a sentence for each."""
-    old, new = read_faces(original), read_faces(candidate)
-    if max(len(old), len(new)) > MAX_FACES:
-        return {"note": f"{max(len(old), len(new))} faces: not set beside each other one by one"}
-    was, now = float(original.volume), float(candidate.volume)
+    most = max(len(original.faces()), len(candidate.faces()))
+    if most > MAX_FACES:
+        return {"note": f"{most} faces: not set beside each other one by one"}
+    return compare_faces(read_faces(original), read_faces(candidate), float(original.volume), float(candidate.volume))
+
+
+def kept_faces(shape) -> Optional[List[Dict[str, Any]]]:
+    """The faces as a record for ``compare_faces`` that a JSON file can hold; None for a part of too many."""
+    if len(shape.faces()) > MAX_FACES:
+        return None
+
+    def short(x):
+        return [short(v) for v in x] if isinstance(x, (list, tuple)) else round(x, 7) if isinstance(x, float) else x
+    return [{k: short(v) for k, v in f.items()} for f in read_faces(shape)]
+
+
+def compare_faces(old, new, was: float, now: float) -> Dict[str, Any]:
+    """``face_changes`` from what ``read_faces`` gave of each part, and their volumes."""
     # a hollow and a body of its shape have the same faces
     moved = rigid_motion(old, new) if abs(now - was) <= 1e-4 * max(abs(was), abs(now)) + 1e-3 else None
     if moved is not None:
@@ -432,6 +446,14 @@ def face_changes(original, candidate) -> Dict[str, Any]:
             said += _rest_words(kind, rest, word)
     said += _other_words(old, new)
     return {"same_part": False, "changes": said}
+
+
+def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
+    """The sentences of ``face_changes`` for a report: the first ``shown``, and how many more there are."""
+    if found.get("same_part"):
+        return [f"the same part, {found['motion']}"] if found["motion"] else []
+    said = [c["sentence"] for c in found.get("changes", [])]
+    return said[:shown] + ([f"and {len(said) - shown} more"] if len(said) > shown else [])
 
 
 #: The measures set beside each other, with the unit each is told in.

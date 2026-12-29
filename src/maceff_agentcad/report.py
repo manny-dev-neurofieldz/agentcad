@@ -214,6 +214,14 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
     else:
         rep.lines.append(f"{'census':<10} n/a")
 
+    # --- what that was, face by face ----------------------------------------
+    said = cur.get("face_changes")
+    if have_prev and said is not None:
+        rep.deltas["faces"] = list(said["lines"])
+        changed_any = changed_any or bool(said["lines"])          # a hole that only moved leaves every sum as it was
+        for i, line in enumerate(said["lines"] or ["no face"]):
+            rep.lines.append(f"{'changed' if not i else '':<10} {line}")
+
     # --- edges, validity, grid --------------------------------------------
     if "short_edges" in cur:
         rep.lines.append(f"{'edges':<10} shortest {_fmt(cur.get('min_edge_mm'))} mm, "

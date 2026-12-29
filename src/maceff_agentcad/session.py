@@ -44,6 +44,8 @@ NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its recor
               "written again), so where the mesh sits is not known")
 
 SESSION_STATE_FILE = "session.json"
+#: An iteration's faces, beside its images: what the next one is set beside.
+FACES_FILE = "faces.json"
 #: Session record schema. 1: iterations carried paths and notes only.
 #: 2: each iteration also keeps the measured metadata it was rendered with,
 #: the defines in force, a hash of its source, and the feature-effect report
@@ -338,6 +340,13 @@ class DesignSession:
             metadata["render_error"] = "; ".join(render_result.errors) or "the render failed"
 
         previous = self.compared_with(n)
+        faces = metadata.pop("faces", None)
+        if faces is not None:
+            (render_dir / FACES_FILE).write_text(json.dumps(faces, separators=(",", ":")), encoding="utf-8")
+            if previous:
+                said = self._face_changes(previous, faces, metadata)
+                if said is not None:
+                    metadata["face_changes"] = said
         digest = source_hash(source_code, modules)
         report = feature_effect(
             previous.metadata if previous else None, metadata,
@@ -360,6 +369,21 @@ class DesignSession:
         )
         self.iterations.append(iteration)
         return iteration
+
+    def _face_changes(self, previous: Iteration, faces, metadata) -> Optional[Dict[str, Any]]:
+        """What of the faces changed since ``previous``, or None where its faces were not kept."""
+        from maceff_agentcad.changes import compare_faces, short_lines
+        kept = self._work_dir / f"v{previous.number}" / FACES_FILE
+        was, now = previous.metadata.get("volume"), metadata.get("volume")
+        if was is None or now is None or not kept.is_file():
+            return None
+        try:
+            found = compare_faces(json.loads(kept.read_text(encoding="utf-8")), faces, float(was), float(now))
+        except (ValueError, KeyError, TypeError) as e:         # a file someone changed: the report goes without
+            print(f"maceff_agentcad warning: {kept} can't be read ({type(e).__name__}): what changed is not told face by face",
+                  file=sys.stderr)
+            return None
+        return {"since": previous.number, "same_part": found["same_part"], "lines": short_lines(found)}
 
     def compared_with(self, number: int) -> Optional[Iteration]:
         """The iteration that iteration ``number`` is compared with: the last measured one before it."""
