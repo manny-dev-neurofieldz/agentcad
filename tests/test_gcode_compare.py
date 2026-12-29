@@ -63,17 +63,20 @@ def test_a_fixture_pair_matches_the_hand_computed_deltas(files):
 
 def test_objects_in_one_file_only_are_named_with_their_extrusion(files):
     r = record(files["a"], files["b"])
-    assert r["a"]["objects"] == {"(no object)": {"filament_mm": 6.0, "support_share": 0.0},
-                                 "peg.stl": {"filament_mm": 21.0, "support_share": 0.1905},
-                                 "plug.stl": {"filament_mm": 3.0, "support_share": 0.0}}
-    assert r["b"]["objects"] == {"(no object)": {"filament_mm": 6.0, "support_share": 0.0},
-                                 "peg.stl": {"filament_mm": 11.0, "support_share": 0.0},
-                                 "cap.stl": {"filament_mm": 3.0, "support_share": 0.0}}
+    # sizes: lines 20 mm long and 0.45 wide; the peg's lie at y 5 to 50 in A (its ledge) and 50 to 55 in B
+    assert r["a"]["objects"] == {
+        "(no object)": {"filament_mm": 6.0, "support_share": 0.0, "size_mm": None},
+        "peg.stl": {"filament_mm": 21.0, "support_share": 0.1905, "size_mm": [20.45, 45.45, 1.0]},
+        "plug.stl": {"filament_mm": 3.0, "support_share": 0.0, "size_mm": [20.45, 0.45, 0.4]}}
+    assert r["b"]["objects"] == {
+        "(no object)": {"filament_mm": 6.0, "support_share": 0.0, "size_mm": None},
+        "peg.stl": {"filament_mm": 11.0, "support_share": 0.0, "size_mm": [20.45, 5.45, 0.9]},
+        "cap.stl": {"filament_mm": 3.0, "support_share": 0.0, "size_mm": [20.45, 0.45, 0.9]}}
     assert r["delta"]["objects"] == [
-        {"name": "cap.stl", "present": "b_only", "filament_mm": 3.0},
-        {"name": "peg.stl", "present": "both", "filament_mm": -10.0},
-        {"name": "plug.stl", "present": "a_only", "filament_mm": -3.0},
-        {"name": "(no object)", "present": "both", "filament_mm": 0.0},      # extrusion of no object comes last
+        {"name": "cap.stl", "present": "b_only", "filament_mm": 3.0, "size": None},
+        {"name": "peg.stl", "present": "both", "filament_mm": -10.0, "size": "other"},
+        {"name": "plug.stl", "present": "a_only", "filament_mm": -3.0, "size": None},
+        {"name": "(no object)", "present": "both", "filament_mm": 0.0, "size": None},      # extrusion of no object comes last
     ]
     # nothing is dropped: the rows add up to the difference in total filament
     assert sum(row["filament_mm"] for row in r["delta"]["objects"]) == pytest.approx(r["delta"]["filament"]["used_mm"])
@@ -351,3 +354,64 @@ def test_the_policy_governs_the_command_and_explains_what_it_reports():
     body = "\n".join(lines)
     for phrase in ("maceff_agentcad gcode compare", "maceff_agentcad.gcode.compare/1", "--all-settings", "--min-area", "exits 0"):
         assert phrase in body, phrase
+
+
+# --- sizes, and layers of support alone ---------------------------------------------------------------------
+
+def block_file(path, size, layer=0.2, supports=(), at=(100.0, 100.0), name="block"):
+    """A block's outline, layer by layer: the line's middle lies half its width inside the block's faces.
+    ``supports`` are heights that print one support line and nothing else; every layer has a wide support line,
+    and the first a wide brim, neither of which is the block's size."""
+    w, (x, y) = 0.45, at
+    i, j, dx, dy = x + w / 2, y + w / 2, size[0] - w, size[1] - w
+    ring = f"G1 X{i} Y{j}\nG1 X{i + dx} Y{j} E1\nG1 X{i + dx} Y{j + dy} E1\nG1 X{i} Y{j + dy} E1\nG1 X{i} Y{j} E1\n"
+    wide = f"G1 X{x - 30} Y{y - 30}\nG1 X{x + 130} Y{y + 130} E1\n"
+    heights = {round(layer * (k + 1), 3): fx.EXT + ring + fx.SUPPORT + wide for k in range(round(size[2] / layer))}
+    heights.update({z: fx.SUPPORT + wide for z in supports})
+    text, last = f"M83\nM486 S0\nM486 A{name}\nM486 S-1\n", 0.0
+    for n, z in enumerate(sorted(heights)):
+        brim = ";TYPE:Skirt/Brim\n;WIDTH:0.5\n" + wide if n == 0 else ""
+        text += fx.FRAME.format(z=z, h=round(z - last, 3), body="M486 S0\n" + brim + heights[z] + "M486 S-1\n")
+        last = z
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize("b, layer_b, how, line", [
+    ((30, 12, 6), 0.2, None, None),
+    ((30, 12, 6), 0.3, None, None),
+    ((30.08, 12, 6), 0.2, None, None),                                     # under a tenth of a mm: a slicer's noise
+    ((30, 6, 12), 0.2, "turned", "30.0 x 12.0 x 6.0 -> 30.0 x 6.0 x 12.0  turned: the same sizes along other axes"),
+    ((12, 30, 6), 0.2, "turned", "30.0 x 12.0 x 6.0 -> 12.0 x 30.0 x 6.0  turned: the same sizes along other axes"),
+    ((33, 13.2, 6.6), 0.2, "scaled", "30.0 x 12.0 x 6.0 -> 33.0 x 13.2 x 6.6  scaled by 1.1"),
+    ((30, 14, 6), 0.2, "other", "30.0 x 12.0 x 6.0 -> 30.0 x 14.0 x 6.0"),
+])
+def test_an_objects_changed_size_is_named(tmp_path, capsys, b, layer_b, how, line):
+    fa = block_file(tmp_path / "a.gcode", (30, 12, 6))
+    fb = block_file(tmp_path / "b.gcode", b, layer_b, at=(20.0, 60.0))      # where it lies on the bed doesn't matter
+    r = record(fa, fb)
+    assert r["a"]["objects"]["block"]["size_mm"] == [30.0, 12.0, 6.0]       # neither support nor brim counted
+    assert r["b"]["objects"]["block"]["size_mm"] == pytest.approx(b, abs=0.011)
+    assert [o["size"] for o in r["delta"]["objects"] if o["name"] == "block"] == [how]
+    text = "\n".join(compare.render_text(r))
+    assert (f"  block  {line}\n" in text) if line else "sizes that differ" not in text
+
+
+def test_layers_of_support_alone_are_counted_and_said(tmp_path):
+    fa = block_file(tmp_path / "a.gcode", (30, 12, 6))
+    fb = block_file(tmp_path / "b.gcode", (30, 12, 6), supports=(0.3, 0.5, 0.7))
+    r = record(fa, fb)
+    assert (r["a"]["layers"], r["a"]["support_only_layers"]) == (30, 0)
+    assert (r["b"]["layers"], r["b"]["support_only_layers"]) == (33, 3)
+    text = "\n".join(compare.render_text(r))
+    assert "note: 3 of B's 33 layers print support alone; " in text and "of A's" not in text
+
+
+def test_without_feature_comments_no_size_is_claimed(tmp_path):
+    fa = block_file(tmp_path / "a.gcode", (30, 12, 6))
+    bare = tmp_path / "b.gcode"
+    bare.write_text("".join(x for x in fa.read_text().splitlines(True) if not x.startswith(";TYPE:")))
+    r = record(fa, bare)
+    assert r["b"]["features_known"] is False
+    assert {o["size_mm"] is None for o in r["b"]["objects"].values()} == {True}
+    assert r["b"]["support_only_layers"] is None and "sizes that differ" not in "\n".join(compare.render_text(r))

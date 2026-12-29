@@ -14,13 +14,14 @@ The record::
 
     schema    "maceff_agentcad.gcode.compare/1"
     a, b      file (as given), format ("gcode" or "bgcode"), features_known,
-              estimated_time {seconds, text} | null, layers, top_z,
+              estimated_time {seconds, text} | null, layers, support_only_layers | null, top_z,
               filament {used_mm, stated_mm, stated_g, agrees}, support {share, filament_mm},
               contacts {count, area_mm2, min_area_mm2, smaller {count, area_mm2}, contact_distance_mm},
-              objects {name: {filament_mm, support_share}}
+              objects {name: {filament_mm, support_share, size_mm [x, y, z] | null}}
     delta     B minus A: estimated_time {seconds, text} | null, layers, top_z, filament {used_mm, stated_mm,
               stated_g}, support {share, filament_mm}, contacts {count, area_mm2},
-              objects [{name, present: "both" | "a_only" | "b_only", filament_mm}]
+              objects [{name, present: "both" | "a_only" | "b_only", filament_mm, size}]
+              (size: null, or how it changed: "turned", "scaled" or "other")
     settings  compared, same, in_a, in_b, differ [{key, a, b}], only_in_a [...], only_in_b [...], withheld
 
 A value that is unknown (a time the file does not state, support in a file without feature comments) is null, and
@@ -30,7 +31,7 @@ so is every difference that needs it.
 from typing import Dict, List, Optional
 
 from maceff_agentcad.gcode import check, layertime, supports
-from maceff_agentcad.gcode.model import SUPPORT_FEATURES
+from maceff_agentcad.gcode.model import BRIM_FEATURES, SUPPORT_FEATURES
 from maceff_agentcad.gcode.sliced import (FILAMENT_KEY, MASS_KEY, Sliced, format_duration, is_setting_key, stated_total,
                                    summary_record)
 
@@ -43,6 +44,8 @@ WITHHELD = "credentials and local paths are never compared or shown"
 #: A file's own filament total and the total it states agree when they differ by at most the larger of AGREE_MM
 #: and AGREE_SHARE of the stated total.
 AGREE_MM, AGREE_SHARE = 0.5, 0.001
+#: An object's size differs when a side does by more than SIZE_MM; its height, by more than a layer of either file.
+SIZE_MM = 0.1
 
 
 def is_private(key: str) -> bool:
@@ -58,6 +61,48 @@ def visible_settings(config: Dict[str, str]) -> Dict[str, str]:
 
 # --- one file -----------------------------------------------------------------------------------------------
 
+def object_sizes(s: Sliced) -> Dict[str, List[float]]:
+    """How far each object reaches along the bed's x and y and in height, in mm: the outline of its extrusion, the
+    line's width included, without its supports, raft and brim."""
+    under = {la.index: la.z - (la.height or 0.0) for la in s.model.layers}
+    box: Dict[str, List[float]] = {}
+    for p in s.model.paths:
+        if p.object is None or not p.points or p.feature in SUPPORT_FEATURES or p.feature in BRIM_FEATURES:
+            continue
+        half = (p.width or 0.0) / 2
+        xs, ys = [q[0] for q in p.points], [q[1] for q in p.points]
+        lo = (min(xs) - half, min(ys) - half, under.get(p.layer, p.z))
+        hi = (max(xs) + half, max(ys) + half, p.z)
+        b = box.setdefault(p.object, [*lo, *hi])
+        b[:3], b[3:] = map(min, b[:3], lo), map(max, b[3:], hi)
+    return {name: [round(b[k + 3] - b[k], 2) for k in range(3)] for name, b in box.items()}
+
+
+def support_only_layers(s: Sliced) -> int:
+    """How many layers print support and nothing else: a slicer may give supports layers of their own height."""
+    kinds: Dict[int, bool] = {}
+    for p in s.model.paths:
+        kinds[p.layer] = kinds.get(p.layer, True) and p.feature in SUPPORT_FEATURES
+    return sum(kinds.values())
+
+
+def size_change(a: Optional[List[float]], b: Optional[List[float]], layer: float) -> Optional[str]:
+    """How an object's size changed between two files: None when it did not (or one is unknown), "turned" when the
+    same three sizes lie along other axes, "scaled" when each side changed by one factor, else "other"."""
+    if a is None or b is None:
+        return None
+    slack = (SIZE_MM, SIZE_MM, max(layer, SIZE_MM) + 1e-6)
+    if all(abs(p - q) <= t for p, q, t in zip(a, b, slack)):
+        return None
+    if all(abs(p - q) <= slack[2] for p, q in zip(sorted(a), sorted(b))):
+        return "turned"
+    if min(a) > 0:
+        f = max(b) / max(a)                                  # the longest side tells the factor best
+        if all(abs(p * f - q) <= t for p, q, t in zip(a, b, slack)):
+            return "scaled"
+    return "other"
+
+
 def describe(s: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
     """One file's side of the comparison."""
     rec = summary_record(s)
@@ -65,6 +110,7 @@ def describe(s: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
     used = rec["filament_used"]
     stated_mm = stated_total(s.stated, FILAMENT_KEY)
     distance = supports.contact_distance_from(s.config)
+    sizes = object_sizes(s) if known else {}       # without feature comments a brim cannot be told from the part
     if known:
         bands = supports.find_contacts(s.model, contact_distance=distance)
         kept = [b for b in bands if b.area_mm2 >= min_area]
@@ -84,6 +130,7 @@ def describe(s: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
         "features_known": known,
         "estimated_time": rec["estimated_time"],
         "layers": rec["layers"],
+        "support_only_layers": support_only_layers(s) if known else None,
         "top_z": rec["top_z"],
         "filament": {
             "used_mm": used["filament_mm"],
@@ -94,7 +141,8 @@ def describe(s: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
         },
         "support": support,
         "contacts": contacts,
-        "objects": {name: {"filament_mm": o["filament_mm"], "support_share": o["support_share"] if known else None}
+        "objects": {name: {"filament_mm": o["filament_mm"], "support_share": o["support_share"] if known else None,
+                           "size_mm": sizes.get(name)}
                     for name, o in rec["by_object"].items()},
     }
 
@@ -111,8 +159,9 @@ def _seconds(side: Dict) -> Optional[int]:
     return t["seconds"] if t else None
 
 
-def delta(a: Dict, b: Dict) -> Dict:
-    """B minus A, field by field, from two ``describe`` records."""
+def delta(a: Dict, b: Dict, layer: float = 0.0) -> Dict:
+    """B minus A, field by field, from two ``describe`` records; ``layer`` is the thickest layer of either file, by
+    which an object's height may differ without its size having changed."""
     secs = _d(_seconds(a), _seconds(b), 0)
     rows = []
     for name in sorted(set(a["objects"]) | set(b["objects"]), key=lambda n: (n == NO_OBJECT, n)):
@@ -121,7 +170,9 @@ def delta(a: Dict, b: Dict) -> Dict:
         before = a["objects"][name]["filament_mm"] if in_a else 0.0
         after = b["objects"][name]["filament_mm"] if in_b else 0.0
         rows.append({"name": name, "present": "both" if in_a and in_b else ("a_only" if in_a else "b_only"),
-                     "filament_mm": round(after - before, 2)})
+                     "filament_mm": round(after - before, 2),
+                     "size": (size_change(a["objects"][name]["size_mm"], b["objects"][name]["size_mm"], layer)
+                              if in_a and in_b else None)})
     return {
         "estimated_time": None if secs is None else {"seconds": int(secs), "text": format_duration(int(secs), True)},
         "layers": b["layers"] - a["layers"],
@@ -172,7 +223,8 @@ def compare(a: Sliced, b: Sliced, min_area: float = DEFAULT_MIN_AREA, band_mm: O
             time_source: str = "auto", factor: float = layertime.DEFAULT_FACTOR) -> Dict:
     """The comparison record of two sliced files (schema maceff_agentcad.gcode.compare/1)."""
     da, db = describe(a, min_area), describe(b, min_area)
-    return {"schema": SCHEMA, "a": da, "b": db, "delta": delta(da, db), "settings": settings_diff(a.config, b.config),
+    layer = max((la.height or 0.0 for s in (a, b) for la in s.model.layers), default=0.0)
+    return {"schema": SCHEMA, "a": da, "b": db, "delta": delta(da, db, layer), "settings": settings_diff(a.config, b.config),
             "layer_time": layer_time(a, b, band_mm, time_source, factor)}
 
 
@@ -258,8 +310,13 @@ def render_text(rec: Dict, all_settings: bool = False) -> List[str]:
     if object_rows:
         lines += [""] + _table("objects (filament, mm)", object_rows)
 
+    lines += _size_lines(a, b, d)
+
     notes = []
     for label, side in (("A", a), ("B", b)):
+        if side["support_only_layers"]:
+            notes.append(f"{side['support_only_layers']} of {label}'s {side['layers']} layers print support alone; they "
+                         "count in the layers above and make the mean layer times below shorter")
         if not side["features_known"]:
             notes.append(f"{label} carries no feature comments, so its support figures are unknown")
         if not side["estimated_time"]:
@@ -279,6 +336,23 @@ def render_text(rec: Dict, all_settings: bool = False) -> List[str]:
     if notes:
         lines += [""] + [f"note: {n}" for n in notes]
     return lines + [""] + _layer_time_lines(rec["layer_time"]) + [""] + _settings_lines(st, all_settings)
+
+
+def _size_lines(a: Dict, b: Dict, d: Dict) -> List[str]:
+    """The objects whose size differs, with what the difference is; nothing when all agree."""
+    rows = []
+    for row in d["objects"]:
+        if not row["size"]:
+            continue
+        sa, sb = (side["objects"][row["name"]]["size_mm"] for side in (a, b))
+        what = {"turned": "turned: the same sizes along other axes",
+                "scaled": f"scaled by {max(sb) / max(sa):.3g}", "other": ""}[row["size"]]
+        rows.append((row["name"], *(" x ".join(_num(v, 1) for v in s) for s in (sa, sb)), what))
+    if not rows:
+        return []
+    w = [max(len(r[k]) for r in rows) for k in range(3)]
+    return ["", "sizes that differ (mm along the bed's x and y, and height; without supports and brim)"] + [
+        f"  {n.ljust(w[0])}  {sa.rjust(w[1])} -> {sb.ljust(w[2])}  {what}".rstrip() for n, sa, sb, what in rows]
 
 
 def _layer_time_lines(lt: Dict) -> List[str]:
