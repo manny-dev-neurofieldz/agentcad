@@ -1221,28 +1221,32 @@ def cmd_gcode_check(args):
 
 
 def _supports_png(out, bands, placement, meshes, stl_root, regions):
-    """Parts (translucent, placed on the bed) with contact cells: green on an outer surface, red in a cavity, grey
-    where no region was checked (no placement, no STL, an STL that could not be read, no pyvista for the rays).
-    ``regions`` is the judgment the text and the JSON print (``_band_region`` per band, by id): the picture colours
+    """Parts (translucent, placed on the bed) with contact cells: green on an outer surface, orange in a wide cavity
+    that opens towards the bed, red in any other cavity, grey where no region was checked (no placement, no STL, an STL
+    that could not be read, a part that isn't where it was placed, no pyvista for the rays).
+    ``regions`` is the judgment the text and the JSON print (``_judged_bands``, by the band's id): the picture colours
     from it and judges nothing again, so the three outputs cannot disagree."""
     import numpy as np
     import pyvista as pv
 
+    from maceff_agentcad.gcode import supports
+
     pl = pv.Plotter(off_screen=True, window_size=(1000, 800))
     placed = set()
     for b in bands:
-        p = placement.get(b.object or "")
+        p = supports.entry(placement, b.object)
         cells = np.array(b.cells or [], float)
         if not len(cells):
             continue
-        if p and stl_root is not None and (stl_root / p["stl"]).exists():
-            key = str(stl_root / p["stl"])
+        stl = supports.find_stl(p, stl_root)[0] if p and p.get("stl") and stl_root is not None else None
+        if stl is not None:
+            key = str(stl)
             if key not in meshes:                   # judged bands left their STLs here: read each once
                 meshes[key] = pv.read(key)
             if b.object not in placed and not isinstance(meshes[key], str):    # a string: it could not be read
                 pl.add_mesh(meshes[key].transform(p["transform"], inplace=False), color="lightsteelblue", opacity=0.35)
                 placed.add(b.object)
-        colour = {"cavity": "red", "outside": "seagreen"}.get(regions[id(b)][2], "darkgray")
+        colour = {"cavity": "red", "below": "orange", "outside": "seagreen"}.get(regions[id(b)][2], "darkgray")
         pl.add_points(cells, color=colour, point_size=6, render_points_as_spheres=True)
     pl.add_axes()
     pl.camera_position = "iso"
@@ -1303,20 +1307,24 @@ def _supports_report(args, read):
     from maceff_agentcad.gcode import supports
 
     path, cd, parsed, placement = read
-    every = supports.find_contacts(parsed, contact_distance=cd)
+    stl_root = _stl_places(args)
+    meshes = {}
+    # judged before either output is written, so --json and the text agree on the region of each contact and on the
+    # exit status
+    every, regions = [], {}
+    for b, region in _judged_bands(parsed, cd, placement, stl_root, meshes):
+        every.append(b)
+        regions[id(b)] = region
+    every.sort(key=lambda b: (b.object or "", b.z[0]))
     bands = [b for b in every if b.area_mm2 >= args.min_area]
     small = [b for b in every if b.area_mm2 < args.min_area]
     hidden = (f"{len(small)} contact band(s) under {args.min_area:g} mm2 are not listed, about {sum(b.area_mm2 for b in small):.0f} mm2 "
               f"in all (--min-area 0 lists them)") if small else ""
-    stl_root = Path(args.stl_root or Path(args.placement).parent) if args.placement else None
-    meshes = {}
-    # Every band is placed and judged before either output is written, so --json and the text agree on the
-    # region of each contact and on the exit status.
-    regions = {id(b): _band_region(b, placement, stl_root, meshes) for b in bands}
-    in_cavity = sum(1 for r in regions.values() if r[2] == "cavity")
+    in_cavity = sum(1 for b in bands if regions[id(b)][2] == "cavity")
     if args.json:
         print(json.dumps([dict(b.__dict__, object_frame=regions[id(b)][0], region=regions[id(b)][2],
-                               region_votes=regions[id(b)][3], region_note=regions[id(b)][4]) for b in bands],
+                               region_votes=regions[id(b)][3], region_note=regions[id(b)][4],
+                               open_below_mm=regions[id(b)][5] and round(regions[id(b)][5], 1)) for b in bands],
                          indent=2))
         if args.png:
             _supports_png(Path(args.png), bands, placement, meshes, stl_root, regions)
@@ -1336,14 +1344,17 @@ def _supports_report(args, read):
     for b in sorted(bands, key=lambda b: -b.area_mm2):
         print(f"  {b.sentence()}")
         if args.placement:
-            o, stl, where, votes, why = regions[id(b)]
+            o, _, where, votes, why, wide = regions[id(b)]
             print("      in its STL frame: " + (f"x {o['x'][0]:.1f}..{o['x'][1]:.1f}, y {o['y'][0]:.1f}..{o['y'][1]:.1f}, "
                                                  f"z {o['z'][0]:.1f}..{o['z'][1]:.1f}" if o else "placement unknown"))
             if where == "cavity":
-                print(f"      ERROR: walled in on every side (a bore or pocket): supports here are hard to remove "
+                what = f"open only towards the bed, {wide:.0f} mm wide" if wide else "a bore or pocket"
+                print(f"      ERROR: walled in on every side ({what}): supports here are hard to remove "
                       f"and foul the fit; block them (a support blocker volume) or re-orient. Votes {votes}")
+            elif where == "below":
+                print(f"      open towards the bed, {wide:.0f} mm wide: supports here come out from below. Votes {votes}")
             elif where:
-                print(f"      on an outer surface. Votes {votes}")
+                print(f"      open to a side: supports here can be reached. Votes {votes}")
             elif o and why:
                 print(f"      ({why})")
     if args.png:
@@ -1353,25 +1364,35 @@ def _supports_report(args, read):
         return 1
 
 
-def _band_region(band, placement, stl_root, meshes):
-    """(object frame, STL path, region, votes, why) of one contact band. The region is "cavity" or "outside" by
-    rays across the placed STL, or None when it cannot be checked, and then ``why`` says what stopped it: no
-    placement for its object, no STL under ``stl_root``, no pyvista to read the STL with, or an STL that could not be
-    read. Without a placement file nothing was asked, and ``why`` is None. ``meshes`` caches the STLs read, by path,
-    or why one could not be read (a string)."""
+def _stl_places(args):
+    """Where the STLs of a placement are looked for: ``--stl-root`` alone when given (stage gives the very files it
+    placed), else the sidecar's folder and the one above it, where a project keeps the exports that stage placed."""
+    if not args.placement:
+        return None
+    if args.stl_root:
+        return args.stl_root if isinstance(args.stl_root, (list, tuple)) else Path(args.stl_root)
+    here = Path(args.placement).resolve().parent
+    return [here, here.parent]
+
+
+def _placed_mesh(label, placement, stl_root, meshes):
+    """(the mesh, None) of an object as the sliced file names it, or (None, why there is no mesh): no placement for it,
+    no STL under ``stl_root``, no pyvista to read it with, or an STL that could not be read. ``meshes`` caches the STLs read, by path, or why one could not be read (a string)."""
     from maceff_agentcad.gcode import supports
 
-    o = supports.in_object_frame(band, placement)
-    stl = stl_root / o["stl"] if o and o.get("stl") and stl_root is not None else None
-    if stl is None or not stl.exists():
-        why = None if stl_root is None else "placement unknown" if not o else \
-            f"STL not found under {stl.parent if stl else '?'}: no region check; pass --stl-root"
-        return o, stl, None, None, why
+    p = supports.entry(placement, label)
+    if not p:
+        return None, "placement unknown"
+    if not p.get("stl"):
+        return None, "its placement names no STL: no region check"
+    stl, why = supports.find_stl(p, stl_root)
+    if stl is None:
+        return None, why
     if str(stl) not in meshes:
         try:
             import pyvista as pv
         except ImportError:
-            return o, stl, None, None, "pyvista is not installed: no region check (the build123d extra installs it)"
+            return None, "pyvista is not installed: no region check (the build123d extra installs it)"
         try:
             mesh = pv.read(str(stl))
         except (OSError, ValueError) as e:
@@ -1379,9 +1400,58 @@ def _band_region(band, placement, stl_root, meshes):
         # A corrupt STL reads as an empty mesh (pyvista logs the error and raises nothing); the rays need triangles.
         meshes[str(stl)] = mesh if isinstance(mesh, str) or mesh.n_cells else "no triangles in it"
     if isinstance(meshes[str(stl)], str):
-        return o, stl, None, None, f"its STL {stl.name} could not be read ({meshes[str(stl)]}): no region check"
-    votes = supports.band_enclosure(band, placement, meshes[str(stl)])
-    return o, stl, (max(votes, key=votes.get) if votes else None), votes, None
+        return None, f"its STL {stl.name} could not be read ({meshes[str(stl)]}): no region check"
+    return meshes[str(stl)], None
+
+
+def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
+    """[(band, (object frame, None, region, votes, why, width))] for the places supports touch, the one judgment behind
+    the text, the JSON, the picture and the toolpath page. The region is "outside", "below" or "cavity" by rays across
+    the placed STL: open to a side; walled in along the bed but open towards it, wide enough (``supports.WIDE``) for its
+    supports to come out; or walled in, with the ``width`` of its opening towards the bed where it has one. It is None
+    when it cannot be checked, and then ``why`` says what stopped it. Without a placement file nothing was asked, and
+    ``why`` is None.
+
+    Every strip is judged before it is joined to its neighbours, so a contact inside a bore stays a band of its own
+    beside one across the wall, and a shallow screw hole beside the wide ceiling it is in. An object whose contacts don't lie under its part is not where its placement says (it
+    was moved, turned or scaled in the slicer), and is not judged."""
+    from maceff_agentcad.gcode import supports
+
+    strips = supports.find_contacts(parsed, contact_distance=contact_distance)
+    placed = {}
+    for label in {s.object for s in strips}:
+        mesh, why = (None, None) if stl_root is None else _placed_mesh(label, placement, stl_root, meshes)
+        cells = [c for s in strips if s.object == label for c in s.cells or []]
+        p = supports.entry(placement, label)
+        axes = p["inverse"][:3, :3].T if p else None
+        mesh = supports.Rays(mesh) if mesh is not None else None
+        if mesh is not None and not supports.under_part(
+                [supports.to_part(p, c) for c in cells[::max(1, len(cells) // 60)]], mesh, axes=axes):
+            mesh, why = None, ("its supports don't lie under the part where the placement puts it (moved, turned or scaled "
+                               "in the slicer?): no region check")
+        placed[label] = p, axes, mesh, why, supports.WaysDown(mesh, axes) if mesh is not None else None
+    judged = {}
+    for s in strips:
+        p, axes, mesh, _, down = placed[s.object]
+        votes = supports.band_enclosure(s, placement, mesh, min(40, max(3, s.points // 10))) if mesh is not None else None
+        where, wide = max(votes, key=votes.get) if votes else None, None
+        if where == "cavity":
+            some = [supports.to_part(p, c) for c in s.cells[::max(1, len(s.cells) // 9)]]
+            if 2 * sum(supports.free_below(c, mesh, axes) for c in some) > len(some):
+                wide = sorted(down.width(c) for c in some)[len(some) // 2]
+                where = "below" if wide >= supports.WIDE else "narrow"
+        judged.setdefault((s.object, where), []).append((s, votes, wide))
+    out = []
+    for (label, where), found in judged.items():
+        why = placed[label][3]
+        for b in supports.join([s for s, _, _ in found]):
+            cells = set(b.cells or [])
+            own = [(v, w) for s, v, w in found if v and cells.issuperset(s.cells or [])]
+            votes, widths = [v for v, _ in own], sorted(w for _, w in own if w)
+            total = {k: sum(v.get(k, 0) for v in votes) for k in sorted({k for v in votes for k in v})}
+            out.append((b, (supports.in_object_frame(b, placement), None, "cavity" if where == "narrow" else where,
+                            total or None, why, widths[len(widths) // 2] if widths else None)))
+    return out
 
 
 def cmd_gcode_view(args):
@@ -1396,7 +1466,6 @@ def cmd_gcode_view(args):
     m = model.parse(bgcode.gcode_text(path))
     contacts = []
     if args.placement:
-        import pyvista as pv
         from maceff_agentcad.gcode import supports
         try:
             cd = _file_contact_distance(path)
@@ -1404,20 +1473,22 @@ def cmd_gcode_view(args):
             print(f"Error: {args.file}: {e}", file=sys.stderr)
             sys.exit(1)
         placement = supports.load_placement(Path(args.placement))
-        root = Path(args.stl_root or Path(args.placement).parent)
-        for b in supports.find_contacts(m, contact_distance=cd):
-            p = placement.get(b.object or "")
-            stl = root / p["stl"] if p and p.get("stl") else None
-            votes = supports.band_enclosure(b, placement, pv.read(str(stl))) if stl is not None and stl.exists() else None
-            kind = "cavity" if votes and max(votes, key=votes.get) == "cavity" else "outside"
-            contacts += [(x, y, z, kind) for x, y, z in (b.cells or [])]
+        root = _stl_places(args)
+        read = {}                                        # each STL once, however many contacts
+        why = {}
+        for b, region in _judged_bands(m, cd, placement, root, read):
+            contacts += [(x, y, z, region[2] or "unchecked") for x, y, z in (b.cells or [])]
+            if region[4]:
+                why[f"{b.object or 'the part'}: {region[4]}"] = None
+        for line in why:
+            print(line, file=sys.stderr)
     meshes = []
     if args.placement:
         import numpy as np
         for label, p in placement.items():
-            stl = root / p["stl"] if p.get("stl") else None
-            if stl is not None and stl.exists():
-                mesh = pv.read(str(stl)).triangulate()
+            mesh, _ = _placed_mesh(label, placement, root, read)
+            if mesh is not None:
+                mesh = mesh.triangulate()
                 bed = np.c_[np.asarray(mesh.points), np.ones(len(mesh.points))] @ np.asarray(p["transform"]).T
                 meshes.append((bed[:, :3], mesh.faces.reshape(-1, 4)[:, 1:]))
     view.write_page(m, out, title=path.stem, budget_mb=args.budget_mb, contacts=contacts, meshes=meshes,

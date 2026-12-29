@@ -50,7 +50,8 @@ const parts = (DATA.meshes || []).map(M => {{ const g = new THREE.BufferGeometry
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({{color: "#9fb4d0", transparent: true, opacity: 0.18}}));
   scene.add(m); return m; }});
 if (parts.length) extras.push({{name: "Parts", colour: "#9fb4d0", objs: parts}});
-[["outside", "Support contacts (outside)", "#20ff60"], ["cavity", "Support contacts (in a cavity)", "#ff2020"]]
+[["outside", "Support contacts (outside)", "#20ff60"], ["below", "Support contacts (open towards the bed)", "#ffb020"],
+ ["cavity", "Support contacts (in a cavity)", "#ff2020"], ["unchecked", "Support contacts (region not checked)", "#a0a0a0"]]
   .forEach(([kind, name, col]) => {{
   const cs = (DATA.contacts || []).filter(c => c[3] === kind).sort((p, q) => p[2] - q[2]); if (!cs.length) return;
   const g = new THREE.BufferGeometry();
@@ -84,7 +85,7 @@ def write_page(model: GCodeModel, out: Path, title: str = "toolpaths", budget_mb
                contacts=None, meshes=None, fragment: bool = False) -> Path:
     """``fragment``: write the page without its document shell (doctype, html, head, body), for an artifact host
     that supplies one, plus an empty ``files.json`` beside it (everything is inline).
-    ``contacts``: optional [(x, y, z, "outside" | "cavity")] support contact cells (bed frame), drawn as dots.
+    ``contacts``: optional [(x, y, z, "outside" | "below" | "cavity" | "unchecked")] support contact cells (bed frame), drawn as dots.
     ``meshes``: optional [(points (N, 3) in the bed frame, triangles (M, 3))], drawn translucent under the paths."""
     import base64
 
