@@ -186,3 +186,60 @@ def test_a_viewer_rebuilt_from_disk_keeps_the_gate_banner_until_a_finalize_passe
     held.save_state()
     assert not held.qc_failed and "qc_banner" not in held.project.metadata
     assert "QC gate failed" not in regenerate_from_project_dir(project_dir, cfg=held.config).read_text()
+
+
+def _assembly(tmp_path, monkeypatch, asm_qc, part_qc):
+    """An assembly with one part, a bar modelled 230 mm high, started and iterated."""
+    from maceff_agentcad import cli
+    monkeypatch.setattr(cli, "_engine_for", lambda name, cfg: FakeBoxEngine())
+    asm = tmp_path / "designs" / "asm"
+    bar = asm / "parts" / "bar"
+    bar.mkdir(parents=True)
+    out = 'default_views = ["iso"]\n'
+    (asm / "maceff-agentcad.toml").write_text(f'[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n'
+                                              f'[output]\nbase_dir = "{tmp_path}"\nsub_dir = "designs"\n{out}{asm_qc}')
+    (bar / "maceff-agentcad.toml").write_text(f'[project]\nname = "bar"\nengine = "fake"\n'
+                                              f'[output]\nbase_dir = "{asm}"\nsub_dir = "parts"\n{out}{part_qc}')
+    (bar / "bar.fake").write_text("volume = 10\nsize = 20, 20, 230\n")
+    cli.main(["session", "start", str(bar)])
+    cli.main(["session", "iterate", str(bar), str(bar / "bar.fake")])
+    return bar
+
+
+LAID, ON_END = "pose = { up = [1, 0, 0] }\n", "pose = { up = [0, 0, 1] }\n"
+FROM_ASM = "[qc] pose of the assembly asm"
+
+
+@pytest.mark.parametrize("asm_qc, part_qc, pose_from, tall", [
+    ("[qc]\n" + LAID, "", FROM_ASM, False),                    # stage lays it down, so QC judges it lying
+    ("[qc]\n" + LAID, "[qc]\ngate = true\n", FROM_ASM, False),
+    ("[qc]\n" + LAID, "[qc]\n" + ON_END, "[qc] pose", True),   # the part's own word comes first
+    ("[qc]\n", "[qc]\n", "as modelled", True),
+    ("", "", "as modelled", True),
+])
+def test_a_part_is_judged_in_the_pose_its_assembly_is_staged_in(tmp_path, monkeypatch, capsys, asm_qc, part_qc, pose_from, tall):
+    from maceff_agentcad import cli
+    from maceff_agentcad.config import find_project
+    bar = _assembly(tmp_path, monkeypatch, asm_qc, part_qc)
+    capsys.readouterr()
+    try:
+        status = cli.main(["qc", str(bar), "--json"]) or 0
+    except SystemExit as e:
+        status = e.code
+    report = json.loads(capsys.readouterr().out)
+    assert report["pose_from"] == pose_from
+    # lying down it fits (turned on the bed, a warning says); on end it is 230 mm against the printer's 220
+    assert any(f["rule"] == "build_volume" and f["severity"] == "error" for f in report["findings"]) == tall
+    assert (status == 1) == tall
+    monkeypatch.chdir(bar)                                     # the same from inside the part's folder
+    assert (find_project(Path(".")).assembly() or find_project(bar)).name == "asm"
+
+
+def test_a_folder_the_assembly_does_not_list_is_no_part_of_it(tmp_path, monkeypatch):
+    from maceff_agentcad.config import find_project
+    bar = _assembly(tmp_path, monkeypatch, "[qc]\n" + LAID, "")
+    asm = bar.parent.parent
+    (asm / "maceff-agentcad.toml").write_text((asm / "maceff-agentcad.toml").read_text().replace('"parts/*"', '"others/*"'))
+    assert find_project(bar).assembly() is None and qc.settings_with_assembly(find_project(bar)) is None
+    (asm / "maceff-agentcad.toml").write_text("[project")      # and one that can't be read is passed over
+    assert find_project(bar).assembly() is None

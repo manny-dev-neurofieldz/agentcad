@@ -639,6 +639,7 @@ class DesignSession:
             self.project.metadata.pop(key, None)
         qs = qcmod.settings(self.config)
         if qs is not None:
+            qs = qcmod.settings_with_assembly(self.config)
             latest = self.iterations[-1]
             stl = self.project.exports_dir / f"{self.name}_v{latest.number}.stl"
             # the mesh QC reads is the finalize export's: its offset and resolution, not the iteration's

@@ -164,6 +164,20 @@ class ProjectConfig:
                     found.append((folder, cfg))
         return found
 
+    def assembly(self) -> Optional["ProjectConfig"]:
+        """The project this one is a part of: the nearest folder above whose ``parts`` name this folder, or None.
+        One whose file can't be read is passed over with a warning."""
+        if self._project_dir is None:
+            return None
+        here = Path(self._project_dir).resolve()
+        for folder in here.parents:
+            if not (folder / CONFIG_FILENAME).exists():
+                continue
+            cfg = _find_or_warn(folder)
+            if cfg is not None and any(p.resolve() == here for pattern in cfg.parts for p in folder.glob(pattern)):
+                return cfg
+        return None
+
     def get_openscad_config(self) -> OpenSCADConfig:
         """OpenSCAD settings as the legacy dataclass (known keys only)."""
         cfg = OpenSCADConfig()

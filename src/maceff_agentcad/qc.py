@@ -47,7 +47,7 @@ error; suppressions and loosened limits are listed with their reasons.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -75,6 +75,8 @@ class QCSettings:
     limits: Dict[str, float] = field(default_factory=dict)
     severity: Dict[str, str] = field(default_factory=dict)
     pose: Optional[Dict[str, Any]] = None
+    #: Where ``pose`` was stated, in words.
+    pose_from: str = "[qc] pose"
 
     @classmethod
     def from_table(cls, table: Dict[str, Any]) -> "QCSettings":
@@ -91,6 +93,18 @@ def settings(cfg) -> Optional[QCSettings]:
     """The project's QC settings, or None when it declares no ``[qc]`` table."""
     table = getattr(cfg, "qc", None)
     return QCSettings.from_table(table) if table is not None else None
+
+
+def settings_with_assembly(cfg) -> Optional[QCSettings]:
+    """The settings a part is judged and staged by: its own, with the pose of the assembly it belongs to when it
+    states none; the assembly's when it has no ``[qc]`` at all; None when neither has. A plate of the assembly is
+    laid out by the same rule, so a part is judged in the pose it is printed in."""
+    own, assembly = settings(cfg), cfg.assembly() if hasattr(cfg, "assembly") else None
+    above = settings(assembly) if assembly is not None else None
+    if above is None or (own is not None and (own.pose or not above.pose)):
+        return own
+    where = f"[qc] pose of the assembly {assembly.name or assembly.project_dir.name}"
+    return replace(above, pose_from=where) if own is None else replace(own, pose=above.pose, pose_from=where)
 
 
 def printer_for(cfg, qs: QCSettings, override: Optional[str] = None) -> printers.Printer:
@@ -1330,7 +1344,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
     layer = float(getattr(getattr(cfg, "print", None), "layer_height", 0.2) or 0.2)
     ann = Annotated.from_records(annotations, origin_of)
     pose = ann.pose if ann.pose is not None else qs.pose
-    pose_from = f"annotation at {ann.pose_source}" if ann.pose is not None else ("[qc] pose" if qs.pose else "as modelled")
+    pose_from = f"annotation at {ann.pose_source}" if ann.pose is not None else (qs.pose_from if qs.pose else "as modelled")
     mesh = load_mesh(stl)
     mesh = in_program_frame(mesh, grid)
     pairs: List[Tuple[Finding, Any, Any]] = []     # (finding, part-frame point, the line across it or None)
