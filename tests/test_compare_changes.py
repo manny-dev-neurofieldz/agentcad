@@ -311,11 +311,11 @@ def test_a_gap_filled_between_two_posts_is_a_change():
         assert said(one, other) == ["no side moved, came or went, but some are larger, smaller or joined"]
 
 
-def _lobed(lobes, rim=0.0):
+def _lobed(lobes, rim=0.0, deep=1.5):
     """A knob whose sides' centres all lie on its axis, though it isn't round about it."""
     from build123d import Axis, BuildLine, BuildPart, BuildSketch, Spline, extrude, fillet, make_face
     around = [2 * math.pi * k / 60 for k in range(60)]
-    far = [10 + 1.5 * math.cos(lobes * a) for a in around]
+    far = [10 + deep * math.cos(lobes * a) for a in around]
     with BuildPart() as made:
         with BuildSketch():
             with BuildLine():
@@ -343,3 +343,19 @@ def test_a_lobed_knob_turned_on_its_plate_is_still_another_part():
     from build123d import Box, Pos, Rot
     knob = Pos(0, 0, 2) * _lobed(3)
     assert not changes.face_changes(Box(40, 40, 4) + knob, Box(40, 40, 4) + Rot(0, 0, 17) * knob)["same_part"]
+
+
+@pytest.mark.parametrize("lobes, deep", [(3, 1.5), (6, 1.0)])
+def test_a_knob_turned_and_then_bored_is_known(lobes, deep):
+    """Found by Bez: the bore's seam stays where it was, and gives the wrong angle; and of six lobes, turned, the kernel
+    gives another volume."""
+    from build123d import Cylinder, Rot
+    knob, bore = _lobed(lobes, deep=deep), Cylinder(3, 40)
+    assert changes.face_changes(knob - bore, Rot(0, 0, 37.3) * knob - bore)["same_part"]
+
+
+def test_a_hollow_is_not_a_loose_ball():
+    from build123d import Box, Compound, Sphere
+    hollow = Box(24, 24, 24) - Sphere(1)
+    assert not changes.face_changes(hollow, Compound([hollow.solids()[0], Sphere(1)]))["same_part"]
+    assert not changes.face_changes(hollow, Compound([Box(24, 24, 24), Sphere(1)]))["same_part"]

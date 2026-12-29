@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 SAME_MM, SAME_DIR = 1e-3, 1e-4
 #: A part of more faces than this is measured, but its faces are not set beside each other one by one.
 MAX_FACES = 2000
+#: How many different marks beside an axis are asked for the angle about it: a bore's seam can stay where it was.
+MARKS = 8
 
 
 def _v(p) -> Tuple[float, float, float]:
@@ -428,21 +430,28 @@ def _beside(axis, mid, whole, spreads, areas, corners):
 
 
 def _angles(u, w, beside, beside2):
-    """The turns that lay axis ``u`` on ``w`` and something beside the one on its like beside the other: from the one
-    with the fewest likes. As they are, and mirrored."""
+    """The turns that lay axis ``u`` on ``w`` and something beside the one on its like beside the other, as they are and
+    mirrored: from ``MARKS`` different things at most, those with the fewest likes first."""
     import numpy as np
 
-    def likes(sign):
-        return [i for i, _, _ in beside2 if max(abs(x - y) for x, y in zip(i, sign)) < 10 * SAME_MM]
-    if not beside or not beside2:
-        return
-    sign, side, both_ways = min(beside, key=lambda b: (len(likes(b[0])) * (2 if b[2] else 1) or math.inf))
-    F = np.stack([u, side, np.cross(u, side)], axis=1)
-    for sign2, side2, _ in beside2:
-        if max(abs(x - y) for x, y in zip(sign, sign2)) < 10 * SAME_MM:
-            for way in ((side2, -side2) if both_ways else (side2,)):
-                G = np.stack([w, way, np.cross(w, way)], axis=1)
-                yield G @ F.T, G @ np.diag([1.0, 1.0, -1.0]) @ F.T
+    def alike(sign, other):
+        return max(abs(x - y) for x, y in zip(sign, other)) < 10 * SAME_MM
+
+    def likes(b):
+        return sum(alike(b[0], other) for other, _, _ in beside2) * (2 if b[2] else 1) or math.inf
+    asked: List[Tuple] = []
+    for sign, side, both_ways in sorted(beside, key=likes):
+        if len(asked) == MARKS:
+            return
+        if any(alike(sign, other) for other in asked):
+            continue
+        asked.append(sign)
+        F = np.stack([u, side, np.cross(u, side)], axis=1)
+        for sign2, side2, _ in beside2:
+            if alike(sign, sign2):
+                for way in ((side2, -side2) if both_ways else (side2,)):
+                    G = np.stack([w, way, np.cross(w, way)], axis=1)
+                    yield G @ F.T, G @ np.diag([1.0, 1.0, -1.0]) @ F.T
 
 
 def _tries(old, new, a, b, corners=lambda: ((), ())):
@@ -561,9 +570,11 @@ def face_changes(original, candidate) -> Dict[str, Any]:
     if max(len(old), len(new)) > MAX_FACES:
         return {"note": f"{max(len(old), len(new))} faces: not set beside each other one by one"}
     was, now = float(original.volume), float(candidate.volume)
-    # a hollow and a body of its shape have the same faces
-    sides = _sides(candidate)
-    moved = rigid_motion(old, new, lambda R, t: _edges_lie_on(original, sides, R, t)) if abs(now - was) <= 1e-4 * max(abs(was), abs(now)) + 1e-3 else None
+    # a hollow and a body of its shape have the same faces: the number of bodies tells them apart. The kernel's volume
+    # of one free-form part, turned, differs by as much as a small hollow, so it is asked roughly
+    alike = len(original.solids()) == len(candidate.solids()) and abs(now - was) <= 1e-2 * max(abs(was), abs(now)) + 1e-3
+    sides = _sides(candidate) if alike else []
+    moved = rigid_motion(old, new, lambda R, t: _edges_lie_on(original, sides, R, t)) if alike else None
     if moved is not None:
         return {"same_part": True, "motion": motion_words(*moved), "changes": []}
     said: List[Dict[str, Any]] = []
