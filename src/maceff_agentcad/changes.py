@@ -229,6 +229,25 @@ def _flat_place(f) -> str:
     return f"{'xyz'[i]} {_n(f['at'][i])}" if i is not None else f"{_named(f['at'])}"
 
 
+def _alike(f, g=None, word: str = "") -> Dict[str, str]:
+    """A round side's sentence in two halves, what happened and where, to tell those alike together."""
+    _, i = _way(f["axis"])
+    if i is None:
+        return {}
+    what, end = f"{_round_words(f)} along {'xyz'[i]}", f": {word}" if word else ""
+    if g is not None:
+        if abs(f["radius"] - g["radius"]) >= SAME_MM:
+            what = f"{_round_words(f)} -> {_n(2 * g['radius'] if _whole(g) else g['radius'])} along {'xyz'[i]}"
+        if _moved(f, g):
+            end = f": moved {_n(math.dist(f['foot'], g['foot']))} mm"
+    return {"alike": what, "place": _named(f["foot"], i), "end": end}
+
+
+def _moved(f, g) -> bool:
+    # a rounded edge of another radius has its axis elsewhere, and nobody moved it
+    return math.dist(f["foot"], g["foot"]) >= SAME_MM and (_whole(f) or abs(f["radius"] - g["radius"]) < SAME_MM)
+
+
 def _pair_words(f, g) -> str:
     if f["kind"] == "plane":
         _, i = _way(f["normal"])
@@ -241,9 +260,7 @@ def _pair_words(f, g) -> str:
         what += f" -> {_n(2 * g['radius'] if _whole(g) else g['radius'])}"
     shift = math.dist(f["foot"], g["foot"])
     _, i = _way(f["axis"])
-    # a rounded edge of another radius has its axis elsewhere, and nobody moved it
-    told = shift >= SAME_MM and (_whole(f) or abs(f["radius"] - g["radius"]) < SAME_MM)
-    moved = f": moved {_n(shift)} mm to {_named(_along(g['foot'], g['axis'], _dot(f['at'], f['axis'])), i)}" if told else ""
+    moved = f": moved {_n(shift)} mm to {_named(_along(g['foot'], g['axis'], _dot(f['at'], f['axis'])), i)}" if _moved(f, g) else ""
     return f"{what} {_axis_words(f)}{moved}"
 
 
@@ -269,7 +286,8 @@ def _rest_words(kind: str, faces, word: str) -> List[Dict[str, Any]]:
             continue
         for f in group:
             text = f"{_round_words(f)} {_axis_words(f)}" if kind == "cylinder" else f"{_flat_words(f)} at {_flat_place(f)}"
-            out.append({"kind": kind, "what": word, "area": f["area"], "sentence": f"{text}: {word}"})
+            out.append({"kind": kind, "what": word, "area": f["area"], "sentence": f"{text}: {word}",
+                        **(_alike(f, word=word) if kind == "cylinder" else {})})
     return out
 
 
@@ -491,7 +509,8 @@ def face_changes(original, candidate) -> Dict[str, Any]:
         gone, came = gone + _elsewhere(each, each2, same), came + _elsewhere(each2, each, same)
         pairs, gone, came = _paired(gone, came, lambda f, g: None if same(f, g) else cost(f, g))
         for f, g in pairs:
-            said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g)})
+            said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g),
+                         **(_alike(f, g) if kind == "cylinder" else {})})
         for word, rest in (("gone", gone), ("new", came)):
             said += _rest_words(kind, rest, word)
     said += _other_words(old, new)
@@ -499,12 +518,18 @@ def face_changes(original, candidate) -> Dict[str, Any]:
 
 
 def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
-    """The sentences of ``face_changes`` for a report: the first ``shown``, and how many more there are."""
+    """The sentences of ``face_changes`` for a report, round sides that changed alike as one: the first ``shown``, and
+    how many more there are."""
     if found.get("note"):
         return [found["note"]]
     if found.get("same_part"):
         return [f"the same part, {found['motion']}"] if found["motion"] else []
-    said = [c["sentence"] for c in found.get("changes", [])]
+    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    for n, c in enumerate(found.get("changes", [])):
+        groups.setdefault((c["alike"], c["end"]) if "alike" in c else n, []).append(c)
+    said = [g[0]["sentence"] if len(g) == 1 else
+            f"{len(g)} x {g[0]['alike']}{g[0]['end']}, at " + "; ".join(sorted(c["place"] for c in g)[:4])
+            + (f"; and {len(g) - 4} more" if len(g) > 4 else "") for g in groups.values()]
     return said[:shown] + ([f"and {len(said) - shown} more"] if len(said) > shown else [])
 
 
