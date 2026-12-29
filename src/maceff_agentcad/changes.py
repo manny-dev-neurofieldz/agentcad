@@ -495,7 +495,20 @@ def face_changes(original, candidate) -> Dict[str, Any]:
         for word, rest in (("gone", gone), ("new", came)):
             said += _rest_words(kind, rest, word)
     said += _other_words(old, new)
+    if not said:                                # a gap filled between two posts: every plane is still there
+        said.append({"kind": "plane", "what": "changed", "area": 0.0,
+                     "sentence": "no side moved, came or went, but some are larger, smaller or joined"})
     return {"same_part": False, "changes": said}
+
+
+def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
+    """The sentences of ``face_changes`` for a report: the first ``shown``, and how many more there are."""
+    if found.get("note"):
+        return [found["note"]]
+    if found.get("same_part"):
+        return [f"the same part, {found['motion']}"] if found["motion"] else []
+    said = [c["sentence"] for c in found.get("changes", [])]
+    return said[:shown] + ([f"and {len(said) - shown} more"] if len(said) > shown else [])
 
 
 #: The measures set beside each other, with the unit each is told in.

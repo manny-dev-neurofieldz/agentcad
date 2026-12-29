@@ -285,3 +285,16 @@ def test_a_post_on_a_trimmed_surface_is_a_cylinder_all_the_same(tmp_path):
     assert all(c["radius"] for c in probe.inventory(part)["cylinders"])
     said = []
     assert len(census._cylinders(part, said)) == 8 and not said
+
+
+def test_a_gap_filled_between_two_posts_is_a_change():
+    """Found by Bez: every plane of the one part is in the other too, and nothing was said."""
+    from build123d import Box, Pos
+
+    def cubes(*places):
+        first, *rest = [Pos(*p) * Box(1, 1, 1) for p in places]
+        return first + rest
+    posts = [(0, 0, 0), (0, 1, 0), (2, 0, 0), (2, 0, 1)]
+    apart, filled = cubes(*posts), cubes(*posts, (1, 0, 0))
+    for one, other in ((apart, filled), (filled, apart)):
+        assert said(one, other) == ["no side moved, came or went, but some are larger, smaller or joined"]

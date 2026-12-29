@@ -44,6 +44,8 @@ NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its recor
               "written again), so where the mesh sits is not known")
 
 SESSION_STATE_FILE = "session.json"
+#: An iteration's exact shape, beside its images: what the next one is compared with.
+SHAPE_FILE = "shape.brep"
 #: Session record schema. 1: iterations carried paths and notes only.
 #: 2: each iteration also keeps the measured metadata it was rendered with,
 #: the defines in force, a hash of its source, and the feature-effect report
@@ -307,12 +309,18 @@ class DesignSession:
         src_path.write_text(source_code, encoding="utf-8")
         carried.write(modules, src_path)
         render_dir.mkdir(exist_ok=True)
-        render_result = self.engine.render(
-            src_path, render_dir,
-            views=self.views,
-            image_size=self.config.output.image_size,
-            defines=effective or None,
-        )
+        previous = self.compared_with(n)
+        self.engine.kept_shapes = (render_dir / SHAPE_FILE,
+                                   self._work_dir / f"v{previous.number}" / SHAPE_FILE if previous else None)
+        try:
+            render_result = self.engine.render(
+                src_path, render_dir,
+                views=self.views,
+                image_size=self.config.output.image_size,
+                defines=effective or None,
+            )
+        finally:
+            self.engine.kept_shapes = None
 
         if not render_result.success:
             note = (sibling_import_note(render_result.errors, origin)
@@ -337,7 +345,8 @@ class DesignSession:
             # measured, then refused by the render: without this the record reads as a sound iteration
             metadata["render_error"] = "; ".join(render_result.errors) or "the render failed"
 
-        previous = self.compared_with(n)
+        if "face_changes" in metadata:
+            metadata["face_changes"]["since"] = previous.number
         digest = source_hash(source_code, modules)
         report = feature_effect(
             previous.metadata if previous else None, metadata,
