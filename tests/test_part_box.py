@@ -58,7 +58,8 @@ def test_a_ball_cut_askew_is_as_large_as_can_be_calculated(turn):
 def test_a_whole_ellipsoid_keeps_the_kernels_box():
     import build123d as b
     from maceff_agentcad.extent import part_box
-    for half, turn in (((40, 3, 9), (20, 35, 50)), ((30, 1, 4), (60, 10, 5)), ((25, 12, 2), (5, 70, 33)), ((1, 40, 17), (45, 45, 45))):
+    for half, turn in (((40, 3, 9), (20, 35, 50)), ((30, 1, 4), (60, 10, 5)), ((25, 12, 2), (5, 70, 33)), ((1, 40, 17), (45, 45, 45)),
+                       ((11.99, 28.79, 2.3), (40, 25, 10)), *(((45, 40, 1.5), (7 * k, 11 * k, 5 * k)) for k in range(1, 13))):
         assert not part_box(b.Rot(*turn) * b.scale(b.Sphere(1), by=half))[2], (half, turn)
 
 

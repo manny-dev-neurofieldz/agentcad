@@ -16,7 +16,7 @@ EXACT = ("PLANE", "CYLINDER", "CONE")
 CHORD, SLACK = 2e-4, 1.5e-3
 #: How far (radians) the mesh turns from one edge to the next: a quick look, a closer one where that leaves
 #: a doubt, and the closest, slow on a long spring, only where a side seems a little too long. A round of the
-#: part's own size falls short by up to 0.0021 of the diagonal in the second.
+#: part's own size falls short by up to 0.0021 of the diagonal in the second, a flat lens by up to 0.0047.
 TURNS = (0.3, 0.15, 0.05)
 
 
@@ -45,7 +45,7 @@ def _beside(shape, low: List[float], high: List[float]) -> Tuple[List[float], Li
             if not -1e-6 * diag <= high[i] - max(along) <= SLACK * diag:
                 hi[i] = max(along)
         # a point past the box is proof, and a long gap no mesh error: only a short gap needs the closest look
-        if (lo, hi) == (low, high) or (turn == TURNS[1] and not any(SLACK * diag < g <= 3 * SLACK * diag for g in gaps)):
+        if (lo, hi) == (low, high) or (turn == TURNS[1] and not any(SLACK * diag < g <= 9 * SLACK * diag for g in gaps)):
             break
     return lo, hi
 
