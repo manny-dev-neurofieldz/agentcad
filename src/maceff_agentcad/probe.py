@@ -25,6 +25,8 @@ mesh's own triangles and say so: section loops of an STL (``mesh_section_plane``
 the tessellation's section) and ``maceff_agentcad.rays`` (lines through a mesh).
 """
 
+import contextlib
+import functools
 import json
 import math
 import re
@@ -37,6 +39,25 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 def _b3d():
     from maceff_agentcad.engines.build123d_worker import _bootstrap
     return _bootstrap()
+
+
+@contextlib.contextmanager
+def naming_the_line(path: str):
+    """A program's own failure as one sentence with the file and the line it came from, not a traceback through
+    the kernel; what was not raised in the program passes unchanged."""
+    from maceff_agentcad.engines.build123d_worker import _last_line
+    from maceff_agentcad.engines.subprocess_worker import place_in_source
+    from maceff_agentcad.textfile import FileError
+
+    try:
+        yield
+    except FileError:
+        raise
+    except Exception as e:
+        place = place_in_source(e, path)
+        if not place:
+            raise
+        raise FileError(f"{_last_line(e)}{place}") from e
 
 
 def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
@@ -59,7 +80,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     if source.suffix.lower() == ".py":
         warnings: List[str] = []
         path = str(source.absolute())
-        with in_source_folder(path):                      # build() runs there too, as in the worker
+        with in_source_folder(path), naming_the_line(path):        # build() runs there too, as in the worker
             namespace = _execute(path)
             if defines and not callable(namespace.get("build")):
                 raise FileError(f"-D {', '.join(sorted(defines))} can't change {source.name}: it defines no build(**params)")
@@ -633,60 +654,160 @@ def write_json(data: Dict[str, Any], path: Path) -> Path:
 
 # --- a fillet on the live part ------------------------------------------------
 
-class _Captured(BaseException):
-    """Raised inside the source at the call under study; a BaseException so a source's own
-    ``except Exception`` around a fillet cannot swallow it."""
+class Call:
+    """One call of fillet or chamfer as a program made it: its edges (or, on a sketch, its corners) with the live part
+    still attached, its size and other arguments, and how it ended."""
 
-    def __init__(self, op: str, objects, size, kwargs):
-        super().__init__(op)
-        self.op, self.objects, self.size, self.kwargs = op, list(objects), size, dict(kwargs)
+    def __init__(self, op: str, objects, size, extra, target=None, line: Optional[int] = None):
+        self.op, self.objects, self.size, self.extra = op, list(objects), size, dict(extra)
+        self.target, self.line = target, line             # target: the shape whose own method was called
+        self.made, self.error = None, None
+
+    def failure(self) -> Optional[str]:
+        """Why the call built nothing usable, or None."""
+        if self.error is None and self.made is not None and not self.made.is_valid:
+            return "built, but not a valid shape"
+        return self.error
+
+    def attempt(self, objects, size: float) -> str:
+        """"ok", or what the kernel says, for the same call on ``objects`` at another size."""
+        extra = dict(self.extra)
+        if isinstance(extra.get("length2"), (int, float)) and self.size:          # the other leg keeps its proportion
+            extra["length2"] *= size / self.size
+        try:
+            if self.target is None:
+                made = getattr(_b3d(), self.op)(objects, size, **extra)
+            elif self.op == "fillet":
+                made = self.target.fillet(size, objects)
+            else:
+                made = self.target.chamfer(size, extra.pop("length2", None), objects, **extra)
+            return "ok" if made.is_valid else "built, but not a valid shape"
+        except Exception as e:  # noqa: BLE001 - the error's name is the finding
+            return _said(e)
 
 
-def capture_call(source: Path, at: str = "fillet", index: int = 0, defines: Optional[Dict[str, str]] = None) -> _Captured:
-    """Run ``source`` until its ``index``-th call of ``at`` (``fillet`` or ``chamfer``) and return that
-    call's edge selection and size, with the live part still attached to the edges.
+def _said(e: BaseException) -> str:
+    return f"{type(e).__name__}: {(str(e).splitlines() or [''])[0][:120]}"
 
-    The source is never modified: build123d's ``fillet``/``chamfer`` are replaced for the run so
-    the program's own ``from build123d import fillet`` binds the wrapper, and restored after.
-    Later cuts remove the edges a fillet selects, which is why the probe stops here instead of
-    inspecting the finished part.
+
+def _kept(objects):
+    return list(objects) if hasattr(objects, "__next__") else objects
+
+
+def _bound(names, args, kwargs) -> Dict[str, Any]:
+    return {**dict(zip(names, args)), **kwargs}
+
+
+def record_calls(source: Path, defines: Optional[Dict[str, str]] = None) -> Tuple[List[Call], Optional[Exception], bool]:
+    """Run ``source`` and return its calls of fillet and chamfer in order, the exception that ended the program, if
+    one did, and whether that was in its module code, before ``defines`` were used. The calls made by ``build(**defines)`` are the ones that count; module code often calls ``build()`` too,
+    at its defaults. Where the module code itself fails, its calls are returned.
+
+    The source is never modified: build123d's ``fillet`` and ``chamfer`` are replaced for the run, so the program's own
+    ``from build123d import fillet`` binds the recorder, and so are the methods of the same names on its solids; all
+    are restored after. The calls are looked at where they were made, since later cuts remove the edges they selected.
     """
     import build123d as b3d_mod
+    from build123d.build_common import flatten_sequence
+    from build123d.topology.three_d import Mixin3D
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
+    from maceff_agentcad.textfile import FileError
 
-    op = at.strip().rstrip("(")
-    if op not in ("fillet", "chamfer"):
-        raise ValueError(f"--at must be fillet or chamfer, not {at!r}")
-    originals = {name: getattr(b3d_mod, name) for name in ("fillet", "chamfer")}
-    seen = {"n": 0}
+    path = str(Path(source).resolve())
+    folder = str(Path(path).parent)
+    calls: List[Call] = []
+    state = {"on": True, "inside": False, "module": True}
 
-    def wrap(name):
-        real = originals[name]
+    def line() -> Optional[int]:
+        frame = sys._getframe(2)
+        while frame is not None:
+            if frame.f_code.co_filename == path or str(Path(frame.f_code.co_filename).parent) == folder:
+                return frame.f_lineno
+            frame = frame.f_back
+        return None
 
-        def wrapper(objects, *args, **kwargs):
-            if name == op:
-                k = seen["n"]
-                seen["n"] += 1
-                if k == index:
-                    size = args[0] if args else kwargs.get("radius", kwargs.get("length"))
-                    objs = list(objects) if not hasattr(objects, "geom_type") else [objects]
-                    raise _Captured(name, objs, size, kwargs)
-            return real(objects, *args, **kwargs)
+    def recorder(real, names, method: bool):
+        op = real.__name__
+
+        @functools.wraps(real)
+        def wrapper(*args, **kwargs):
+            if not state["on"] or state["inside"]:         # the function calls the method: one call, not two
+                return real(*args, **kwargs)
+            what, args = "edge_list" if method else "objects", list(args)
+            if names.index(what) < len(args):              # an iterator can be read once: hand on what was read
+                args[names.index(what)] = kept = _kept(args[names.index(what)])
+            else:
+                kwargs[what] = kept = _kept(kwargs.get(what))
+            given = _bound(names, args, kwargs)
+            del given[what]
+            size = given.pop("radius" if op == "fillet" else "length", None)
+            objects = [] if kept is None else list(flatten_sequence(kept))
+            call = Call(op, objects, size, {k: v for k, v in given.items() if k != "self" and v is not None},
+                        target=given.get("self"), line=line())
+            calls.append(call)
+            state["inside"] = True
+            try:
+                call.made = real(*args, **kwargs)
+                return call.made
+            except Exception as e:
+                call.error = _said(e)
+                raise
+            finally:
+                state["inside"] = False
         return wrapper
 
-    for name in originals:
-        setattr(b3d_mod, name, wrap(name))
+    places = [(b3d_mod, "fillet", ("objects", "radius"), False),
+              (b3d_mod, "chamfer", ("objects", "length", "length2", "angle", "reference"), False),
+              (Mixin3D, "fillet", ("self", "radius", "edge_list"), True),
+              (Mixin3D, "chamfer", ("self", "length", "length2", "edge_list", "face"), True)]
+    originals = [(owner, name, getattr(owner, name)) for owner, name, _, _ in places]
+    for (owner, name, names, method), (_, _, real) in zip(places, originals):
+        setattr(owner, name, recorder(real, names, method))
     try:
-        path = str(Path(source).resolve())
         with in_source_folder(path):
-            namespace = _execute(path)
-            _harvest(_b3d(), namespace, dict(defines or {}), [])
-    except _Captured as cap:
-        return cap
+            try:
+                namespace = _execute(path)
+                state["module"] = False
+                if callable(namespace.get("build")):
+                    calls.clear()
+                elif defines:
+                    raise FileError(f"-D {', '.join(sorted(defines))} can't change {Path(source).name}: it defines no "
+                                    f"build(**params)")
+                _harvest(_b3d(), namespace, dict(defines or {}), [])
+            except FileError:
+                raise
+            except Exception as e:  # noqa: BLE001 - the program's own failure is what is looked into
+                return calls, e, state["module"]
+        return calls, None, False
     finally:
-        for name, real in originals.items():
-            setattr(b3d_mod, name, real)
-    raise LookupError(f"{source}: no {op} call number {index} (saw {seen['n']})")
+        state["on"] = False                                # a module that stays loaded may keep the recorder
+        for owner, name, real in originals:
+            setattr(owner, name, real)
+
+
+def _chosen(calls: List[Call], source, at: Optional[str], index: Optional[int]) -> Tuple[Call, int]:
+    """The call looked into, and its number among those of its kind: the one asked for, else the first that failed,
+    else the first (a fillet before a chamfer)."""
+    op = at.strip().rstrip("(") if at else None
+    if op not in (None, "fillet", "chamfer"):
+        raise ValueError(f"--at must be fillet or chamfer, not {at!r}")
+    kind = {o: [c for c in calls if c.op == o] for o in ("fillet", "chamfer")}
+    if op is None:
+        failed = next((c for c in calls if c.failure()), None) if index is None else None
+        op = failed.op if failed else "fillet" if kind["fillet"] or not kind["chamfer"] else "chamfer"
+        if not calls:
+            raise LookupError(f"{source}: no fillet or chamfer call")
+    mine = kind[op]
+    if index is None:
+        index = next((i for i, c in enumerate(mine) if c.failure()), 0)
+    if not 0 <= index < len(mine):
+        raise LookupError(f"{source}: no {op} call number {index} (saw {len(mine)})")
+    return mine[index], index
+
+
+def capture_call(source: Path, at: str = "fillet", index: int = 0, defines: Optional[Dict[str, str]] = None) -> Call:
+    """The ``index``-th call of ``at`` (``fillet`` or ``chamfer``) that ``source`` makes."""
+    return _chosen(record_calls(source, defines)[0], source, at, index)[0]
 
 
 def _live_part(edges):
@@ -703,96 +824,170 @@ def _live_part(edges):
     return None
 
 
-def fillet_probe(source: Path, at: str = "fillet", index: int = 0, radii: Sequence[float] = (1.0, 0.6, 0.4, 0.25),
-                 short_mm: float = 0.2, defines: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """Why does this fillet fail: the selected chain on the live part, the sub-``short_mm`` edges
-    and steps touching it, the sizes the whole selection and each edge alone will take, and
-    whether the live part is watertight.
+def _corner_record(live, v) -> Dict[str, Any]:
+    """A corner of a sketch: where it is, and the two sides that meet there."""
+    sides = sorted(float(e.length) for e in live.edges()
+                   if any(abs(p - v.center()) < 1e-5 for p in (e.position_at(0), e.position_at(1))))
+    c = v.center()
+    return {"type": "corner", "length": sides[0] if sides else 0.0, "sides": sides, "midpoint": [c.X, c.Y, c.Z]}
+
+
+def _open_edges(live) -> Dict[str, Any]:
+    """Whether the live part is watertight, from a triangulation with its faces' shared points merged."""
+    try:
+        import numpy as np
+        import pyvista as pv
+    except ImportError as e:
+        return {"error": f"pyvista unavailable: {e}"}
+    verts, tris = live.tessellate(tolerance=0.05, angular_tolerance=0.2)
+    points, faces = np.array([[v.X, v.Y, v.Z] for v in verts]), np.array(tris)
+    mesh = pv.PolyData(points, np.hstack([np.full((len(faces), 1), 3), faces]).ravel()).clean(tolerance=1e-6)
+    boundary = mesh.extract_feature_edges(boundary_edges=True, feature_edges=False, manifold_edges=False, non_manifold_edges=False)
+    return {"boundary_edges": int(boundary.n_cells), "ok": int(boundary.n_cells) == 0}
+
+
+#: The parts of its own size a failing call is tried at.
+SHARES = (0.75, 0.5, 0.25, 0.1)
+
+
+def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = None,
+                 radii: Optional[Sequence[float]] = None, short_mm: float = 0.2,
+                 defines: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Why does this fillet fail: whether the call builds at the size the program asks for, the selected chain on the
+    live part, the sub-``short_mm`` edges and steps touching it, and whether the live part is watertight. For a call
+    that fails also about the largest size the whole selection takes, and what each edge takes alone (at ``radii``
+    instead when given, for any call).
     """
     b3d = _b3d()
-    cap = capture_call(source, at, index, defines)
-    op = getattr(b3d, cap.op)
-    live = _live_part(cap.objects)
-    out: Dict[str, Any] = {"source": str(source), "op": cap.op, "index": index, "size_in_source": cap.size,
-                           "n_selected": len(cap.objects), "live_part": None, "chain": [], "steps": [],
-                           "whole": {}, "each": [], "watertight": None}
+    calls, ended, early = record_calls(source, defines)
+    if ended is not None and not calls:                       # it failed before any call: that is the news
+        with naming_the_line(str(Path(source).resolve())):
+            raise ended
+    cap, index = _chosen(calls, source, at, index)
+    failed = cap.failure()
+    numbers = {id(c): sum(d.op == c.op for d in calls[:i]) for i, c in enumerate(calls)}
+    live = cap.target if cap.target is not None else _live_part(cap.objects)
+    corners = bool(cap.objects) and all(isinstance(o, b3d.Vertex) for o in cap.objects)
+    if live is None and corners:
+        live = getattr(cap.objects[0], "topo_parent", None)
+    size = float(cap.size) if isinstance(cap.size, (int, float)) else None
+    out: Dict[str, Any] = {
+        "source": str(source), "op": cap.op, "index": index, "line": cap.line, "size_in_source": cap.size,
+        "builds": failed is None, "error": failed,
+        "calls": [{"op": c.op, "index": numbers[id(c)], "line": c.line, "size": c.size, "error": c.failure()} for c in calls],
+        "n_selected": len(cap.objects), "live_part": None, "chain": [], "steps": [], "whole": {}, "largest": None,
+        "each": [], "watertight": None, "note": None}
+    if early and defines:
+        out["note"] = f"the module code fails before -D {', '.join(sorted(defines))} is used: this is the program at its defaults"
     if live is None:
-        out["error"] = "the selected edges carry no parent shape; select from part.edges() or part.faces()[i].edges()"
+        out["no_part"] = "the selected edges carry no parent shape; select from part.edges() or part.faces()[i].edges()"
         return out
-    out["live_part"] = {"volume": float(live.volume), "solids": len(live.solids()), "faces": len(live.faces()),
-                        "edges": len(live.edges()), "is_valid": bool(live.is_valid)}
+    solid = bool(live.solids())
+    out["live_part"] = {"volume": float(live.volume) if solid else None, "area": float(live.area), "solids": len(live.solids()),
+                        "faces": len(live.faces()), "edges": len(live.edges()), "is_valid": bool(live.is_valid)}
 
     def vkey(v):
         return (round(v.X, 4), round(v.Y, 4), round(v.Z, 4))
 
-    sel_keys = set()
-    for i, e in enumerate(cap.objects):
-        rec = _edge_record(b3d, e)
-        m = e.position_at(0.5)
-        rec.update({"i": i, "midpoint": [m.X, m.Y, m.Z], "short": float(e.length) < short_mm})
-        out["chain"].append(rec)
-        sel_keys.add((vkey(e.position_at(0.5)), round(float(e.length), 4)))
-    sel_verts = {vkey(v) for e in cap.objects for v in (e.position_at(0), e.position_at(1))}
-    for e in live.edges():
-        key = (vkey(e.position_at(0.5)), round(float(e.length), 4))
-        if key in sel_keys or float(e.length) >= short_mm:
-            continue
-        ends = {vkey(e.position_at(0)), vkey(e.position_at(1))}
-        if ends & sel_verts:
+    if corners:
+        for i, v in enumerate(cap.objects):
+            rec = _corner_record(live, v)
+            out["chain"].append({**rec, "i": i, "short": rec["length"] < short_mm})
+    else:
+        sel_keys = set()
+        for i, e in enumerate(cap.objects):
+            rec = _edge_record(b3d, e)
             m = e.position_at(0.5)
-            out["steps"].append({"type": _edge_record(b3d, e)["type"], "length": float(e.length), "midpoint": [m.X, m.Y, m.Z],
-                                 "touches": sorted(i for i, s in enumerate(cap.objects)
-                                                   if ends & {vkey(s.position_at(0)), vkey(s.position_at(1))})})
+            rec.update({"i": i, "midpoint": [m.X, m.Y, m.Z], "short": float(e.length) < short_mm})
+            out["chain"].append(rec)
+            sel_keys.add((vkey(e.position_at(0.5)), round(float(e.length), 4)))
+        sel_verts = {vkey(v) for e in cap.objects for v in (e.position_at(0), e.position_at(1))}
+        for e in live.edges():
+            key = (vkey(e.position_at(0.5)), round(float(e.length), 4))
+            if key in sel_keys or float(e.length) >= short_mm:
+                continue
+            ends = {vkey(e.position_at(0)), vkey(e.position_at(1))}
+            if ends & sel_verts:
+                m = e.position_at(0.5)
+                out["steps"].append({"type": _edge_record(b3d, e)["type"], "length": float(e.length), "midpoint": [m.X, m.Y, m.Z],
+                                     "touches": sorted(i for i, s in enumerate(cap.objects)
+                                                       if ends & {vkey(s.position_at(0)), vkey(s.position_at(1))})})
 
-    def attempt(edges, size):
-        try:
-            r = op(edges, size)
-            return "ok" if r.is_valid else "built but not valid"
-        except Exception as e:  # noqa: BLE001 - the error's name is the finding
-            return f"{type(e).__name__}: {str(e).splitlines()[0][:120]}"
-
-    for r in radii:
-        out["whole"][str(r)] = attempt(cap.objects, r)
-    for i, e in enumerate(cap.objects):
-        row = {"i": i, "takes": None, "results": {}}
-        for r in sorted(radii, reverse=True):
-            res = attempt([e], r)
-            row["results"][str(r)] = res
-            if res == "ok" and row["takes"] is None:
-                row["takes"] = r
-        out["each"].append(row)
-
-    try:
-        import numpy as np
-        import pyvista as pv
-        verts, tris = live.tessellate(tolerance=0.05, angular_tolerance=0.2)
-        V = np.array([[v.X, v.Y, v.Z] for v in verts]); F = np.array(tris)
-        mesh = pv.PolyData(V, np.hstack([np.full((len(F), 1), 3), F]).ravel()).clean(tolerance=1e-6)   # faces tessellate apart; merge their shared vertices
-        boundary = mesh.extract_feature_edges(boundary_edges=True, feature_edges=False, manifold_edges=False, non_manifold_edges=False)
-        out["watertight"] = {"boundary_edges": int(boundary.n_cells), "ok": int(boundary.n_cells) == 0}
-    except ImportError as e:
-        out["watertight"] = {"error": f"pyvista unavailable: {e}"}
+    sizes = [float(r) for r in radii] if radii else []
+    own = failed is not None and size is not None and size > 0
+    if own and not radii:
+        sizes = [size * share for share in SHARES]
+    for r in sizes:
+        out["whole"][f"{r:.4g}" if not radii else str(r)] = cap.attempt(cap.objects, r)
+    if own and not radii:
+        takes = max((r for r, v in zip(sizes, out["whole"].values()) if v == "ok"), default=0.0)
+        fails = min([r for r, v in zip(sizes, out["whole"].values()) if v != "ok" and r > takes] + [size])
+        for _ in range(6 if takes else 0):                    # to within a hundredth of the gap
+            middle = (takes + fails) / 2
+            if cap.attempt(cap.objects, middle) == "ok":
+                takes = middle
+            else:
+                fails = middle
+        out["largest"] = takes or None
+    if sizes:
+        tried = sorted(set(sizes) | ({size} if own else set()), reverse=True)
+        for i, e in enumerate(cap.objects):
+            row = {"i": i, "takes": None, "results": {}}
+            for r in tried:
+                row["results"][f"{r:.4g}"] = res = cap.attempt([e], r)
+                if res == "ok":
+                    row["takes"] = r
+                    break
+            out["each"].append(row)
+    if solid:
+        out["watertight"] = _open_edges(live)
     return out
 
 
+def _mm(values) -> str:
+    """Coordinates without the kernel's noise (-1e-15 is not a place)."""
+    return ", ".join(f"{round(v, 3) + 0.0:.3f}" for v in values)
+
+
 def render_fillet_probe(res: Dict[str, Any]) -> List[str]:
-    lines = [f"{res['op']} call {res['index']} in {res['source']}: {res['n_selected']} edge(s) selected, size {res['size_in_source']}"]
-    if res.get("error"):
-        return lines + [f"  {res['error']}"]
+    size = res["size_in_source"]
+    what = "corner" if res["chain"] and res["chain"][0]["type"] == "corner" else "edge"
+    lines = [f"{res['op']} call {res['index']} in {res['source']}: {res['n_selected']} {what}(s) selected, size {size}"
+             + (f", line {res['line']}" if res["line"] else "")
+             + (": builds" if res["builds"] else f": FAILS ({res['error']})")]
+    if res["note"]:
+        lines.append(f"  {res['note']}")
+    if len(res["calls"]) > 1:
+        told = [f"{c['op']} {c['index']}" + (f" (line {c['line']})" if c["line"] else "") + (" FAILS" if c["error"] else " builds")
+                for c in res["calls"]]
+        lines.append(f"  the program's calls: {', '.join(told[:8])}" + (f" and {len(told) - 8} more" if len(told) > 8 else ""))
+    if res.get("no_part"):
+        return lines + [f"  {res['no_part']}"]
     lp = res["live_part"]
-    lines.append(f"  live part: volume {lp['volume']:.4g}, {lp['solids']} solid(s), {lp['faces']} faces, {lp['edges']} edges, valid {lp['is_valid']}")
+    lines.append((f"  live part: volume {lp['volume']:.4g}, {lp['solids']} solid(s), " if lp["solids"] else
+                  f"  live sketch: area {lp['area']:.4g}, ") + f"{lp['faces']} faces, {lp['edges']} edges, valid {lp['is_valid']}")
     for e in res["chain"]:
-        m = e["midpoint"]
         flag = "  SHORT" if e["short"] else ""
-        lines.append(f"  edge {e['i']}: {e['type']} {e['length']:.3f} mm at ({m[0]:.3f}, {m[1]:.3f}, {m[2]:.3f}){flag}")
+        if what == "corner":
+            lines.append(f"  corner {e['i']}: at ({_mm(e['midpoint'])}), between sides of "
+                         f"{' and '.join(f'{s:.3f}' for s in e['sides'])} mm{flag}")
+        else:
+            lines.append(f"  edge {e['i']}: {e['type']} {e['length']:.3f} mm at ({_mm(e['midpoint'])}){flag}")
     for s in res["steps"]:
-        m = s["midpoint"]
-        lines.append(f"  STEP {s['length']:.3f} mm ({s['type']}) at ({m[0]:.3f}, {m[1]:.3f}, {m[2]:.3f}) touching edge(s) {s['touches']}")
+        lines.append(f"  STEP {s['length']:.3f} mm ({s['type']}) at ({_mm(s['midpoint'])}) touching edge(s) {s['touches']}")
     for r, v in res["whole"].items():
         lines.append(f"  whole selection at {r}: {v}")
-    for row in res["each"]:
-        takes = f"takes {row['takes']}" if row["takes"] is not None else "takes none of " + ", ".join(row["results"])
-        lines.append(f"  edge {row['i']} alone: {takes}")
+    if res["largest"]:
+        lines.append(f"  whole selection takes up to about {res['largest']:.3g}, of the {size:g} asked for")
+    alone = [row["takes"] for row in res["each"]]
+    if not res["builds"] and len(alone) > 1 and all(t is not None and t >= size for t in alone):
+        lines.append(f"  each {what} takes {size:g} alone: together they run into each other")
+    elif len(alone) > 1 and alone[0] is not None and len(set(alone)) == 1:
+        lines.append(f"  each {what} alone takes {alone[0]:.4g}")
+    else:
+        for row in res["each"]:
+            takes = f"takes {row['takes']:.4g}" if row["takes"] is not None else "takes none of " + ", ".join(row["results"])
+            lines.append(f"  {what} {row['i']} alone: {takes}")
     w = res.get("watertight")
     if w:
         lines.append(f"  watertight: {'yes' if w.get('ok') else 'NO'}" + (f" ({w['boundary_edges']} boundary edges)" if "boundary_edges" in w else f" ({w.get('error')})"))
@@ -814,6 +1009,8 @@ def draft_analysis(shape, pull: Sequence[float] = (0.0, 0.0, 1.0), samples: int 
     folding it into a number.
     """
     b3d = _b3d()
+    if len(pull) != 3 or not all(math.isfinite(v) for v in pull) or not any(pull):
+        raise ValueError(f"the pull direction is three numbers x,y,z that are not all 0, not {tuple(pull)}")
     d = b3d.Vector(*pull).normalized()
     limit = math.cos(math.radians(perpendicular_deg))
     faces: List[Dict[str, Any]] = []
@@ -852,18 +1049,30 @@ def draft_failures(res: Dict[str, Any], min_draft_deg: float) -> List[Dict[str, 
     return [r for r in res["faces"] if r["class"] == "side" and r["min_deg"] < min_draft_deg - 1e-9]
 
 
+def _draft_line(r: Dict[str, Any], kind: str) -> str:
+    lo, hi = (round(r[k], 3) + 0.0 for k in ("min_deg", "max_deg"))            # + 0.0: no "-0.000"
+    return f"  face {r['index']} {r['type']} at ({_mm(r['center'])}): {lo:+.3f} .. {hi:+.3f} deg  {kind}"
+
+
 def render_draft(res: Dict[str, Any], min_draft_deg: Optional[float] = None, show: int = 12) -> List[str]:
+    """What the draft says about leaving the mold. Without a minimum the faces that lock are named all the same: an
+    angle in a range is easily read past."""
     s = res["summary"]
-    rng = "n/a" if s["min_deg"] is None else f"{s['min_deg']:+.3f} .. {s['max_deg']:+.3f} deg"
-    lines = [f"pull {tuple(round(v, 4) for v in res['pull'])}: {s['side_faces']} side face(s), draft {rng}; "
+    rng = "n/a" if s["min_deg"] is None else f"{round(s['min_deg'], 3) + 0.0:+.3f} .. {round(s['max_deg'], 3) + 0.0:+.3f} deg"
+    lines = [f"pull {tuple(round(v, 4) + 0.0 for v in res['pull'])}: {s['side_faces']} side face(s), draft {rng}; "
              f"{s['perpendicular_faces']} perpendicular to the pull (not judged)"
              + (f"; {s['unmeasured_faces']} unmeasured" if s["unmeasured_faces"] else "")]
-    if min_draft_deg is not None:
-        bad = draft_failures(res, min_draft_deg)
-        lines.append(f"minimum draft {min_draft_deg:g} deg: " + ("PASS" if not bad else f"{len(bad)} face(s) below it"))
-        for r in sorted(bad, key=lambda r: r["min_deg"])[:show]:
-            c = r["center"]
-            kind = "UNDERCUT" if r["min_deg"] < -1e-9 else ("no draft" if abs(r["max_deg"]) < 1e-6 else "too little")
-            lines.append(f"  face {r['index']} {r['type']} at ({c[0]:.3g}, {c[1]:.3g}, {c[2]:.3g}): "
-                         f"{r['min_deg']:+.3f} .. {r['max_deg']:+.3f} deg  {kind}")
-    return lines
+    sides = [r for r in res["faces"] if r["class"] == "side"]
+    kind = lambda r: "UNDERCUT" if r["min_deg"] < -1e-6 else ("no draft" if r["max_deg"] < 1e-6 else "too little")
+    if min_draft_deg is None:
+        locks = sorted((r for r in sides if kind(r) == "UNDERCUT"), key=lambda r: r["min_deg"])
+        drags = sum(1 for r in sides if kind(r) == "no draft")
+        if locks:
+            lines.append(f"undercut, it locks along this pull: {len(locks)} face(s)" + (", the worst 3:" if len(locks) > 3 else ""))
+            lines += [_draft_line(r, "UNDERCUT") for r in locks[:3]]
+        if drags:
+            lines.append(f"no draft, it drags: {drags} face(s) (--min-draft DEG lists them)")
+        return lines
+    bad = draft_failures(res, min_draft_deg)
+    lines.append(f"minimum draft {min_draft_deg:g} deg: " + ("PASS" if not bad else f"{len(bad)} face(s) below it"))
+    return lines + [_draft_line(r, kind(r)) for r in sorted(bad, key=lambda r: r["min_deg"])[:show]]

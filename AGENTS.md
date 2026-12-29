@@ -58,7 +58,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad printers`: The printers QC knows: process, build volume, nozzle, defaults
 - `maceff_agentcad probe datums`: A part's posing facts: bores and bosses by axis and radius, windows, the box
 - `maceff_agentcad probe draft`: Draft per face against a pull direction: release, drag, undercut; faces along the pull reported, not judged
-- `maceff_agentcad probe fillet`: Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes
+- `maceff_agentcad probe fillet`: Why a fillet or chamfer fails: the call that failed, its edges on the LIVE part, steps under 0.2 mm, the largest size that builds
 - `maceff_agentcad probe flex`: Strain, stops and pins of a flat compliant part: linear plane stress on a pixel grid, unilateral gaps, rigid pins on a path; 'not settled' when the model cannot say
 - `maceff_agentcad probe inventory`: bbox, volume, census, holes (through or blind, steps), cylinder axes, loops on planes
 - `maceff_agentcad probe knobs`: Which parameters of a program matter: base, plus and minus a delta per knob; flags saturated and dead knobs
@@ -701,7 +701,7 @@ Commands: `maceff_agentcad printers`
 Commands: `maceff_agentcad probe fillet`, `maceff_agentcad probe draft`
 
 **1 Why a Fillet Fails**
-- How is a program stopped at one fillet or chamfer call?
+- Which fillet or chamfer call of a program is looked into?
 - What does the probe report about the selected edges and the part they belong to?
 
 **1.1 Acting on the Result**

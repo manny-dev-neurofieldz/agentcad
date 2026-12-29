@@ -151,6 +151,89 @@ def test_probe_fillet_captures_the_call_by_index_and_leaves_build123d_intact(tmp
     with pytest.raises(LookupError):
         probe.capture_call(p, "fillet", 2)
     assert build123d.fillet is real                                 # restored after every run
+    assert build123d.Solid.fillet.__qualname__.startswith("Mixin3D") and not hasattr(build123d.Solid.fillet, "__wrapped__")
+
+
+# A block with 3 mm corners: a chamfer on its top can't be larger than the corners' radius
+ROUNDED = ("from build123d import *\n\n"
+           "def build(r=3.0, c=11.0):\n"
+           "    part = Box(30, 20, 10)\n"
+           "    part = fillet(part.edges().filter_by(Axis.Z), r)\n"
+           "    return chamfer(part.faces().sort_by(Axis.Z)[-1].edges(), c)\n")
+
+
+def _fillet(capsys, tmp_path, text, *flags):
+    from tests.gcode_fixtures import run_cli
+    p = tmp_path / "part.py"
+    p.write_text(text)
+    rc, out, err = run_cli(capsys, "probe", "fillet", p, *flags)
+    assert "Traceback" not in err
+    return rc, out, err
+
+
+def test_probe_fillet_goes_to_the_call_that_fails_and_finds_what_it_would_take(tmp_path, capsys):
+    """It looked into the first fillet and said "ok" at 1 mm, while the program asked its chamfer for 11."""
+    rc, out, err = _fillet(capsys, tmp_path, ROUNDED)
+    assert rc == 0 and "chamfer call 0" in out and "8 edge(s) selected, size 11.0, line 6: FAILS" in out, out + err
+    assert "fillet 0 (line 5) builds, chamfer 0 (line 6) FAILS" in out
+    from maceff_agentcad import probe
+    res = probe.fillet_probe(tmp_path / "part.py")
+    assert 2.7 < res["largest"] <= 3.0 and not res["builds"]
+    res = probe.fillet_probe(tmp_path / "part.py", defines={"c": "2"})
+    assert res["builds"] and (res["op"], res["index"], res["size_in_source"]) == ("fillet", 0, 3.0) and res["whole"] == {}
+
+
+def test_probe_fillet_uses_the_overrides_when_the_module_code_calls_build_itself(tmp_path, capsys):
+    text = ROUNDED.replace("c=11.0", "c=1.0") + "\nresult = build()\n"
+    rc, out, err = _fillet(capsys, tmp_path, text, "--at", "fillet", "-D", "r=2")
+    assert rc == 0 and "size 2.0, line 5: builds" in out, out + err
+    rc, out, err = _fillet(capsys, tmp_path, ROUNDED + "\nresult = build()\n", "-D", "c=1")        # it fails before that
+    assert rc == 0 and "size 11.0, line 6: FAILS" in out and "before -D c is used" in out, out + err
+
+
+def test_probe_fillet_says_when_the_edges_only_run_into_each_other(tmp_path, capsys):
+    text = ("from build123d import *\nwith BuildPart() as p:\n    Box(20, 20, 5)\n    try:\n"
+            "        fillet(p.edges().filter_by(Axis.X), 4)\n    except Exception:\n        pass\nresult = p.part\n")
+    rc, out, err = _fillet(capsys, tmp_path, text)                      # swallowed by the program, found all the same
+    assert rc == 0 and "size 4, line 5: FAILS" in out and "each edge takes 4 alone: together they run into each other" in out
+    assert "takes up to about 2.4" in out or "takes up to about 2.5" in out, out
+
+
+def test_probe_fillet_sees_a_solids_own_method_and_an_iterator_of_edges(tmp_path, capsys):
+    text = ("from build123d import *\ndef build(r=6.0):\n    b = Box(20, 10, 8)\n"
+            "    b = b.fillet(1.0, (e for e in b.edges().filter_by(Axis.Z)))\n"
+            "    return b.fillet(radius=r, edge_list=b.edges().group_by(Axis.Z)[-1])\n")
+    rc, out, err = _fillet(capsys, tmp_path, text)
+    assert rc == 0 and "fillet call 1" in out and "8 edge(s) selected, size 6.0, line 5: FAILS" in out, out + err
+    rc, out, err = _fillet(capsys, tmp_path, text, "-D", "r=1", "--index", "0")
+    assert rc == 0 and "4 edge(s) selected, size 1.0, line 4: builds" in out, out + err
+
+
+def test_probe_fillet_reads_the_corners_of_a_sketch(tmp_path, capsys):
+    text = ("from build123d import *\nwith BuildPart() as p:\n    with BuildSketch() as s:\n        Rectangle(20, 6)\n"
+            "        fillet(s.vertices(), 4)\n    extrude(amount=5)\nresult = p.part\n")
+    rc, out, err = _fillet(capsys, tmp_path, text)
+    assert rc == 0 and "4 corner(s) selected, size 4, line 5: FAILS" in out, out + err
+    assert "live sketch: area 120, 1 faces, 4 edges" in out and "between sides of 6.000 and 20.000 mm" in out
+    assert "takes up to about 3, of the 4 asked for" in out and "each corner takes 4 alone" in out
+
+
+@pytest.mark.parametrize("flags,said", [((), "part.py line 3: b = Box(10, 10, 0))"), (("--at", "rounding"), "--at must be"),
+                                        (("--radii", "1,x"), "--radii '1,x': 'x' is not a number"),
+                                        (("--radii", "0"), "a size is more than 0")])
+def test_probe_fillet_says_in_one_line_what_it_cannot_do(tmp_path, capsys, flags, said):
+    rc, out, err = _fillet(capsys, tmp_path, "from build123d import *\ndef build(r=1.0):\n    b = Box(10, 10, 0)\n"
+                                             "    return fillet(b.edges(), r)\n", *flags)
+    assert rc in (1, 2) and out == "" and err.count("\n") == 1 and said in err, out + err
+
+
+@pytest.mark.parametrize("words", [("compare", "{}", "{}"), ("probe", "inventory", "{}"), ("probe", "datums", "{}")])
+def test_a_program_that_fails_is_named_by_its_line_wherever_it_is_read(tmp_path, capsys, words):
+    from tests.gcode_fixtures import run_cli
+    p = tmp_path / "part.py"
+    p.write_text(ROUNDED)
+    rc, out, err = run_cli(capsys, *(w.format(p) for w in words))
+    assert rc and "Traceback" not in err and "part.py line 6: return chamfer(" in err, out + err
 
 
 def test_probe_fillet_on_a_program_with_fewer_calls_is_refused_with_the_count_not_a_traceback(tmp_path, capsys):
@@ -203,9 +286,21 @@ def test_probe_draft_flags_an_undercut_and_does_not_judge_faces_along_the_pull(t
     bad = probe.draft_failures(res, 1.0)
     assert all(r in bad for r in walls)
     assert any("UNDERCUT" in line for line in probe.render_draft(res, 1.0))
+    told = probe.render_draft(res)                              # without a minimum the range alone was easily read past
+    assert "undercut, it locks along this pull: 4 face(s), the worst 3:" in told and sum("UNDERCUT" in x for x in told) == 3
+    assert "no draft, it drags: 4 face(s) (--min-draft DEG lists them)" in told
     # the pocket floor and the block's top and bottom are perpendicular to the pull: counted, never given a draft
     perp = [r for r in res["faces"] if r["class"] == "perpendicular"]
     assert len(perp) == 3 and all("min_deg" not in r for r in perp)
+
+
+@pytest.mark.parametrize("pull,said", [("0,0,0", "not all 0"), ("1,0", "three numbers"), ("0,0,up", "'up' is not a number")])
+def test_probe_draft_refuses_a_pull_that_is_no_direction(tmp_path, capsys, pull, said):
+    from tests.gcode_fixtures import run_cli
+    p = tmp_path / "pocket.py"
+    p.write_text(POCKET)
+    rc, out, err = run_cli(capsys, "probe", "draft", p, "--pull", pull)
+    assert rc == 2 and out == "" and said in err and "Traceback" not in err, out + err
 
 
 @pytest.mark.parametrize("program", ["from build123d import *\nimport sys\npart = Box(5, 5, 5)\nsys.exit(0)\n",
