@@ -6,6 +6,9 @@ than a silent string, and an unknown name is rejected unless the function
 takes ``**kwargs``.
 """
 
+import os
+import runpy
+
 import pytest
 
 from maceff_agentcad.params import coerce_defines, coerce_to_type_of, parse_define_value
@@ -83,5 +86,26 @@ def test_a_program_lacks_build_only_when_nothing_can_bring_one():
     assert lacks_build("from build123d import *\nresult = Box(1, 1, 1)\n")
     for brings in ("def build(size=1):\n    pass\n", "build = lambda size=1: size\n", "from parts import build\n",
                    "from parts import make as build\n", "from parts import *\n", "try:\n    def build(a=1): pass\nexcept E: pass\n",
-                   "def build(:\n"):
+                   "def build(:\n", "globals()['build'] = lambda a=1: a\n", "exec(open('b.py').read())\n"):
         assert not lacks_build(brings), brings
+
+
+@pytest.mark.parametrize("files, place", [
+    ({"part.py": "x = 1\nresult = Box(1,1\n"}, "(part.py line 2: result = Box(1,1)"),
+    ({"part.py": "import helper_a\n", "helper_a.py": "x = (1,\n"}, "(helper_a.py line 1: x = (1,)"),
+    ({"part.py": "from sub_a import lib\nlib.make()\n", "sub_a/lib.py": "def make():\n    return 1 / 0\n"},
+     f"({os.path.join('sub_a', 'lib.py')} line 2: return 1 / 0)"),
+    # a package below the program is not the user's: the line that called it is
+    ({"part.py": "import pack_a\npack_a.go()\n", "site-packages/pack_a.py": "def go():\n    return 1 / 0\n"},
+     "(part.py line 2: pack_a.go())"),
+])
+def test_an_error_names_the_users_line_wherever_it_lies(tmp_path, monkeypatch, files, place):
+    from maceff_agentcad.engines.subprocess_worker import place_in_source
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text)
+    for folder in (tmp_path / "site-packages", tmp_path):
+        monkeypatch.syspath_prepend(str(folder))
+    with pytest.raises(Exception) as failed:
+        runpy.run_path(str(tmp_path / "part.py"))
+    assert place_in_source(failed.value, str(tmp_path / "part.py")) == " " + place
