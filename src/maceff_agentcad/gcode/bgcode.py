@@ -12,6 +12,7 @@ This module is written from that specification and the published descriptions
 of heatshrink and MeatPack; it does not translate libbgcode's code.
 """
 
+import hashlib
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -235,11 +236,20 @@ def plain_text(path: Union[str, Path]) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+#: The text of the last binary file unpacked, by what the file holds.
+_decoded: Dict[Tuple[bytes, bool], str] = {}
+
+
 def gcode_text(path: Union[str, Path], verify: bool = True) -> str:
     """G-code text from a .bgcode or a plain G-code file, gzipped or not (plain text passes through unchanged)."""
-    if is_bgcode(path):
-        return read(path, verify).gcode()
-    return plain_text(path)
+    if not is_bgcode(path):
+        return plain_text(path)
+    key = hashlib.sha256(Path(path).read_bytes()).digest(), verify
+    if key not in _decoded:                     # gcode check reads one file several times, and unpacking is the slow part
+        text = read(path, verify).gcode()
+        _decoded.clear()
+        _decoded[key] = text
+    return _decoded[key]
 
 
 # --- decompression -------------------------------------------------------------------------------------------

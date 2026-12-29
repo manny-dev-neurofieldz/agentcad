@@ -81,6 +81,15 @@ class Written(list):
         self.kept_why: Optional[str] = None          # and why, as the end of a sentence that starts with its name
 
 
+@dataclass(frozen=True)
+class Reach:
+    """How far past the parts a job's first layer reaches, mm: ``part`` round each one (a brim, a raft), ``plate``
+    beyond that round all of them (a skirt). ``why`` names the settings behind ``part``."""
+    part: float = 0.0
+    plate: float = 0.0
+    why: str = ""
+
+
 class OutputTarget(ABC):
     """An output target; subclasses set ``name`` and ``capabilities`` and implement those methods."""
 
@@ -127,6 +136,11 @@ class OutputTarget(ABC):
         printer's, so the bed the parts are centred on is the bed the target checks. A target that answers
         declares ``printer_config``."""
         return None
+
+    def reach(self, job: Job) -> Reach:
+        """What the job's settings lay on the bed beside the parts, so that stage leaves room for it; nothing for a
+        target that writes no settings. The parts need no ``places`` yet."""
+        return Reach()
 
 
 _REGISTRY: Dict[str, Type[OutputTarget]] = {}

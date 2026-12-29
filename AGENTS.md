@@ -457,6 +457,10 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 - What does a zero de-retract speed mean, and how is a ramping lift judged?
 - What is said when the file cannot be compared?
 
+**15 On the Bed**
+- What does gcode check say of a brim or a skirt that leaves the bed?
+- Which lines are left out, and when is nothing checked?
+
 ### maceff-agentcad-plugin: Plugin Export: maceff-agentcad's Know-How Written Out for an Agent Harness
 
 Commands: `maceff_agentcad plugin export`, `maceff_agentcad plugin hook`, `maceff_agentcad tool run`

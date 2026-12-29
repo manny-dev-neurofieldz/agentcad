@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from maceff_agentcad.targets.layout import COPY_GAP_MM, GAP_MM, arrange
+from maceff_agentcad.targets.layout import COPY_GAP_MM, GAP_MM, arrange, arrange_with_skirt
 
 
 def boxes(sizes, places):
@@ -37,7 +37,8 @@ def test_random_plates_neither_overlap_nor_leave_the_bed():
     for _ in range(3000):
         bed = (rng.uniform(100, 300), rng.uniform(100, 300))
         sizes = [(rng.uniform(2, 95), rng.uniform(2, 95), rng.randint(1, 9)) for _ in range(rng.randint(1, 6))]
-        places, depth = arrange(sizes, bed)
+        around = rng.choice((0.0, 0.0, 2.0, 7.0))
+        places, depth = arrange(sizes, bed, around)
         if places is None:
             refused += 1
             assert depth > bed[1]
@@ -45,10 +46,19 @@ def test_random_plates_neither_overlap_nor_leave_the_bed():
         laid += 1
         assert [len(p) for p in places] == [n for *_, n in sizes]
         found = boxes(sizes, places)
-        assert all(abs(v) <= bed[0] / 2 + 1e-6 for _, a, b, _, _ in found for v in (a, b))
-        assert all(abs(v) <= bed[1] / 2 + 1e-6 for *_, a, b in found for v in (a, b))
+        assert all(abs(v) + around <= bed[0] / 2 + 1e-6 for _, a, b, _, _ in found for v in (a, b))
+        assert all(abs(v) + around <= bed[1] / 2 + 1e-6 for *_, a, b in found for v in (a, b))
         for n, (p, a0, a1, a2, a3) in enumerate(found):
             for q, b0, b1, b2, b3 in found[n + 1:]:
-                gap = COPY_GAP_MM if p == q else GAP_MM
+                gap = max(COPY_GAP_MM if p == q else GAP_MM, 2 * around)
                 assert max(b0 - a1, a0 - b1, b2 - a3, a2 - b3) >= gap - 1e-6, (sizes, bed)
     assert laid > 500 and refused > 500
+
+
+def test_a_skirt_gets_room_where_there_is_some_and_never_costs_a_copy():
+    row = [(36, 36, 5)]
+    assert arrange_with_skirt(row, (200, 180), 0, 0)[2] is True
+    places, _, fits = arrange_with_skirt(row, (200, 180), 0, 6.6)          # five fill the row: two rows, inside the skirt
+    assert fits and len({y for _, y in places[0]}) == 2
+    assert arrange_with_skirt([(36, 36, 20)], (200, 180), 0, 6.6) == (*arrange([(36, 36, 20)], (200, 180)), False)
+    assert arrange_with_skirt([(195, 36, 1)], (200, 180), 0, 6.6)[2] is False      # one wide part

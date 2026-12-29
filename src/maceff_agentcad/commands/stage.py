@@ -304,19 +304,25 @@ def _cmd_stage(args):
             need = _support_need(stl, pose, part_qc, qc_printer)
         if need is not None:
             needs.append((part_name, need))
-    from maceff_agentcad.targets.layout import arrange
-    bed_width, bed_depth = (float(v) for v in printer.build_volume[:2])
-    places, needed = arrange([size for *_, size in placed], (bed_width, bed_depth))
-    if places is None:
-        count = sum(copies for *_, (_, _, copies) in placed)
-        return _refuse(f"{count} instance(s) of {len(placed)} part(s) take rows {needed:g} mm deep in all, deeper than "
-                       f"the {bed_depth:g} mm bed of {printer.label} ({bed_from}); nothing was staged (fewer copies, "
-                       f"another pose, or more than one plate)")
-    parts = [targets.JobPart(part_name, stl, copies=size[2], transform=T, places=where)
-             for (part_name, stl, T, size), where in zip(placed, places)]
+    parts = [targets.JobPart(part_name, stl, copies=size[2], transform=T) for part_name, stl, T, size in placed]
     native = targets.native_tables(cfg, target.name)
     _, conflicts = targets.layer_native(mapped, native)
     job = targets.Job(name, parts, intent=intent, native=native, options=options)
+    try:
+        reach = target.reach(job)                   # what the slicer lays beside the parts
+    except targets.TargetError as e:
+        return _refuse(e)
+    from maceff_agentcad.targets.layout import arrange_with_skirt
+    bed_width, bed_depth = (float(v) for v in printer.build_volume[:2])
+    places, needed, skirt_fits = arrange_with_skirt([size for *_, size in placed], (bed_width, bed_depth), reach.part, reach.plate)
+    if places is None:
+        count = sum(copies for *_, (_, _, copies) in placed)
+        return _refuse(f"{count} instance(s) of {len(placed)} part(s) take rows {needed:g} mm deep in all"
+                       f"{f', with {reach.part:g} mm round each for {reach.why}' if reach.part else ''}, deeper than "
+                       f"the {bed_depth:g} mm bed of {printer.label} ({bed_from}); nothing was staged (fewer copies, "
+                       f"another pose, or more than one plate)")
+    for part, where in zip(parts, places):
+        part.places = where
     out_dir = Path(args.output) if args.output else Path(cfg.project_dir) / "exports" / f"stage_{target.name}"
     from maceff_agentcad.targets import stamp
     names = [f"{job.name}.3mf", f"{job.name}.placement.json", f"{job.name}.stamp.json"]
@@ -363,6 +369,9 @@ def _cmd_stage(args):
     except Exception as e:                          # advisory only: the files are written, the exit status is not its to change
         print(f"warning check failed: {e}", file=sys.stderr)
         warnings = []
+    if not skirt_fits:
+        warnings.append(f"the skirt will leave the bed: it takes {reach.plate:.1f} mm round the plate, and there is less. "
+                        f"Fix: skirts = 0 in [slice.{target.name}], or fewer copies")
     for w in incomplete + warnings:
         print(f"  warning: {w}")
     status = _slice_and_read(target, written, out_dir, record or cfg.project_dir) if args.slice else 0
