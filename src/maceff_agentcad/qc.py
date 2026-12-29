@@ -398,9 +398,11 @@ def _clusters(points, link: float):
     return connected_components(graph, directed=False)[1]
 
 
-def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
+def measure_walls(mesh, limit: float, layer: float = 0.2, necks: bool = True) -> Dict[str, Any]:
     """Every place the in-layer width is under ``limit``, grouped into regions: each with its
-    narrowest width and where it is (print-pose coordinates), its height range and layer count."""
+    narrowest width and where it is (print-pose coordinates), its height range and layer count. ``necks``
+    also reads the necks that end in a point (``in_layer_necks``): not for a mesh read off a grid, where the
+    steps of the grid are corners too."""
     import numpy as np
     lo, hi = float(mesh.lo[2]), float(mesh.hi[2])
     pitch = max(layer, (hi - lo) / MAX_SECTIONS)
@@ -414,7 +416,8 @@ def measure_walls(mesh, limit: float, layer: float = 0.2) -> Dict[str, Any]:
         P, W, N = in_layer_widths(polys, spacing, corner=limit, with_normals=True)
         keep = W < limit
         thin.extend((p[0], p[1], float(z), float(w), n[0], n[1], 0.0) for p, w, n in zip(P[keep], W[keep], N[keep]))
-        thin.extend((p[0], p[1], float(z), w, n[0], n[1], 1.0) for p, w, n in zip(*in_layer_necks(polys, limit)))
+        if necks:
+            thin.extend((p[0], p[1], float(z), w, n[0], n[1], 1.0) for p, w, n in zip(*in_layer_necks(polys, limit)))
     regions = []
     if thin:
         T = np.array(thin)
@@ -1353,7 +1356,7 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
             noise = res
         wall_limits = [v for rule in rules for v in in_force[rule]]
         if wall_limits:
-            walls = measure_walls(part, max(wall_limits), layer)
+            walls = measure_walls(part, max(wall_limits), layer, necks=res is None)
             sampled["walls"] = {k: walls[k] for k in ("pitch_mm", "spacing_mm", "sections")}
             sampled["walls"]["layer_slivers"] = sum(r["kind"] == "layer_sliver" for r in walls["regions"])
             pairs += check_walls(walls, lim, qs, ann, pose, tol, rules, noise)

@@ -118,6 +118,15 @@ def test_notches_and_a_notch_against_a_side():
     assert necks([(0, 0), (20, 0), (20, 20), (12, 20), (10, 0.5), (8, 20), (0, 20)]) == pytest.approx([0.5])
 
 
+@pytest.mark.parametrize("outline", [
+    [(3.02, 2.65), (1.1, 2.86), (0.13, 1.19), (2.9, 1.29), (2.5, 0.05), (4.4, 1.02), (2.97, 1.51)],
+    [(1.15, 0.63), (0.39, 0.07), (0.18, 1.68), (0.63, 2.97), (1.3, 1.16), (2.42, 2.48), (3.88, 0.61), (2.46, 0.07)],
+    [(2.44, 3.09), (4.39, 2.98), (4.66, 2.09), (5.36, 3.61), (6.03, 1.76), (1.94, 0.54), (0.61, 1.04), (0.04, 3.22)]])
+def test_necks_between_two_points_in_outlines_drawn_at_random(outline):
+    found = necks(outline)
+    assert len(found) and found.min() < LIMIT
+
+
 def test_what_is_no_neck():
     stairs = [(0, -5), (10, -5), (10, 0.3), (9, 0.3), (9, 0.6), (8, 0.6), (8, 5), (0, 5)]         # steps as low as a layer
     gear = [(r * math.cos(a), r * math.sin(a)) for i in range(24) for r, a in
@@ -154,6 +163,19 @@ def block(x, y, z, at=(0, 0, 0)):
 def lying(r, length, z, spin=0.0):
     b = _b3d()
     return b.Pos(0, 0, z) * b.Rot(0, 0, spin) * b.Rot(0, 90, 0) * b.Cylinder(r, length)
+
+
+@needs_build123d
+def test_a_neck_in_a_plate_is_told_but_not_on_a_mesh_read_off_a_grid(tmp_path):
+    """The steps of a grid are corners too: a neck between two of them says nothing of the part."""
+    off = 2.5 + 0.15 / math.sqrt(2)                                     # 0.3 mm between the corners
+    plate = block(30, 30, 3) - block(5, 5, 9, (off, off, -3)) - block(5, 5, 9, (-off, -off, -3))
+    stl = _mesh(tmp_path, plate)
+    qs = qc.QCSettings.from_table({})
+    told, on_grid = (qc.run(None, stl, qs, printer_override="mk4", resolution_mm=res)["findings"] for res in (None, 0.2))
+    [neck] = [f for f in told if f["rule"] in ("min_feature", "min_wall")]
+    assert "0.3" in neck["sentence"]
+    assert not [f for f in on_grid if f["rule"] in ("min_feature", "min_wall")]
 
 
 @needs_build123d
