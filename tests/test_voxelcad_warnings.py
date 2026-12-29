@@ -90,7 +90,7 @@ def test_a_build_that_fails_still_reports_what_was_warned_before(tmp_path):
     source = tmp_path / "fails.py"
     source.write_text(SAYS.replace("    return Cube(size, center=True)", "    raise MemoryError('too many voxels')"))
     result = get_engine("voxelcad", settings={"voxel_size": 0.5}).export(source, tmp_path / "fails.stl")
-    assert result.errors == ["MemoryError: too many voxels"]
+    assert result.errors == ["MemoryError: too many voxels (fails.py line 6)"]
     assert result.warnings == ["the lid is a guess (line 4 of the program)"]
 
 

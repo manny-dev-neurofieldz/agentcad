@@ -147,6 +147,13 @@ def cmd_render(args):
         sys.exit(1)
 
 
+def _apart(metadata) -> str:
+    """", 6 separate solids" for a part that is not in one piece: a hole wider than its plate cuts it, and nothing
+    else of an export shows that."""
+    solids = (metadata.get("counts") or {}).get("solids")
+    return f", {solids} separate solids" if solids and solids > 1 else ""
+
+
 #: What a file's extension says it holds, for the kinds an engine may write and those a CAD tool may ask for.
 CAD_FILE_FORMATS = {".stl": "stl", ".step": "step", ".stp": "step", ".3mf": "3mf", ".off": "off", ".amf": "amf", ".svg": "svg",
                     ".obj": "obj", ".ply": "ply", ".iges": "iges", ".igs": "iges", ".brep": "brep", ".glb": "glb",
@@ -205,7 +212,8 @@ def cmd_export(args):
                 print(f"Warning: {warn}", file=sys.stderr)
             if result.success:
                 vol = result.metadata.get("volume")
-                print(f"Exported: {result.output_path} ({knob}={value}" + (f", volume {vol:.4g}" if vol else "") + ")")
+                print(f"Exported: {result.output_path} ({knob}={value}" + (f", volume {vol:.4g}" if vol else "")
+                      + _apart(result.metadata) + ")")
             else:
                 failed = True
                 for err in result.errors:
@@ -220,6 +228,7 @@ def cmd_export(args):
         facets = f", {result.facet_count} facets" if result.facet_count else ""
         if (result.metadata.get("surface") or {}).get("exact"):
             facets += ", exact faces"
+        facets += _apart(result.metadata)
         print(f"Exported: {result.output_path} ({fmt}{facets}, {result.render_time_ms:.0f}ms)")
     else:
         for err in result.errors:

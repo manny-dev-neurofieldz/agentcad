@@ -225,3 +225,20 @@ def test_export_refuses_what_it_would_not_do(monkeypatch, capsys, plain, flags, 
         _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
     assert e.value.code == 2 and said in capsys.readouterr().err
     assert [p.name for p in plain.parent.iterdir()] == ["plain.py"]
+
+
+def test_an_export_in_pieces_says_so_and_an_error_names_its_line(monkeypatch, capsys, plain):
+    monkeypatch.chdir(plain.parent)
+    (plain.parent / "dims.py").write_text("def rib(b3d, t):\n    return b3d.Cylinder(-t, 10)\n")
+    plain.write_text("import build123d as b3d\nimport dims\n\ndef build(W=40, hole=5.0, t=0.0):\n"
+                     "    p = b3d.Box(W, 20, 4) - b3d.Cylinder(hole / 2, 10)\n    q = p + dims.rib(b3d, t) if t else p\n"
+                     "    return q if W else b3d.Boxx(1)\n")
+    _run(monkeypatch, ["export", "plain.py", "-e", "build123d"])
+    assert "separate solids" not in capsys.readouterr().out
+    _run(monkeypatch, ["export", "plain.py", "-e", "build123d", "--variants", "hole=5,24"])
+    one, cut = capsys.readouterr().out.splitlines()
+    assert "separate" not in one and cut.endswith(", 2 separate solids)")          # a 24 mm hole in a plate 20 wide
+    for flags, where in ((["-D", "W=0"], "(plain.py line "), (["-D", "t=2"], "(dims.py line 2: return b3d.Cylinder(-t, 10))")):
+        with pytest.raises(SystemExit) as e:
+            _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
+        assert e.value.code == 1 and where in capsys.readouterr().err

@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -31,6 +32,23 @@ def failed(message: str) -> Dict[str, Any]:
     """An empty result record carrying one error."""
     return {"errors": [message], "warnings": [], "images": {}, "output_path": None,
             "facet_count": 0, "metadata": {}}
+
+
+def place_in_source(exc: BaseException, source: Optional[str]) -> str:
+    """Where in the user's program an exception came from, as " (part.py line 7: p = fillet(p.edges(), 3))"; "" when
+    it was not raised from there. A kernel's own words ("Standard_ConstructionError") name no operation, and a
+    program has many. The last line reached counts, in the program or in a module kept beside it."""
+    if not source:
+        return ""
+    folder = os.path.dirname(os.path.abspath(source))
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        path = os.path.abspath(frame.filename)
+        if os.path.dirname(path) == folder and os.path.isfile(path):
+            line = " ".join((frame.line or "").split())
+            line = "" if line.startswith("raise ") else line            # the message is already in the error
+            line = line if len(line) <= 100 else line[:97] + "..."
+            return f" ({os.path.basename(path)} line {frame.lineno}" + (f": {line})" if line else ")")
+    return ""
 
 
 def _ending(code: int) -> str:
