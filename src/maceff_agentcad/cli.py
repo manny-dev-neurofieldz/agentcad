@@ -1426,6 +1426,29 @@ def _deviation_detail(label, d):
             f"{point(w['bbox_max'])}; {w['n_clusters']} cluster(s) of cell {w['cell']:.4g}: {clusters}{more}")
 
 
+def _print_changes(res, shown=12):
+    """What differs between the two parts, in words: the measures, then the faces."""
+    faces = res.get("faces") or {}
+    if faces.get("same_part") and not faces["motion"]:
+        print("the same part: every face of one is a face of the other, in its place to 0.005 mm")
+        return
+    if faces.get("same_part"):
+        print(f"the same part, {faces['motion']}: every face of one is a face of the other")
+        return
+    lines = res.get("differences", []) + [c["sentence"] for c in faces.get("changes", [])]
+    if faces.get("note"):
+        lines.append(faces["note"])
+    if not lines:
+        print("changed: neither volume nor box" + (", and no flat or cylindrical side" if faces else ""))
+        return
+    print("changed, original -> candidate:")
+    for line in lines[:shown + len(res.get("differences", []))]:
+        print(f"  {line}")
+    left = len(lines) - shown - len(res.get("differences", []))
+    if left > 0:
+        print(f"  and {left} more (compare.json, with -o DIR)")
+
+
 def cmd_compare(args):
     """Loop-count gate per plane, sampled deviation both ways, overlay PNGs."""
     from maceff_agentcad import probe
@@ -1444,6 +1467,7 @@ def cmd_compare(args):
                         windows=_windows_arg(args.window) or None,
                         out_dir=Path(args.output_dir) if args.output_dir else None,
                         defines=defines, max_loops=args.max_loops)
+    _print_changes(res)
     for p in res.get("planes", []):
         mark = "ok" if p["equal"] else "DIFFERENT"
         kept = (f" ({p['kept_original']} and {p['kept_candidate']} kept)"
@@ -1461,14 +1485,6 @@ def cmd_compare(args):
             print(f"  overlay: {p['overlay']}")
     if res.get("planes_note"):
         print(f"note: {res['planes_note']}")
-    dev = res.get("deviation")
-    if dev:
-        a, b = dev["candidate_to_original"], dev["original_to_candidate"]
-        print(f"deviation candidate->original p95 {a['p95']:.4g} max {a['max']:.4g}; original->candidate p95 {b['p95']:.4g} max {b['max']:.4g}")
-        print(_deviation_detail("candidate->original", a))
-        print(_deviation_detail("original->candidate", b))
-    elif res.get("deviation_error"):
-        print(f"deviation: {res['deviation_error']}", file=sys.stderr)
     surf = res.get("deviation_surface")
     if surf:
         a, b = surf["candidate_to_original"], surf["original_to_candidate"]
@@ -1478,6 +1494,13 @@ def cmd_compare(args):
         print(_deviation_detail("point-to-triangle original->candidate", b))
     elif res.get("deviation_surface_error"):
         print(f"point-to-triangle deviation: {res['deviation_surface_error']}", file=sys.stderr)
+    dev = res.get("deviation")
+    if dev:
+        a, b = dev["candidate_to_original"], dev["original_to_candidate"]
+        print(f"nearest-vertex deviation candidate->original p95 {a['p95']:.4g} max {a['max']:.4g}; original->candidate "
+              f"p95 {b['p95']:.4g} max {b['max']:.4g} (holds the spacing of the vertices)")
+    elif res.get("deviation_error"):
+        print(f"nearest-vertex deviation: {res['deviation_error']}", file=sys.stderr)
     if args.window and not args.output_dir:
         print("note: window images are written only with -o DIR", file=sys.stderr)
     if args.output_dir:

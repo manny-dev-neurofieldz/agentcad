@@ -142,6 +142,10 @@ Commands: `maceff_agentcad compare`
 - Which sources can be compared, and with which instruments?
 - How are a program's parameters overridden?
 
+**1.1 What Changed**
+- Which changes does compare tell in words, and which does it leave to the distances?
+- What does it say of a part that was only moved, turned or mirrored?
+
 **2 The Loop-Count Gate**
 - What does the gate compare, and when does it fail?
 - What does a loop cap do to it?
