@@ -76,3 +76,12 @@ def test_openscad_parameters_cannot_be_told_when_another_file_is_included():
     from maceff_agentcad.engines.openscad import top_level_assignments
     assert top_level_assignments("include <lib.scad>\nsize = 6;\n") is None
     assert top_level_assignments("use <lib.scad>\nsize = 6;\n") is None
+
+
+def test_a_program_lacks_build_only_when_nothing_can_bring_one():
+    from maceff_agentcad.params import lacks_build
+    assert lacks_build("from build123d import *\nresult = Box(1, 1, 1)\n")
+    for brings in ("def build(size=1):\n    pass\n", "build = lambda size=1: size\n", "from parts import build\n",
+                   "from parts import make as build\n", "from parts import *\n", "try:\n    def build(a=1): pass\nexcept E: pass\n",
+                   "def build(:\n"):
+        assert not lacks_build(brings), brings

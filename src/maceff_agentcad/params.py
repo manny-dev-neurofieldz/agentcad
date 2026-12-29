@@ -96,3 +96,23 @@ def build_parameters(source_text: str):
                 return None
             return frozenset(p.arg for p in [*a.posonlyargs, *a.args, *a.kwonlyargs])
     return None
+
+
+def lacks_build(source_text: str) -> bool:
+    """Whether a program surely has no ``build()``, read without running it: nothing in it binds the name, and no
+    module but the CAD packages' own is imported whole. Overrides would then do nothing."""
+    try:
+        tree = ast.parse(source_text)
+    except SyntaxError:
+        return False                                      # the engine reports the syntax
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == "build":
+            return False
+        if isinstance(node, ast.Name) and node.id == "build" and isinstance(node.ctx, ast.Store):
+            return False
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if any((a.asname or a.name) == "build" for a in node.names):
+                return False
+            if any(a.name == "*" for a in node.names) and getattr(node, "module", None) not in ("build123d", "voxelcad", "math"):
+                return False
+    return True
