@@ -27,9 +27,11 @@ def test_a_right_box_is_left_as_the_kernel_gives_it():
     import build123d as b
     from maceff_agentcad.extent import part_box
     ball = b.scale(b.Sphere(10), by=(2, 1, 1.5)) - b.Pos(15, 0, 0) * b.Box(20, 40, 40)      # a free-form face, cut
+    # OpenCASCADE 7.9 has it right, and 8 has it 0.17 mm short of its round end
+    low, got, corrected = part_box(ball)
+    assert got == pytest.approx((25, 20, 30), abs=1e-3) and corrected == (abs(ball.bounding_box().size.X - 25) > 1e-3)
     duct = b.loft([b.Rectangle(40, 40), b.Pos(0, 0, 30) * b.Circle(12)])
-    for part, size in ((b.Box(1, 2, 3), (1, 2, 3)), (b.Rot(20, 30, 0) * b.Cylinder(5, 20), None), (ball, (25, 20, 30)),
-                       (duct, (40, 40, 30))):
+    for part, size in ((b.Box(1, 2, 3), (1, 2, 3)), (b.Rot(20, 30, 0) * b.Cylinder(5, 20), None), (duct, (40, 40, 30))):
         bb = part.bounding_box()
         low, got, corrected = part_box(part)
         assert not corrected and got == pytest.approx([bb.size.X, bb.size.Y, bb.size.Z], abs=1e-12) and low == [bb.min.X, bb.min.Y, bb.min.Z]
