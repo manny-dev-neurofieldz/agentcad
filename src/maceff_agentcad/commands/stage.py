@@ -6,8 +6,6 @@ import struct
 import sys
 from pathlib import Path
 
-GAP_MM = 10.0          # between parts of an assembly, laid out along y
-
 
 def bed_transform(points, pose, bed_centre):
     """The model-to-bed transform: the print pose, then the part centred on the bed in x and y with
@@ -284,7 +282,7 @@ def _cmd_stage(args):
     centre = printer.bed_centre()
     grid_parts = {}                                 # parts of a grid engine, left out of the support check
     needs = []                                      # what each part asks of the plate's support threshold
-    placed = []                                     # each part posed and centred on the bed, with its depth in y
+    placed = []                                     # each part posed and centred on the bed, with its size there
     for part_name, stl, part_cfg in finalized:
         part_qc = qcmod.settings(part_cfg) or qs
         try:
@@ -295,7 +293,8 @@ def _cmd_stage(args):
         if not len(V):
             return _refuse(f"{part_name}: {stl} holds no triangles; nothing was staged")
         T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
-        placed.append((part_name, stl, part_cfg, T, float(extent[1])))
+        copies = args.copies if args.copies is not None else int(part_cfg.quantity or 1)
+        placed.append((part_name, stl, T, (float(extent[0]), float(extent[1]), copies)))
         pose = part_qc.pose if part_qc.pose is not None else qs.pose
         from maceff_agentcad import stagecheck
         if part_cfg.engine in stagecheck.GRID_ENGINES:
@@ -305,19 +304,16 @@ def _cmd_stage(args):
             need = _support_need(stl, pose, part_qc, qc_printer)
         if need is not None:
             needs.append((part_name, need))
-    # the parts in a row along y, GAP_MM apart edge to edge, the whole row centred on the bed
-    row = sum(depth for *_, depth in placed) + GAP_MM * (len(placed) - 1)
-    bed_depth = float(printer.build_volume[1])
-    if row > bed_depth:
-        return _refuse(f"the row of {len(placed)} part(s) is {row:g} mm deep ({GAP_MM:g} mm apart edge to edge), "
-                       f"deeper than the {bed_depth:g} mm bed of {printer.label} ({bed_from}); nothing was staged "
-                       f"(stage the parts in smaller groups, or lay the deepest one along x)")
-    parts, y = [], -row / 2
-    for part_name, stl, part_cfg, T, depth in placed:
-        T[1][3] += y + depth / 2
-        y += depth + GAP_MM
-        copies = args.copies if args.copies is not None else int(part_cfg.quantity or 1)
-        parts.append(targets.JobPart(part_name, stl, copies=copies, transform=T))
+    from maceff_agentcad.targets.layout import arrange
+    bed_width, bed_depth = (float(v) for v in printer.build_volume[:2])
+    places, needed = arrange([size for *_, size in placed], (bed_width, bed_depth))
+    if places is None:
+        count = sum(copies for *_, (_, _, copies) in placed)
+        return _refuse(f"{count} instance(s) of {len(placed)} part(s) take rows {needed:g} mm deep in all, deeper than "
+                       f"the {bed_depth:g} mm bed of {printer.label} ({bed_from}); nothing was staged (fewer copies, "
+                       f"another pose, or more than one plate)")
+    parts = [targets.JobPart(part_name, stl, copies=size[2], transform=T, places=where)
+             for (part_name, stl, T, size), where in zip(placed, places)]
     native = targets.native_tables(cfg, target.name)
     _, conflicts = targets.layer_native(mapped, native)
     job = targets.Job(name, parts, intent=intent, native=native, options=options)

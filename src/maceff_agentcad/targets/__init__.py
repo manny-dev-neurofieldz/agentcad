@@ -46,12 +46,14 @@ class TargetError(ValueError):
 class JobPart:
     """One part of a job: its mesh, how many, and where it sits: the model-to-bed transform as a
     row-major 4x4 acting on column vectors (p_bed = T p_model), translation in the last column.
+    ``places`` is the (x, y) offset of each copy from that place; without it they go in a row from there along x.
     ``settings`` are native settings for this part alone (a target that has per-object settings
     writes them; the others ignore them)."""
     name: str
     stl: Path
     copies: int = 1
     transform: Sequence[Sequence[float]] = IDENTITY
+    places: Optional[Sequence[Tuple[float, float]]] = None
     settings: Dict[str, Any] = field(default_factory=dict)
 
 
