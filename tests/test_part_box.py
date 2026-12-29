@@ -36,6 +36,43 @@ def test_a_right_box_is_left_as_the_kernel_gives_it():
         assert size is None or got == pytest.approx(size, abs=1e-3)
 
 
+@pytest.mark.parametrize("turn", [(20, 35, 0), (50, 10, 0), (75, 40, 0), (10, 80, 0), (-35, 25, 0), (120, 30, 0)])
+def test_a_ball_cut_askew_is_as_large_as_can_be_calculated(turn):
+    """The kernel had one of 14.1 mm as 18.0 (Bez, on #158)."""
+    import math
+    import build123d as b
+    from maceff_agentcad.extent import part_box
+    r, at = 9.0, -3.0                                        # what lies below a plane 3 mm under the middle
+    place = b.Rot(*turn)
+    part = place * (b.Sphere(r) - b.Pos(0, 0, 20 + at) * b.Box(40, 40, 40))
+    n = (place * b.Pos(0, 0, 1)).position
+    low, size, _ = part_box(part)
+    for i, up in enumerate((n.X, n.Y, n.Z)):
+        # an end of the ball counts where it lies under the plane, else the rim of the cut reaches furthest there
+        rim = math.sqrt(r * r - at * at) * math.sqrt(max(0.0, 1 - up * up))
+        high = r if up * r <= at else at * up + rim
+        least = -r if -up * r <= at else at * up - rim
+        assert low[i] == pytest.approx(least, abs=0.02) and low[i] + size[i] == pytest.approx(high, abs=0.02)
+
+
+def test_a_whole_ellipsoid_keeps_the_kernels_box():
+    import build123d as b
+    from maceff_agentcad.extent import part_box
+    for half, turn in (((40, 3, 9), (20, 35, 50)), ((30, 1, 4), (60, 10, 5)), ((25, 12, 2), (5, 70, 33)), ((1, 40, 17), (45, 45, 45))):
+        assert not part_box(b.Rot(*turn) * b.scale(b.Sphere(1), by=half))[2], (half, turn)
+
+
+def test_a_face_the_kernel_cannot_mesh_leaves_the_kernels_box(monkeypatch):
+    import build123d as b
+    from maceff_agentcad.extent import part_box
+    duct = b.loft([b.Rectangle(40, 40), b.Pos(0, 0, 30) * b.Circle(12)])
+
+    def no_mesh(self, *a, **k):
+        raise AttributeError("'NoneType' object has no attribute 'NbNodes'")
+    monkeypatch.setattr(b.Compound, "tessellate", no_mesh)
+    assert part_box(duct)[1] == pytest.approx([40, 40, 30]) and not part_box(duct)[2]
+
+
 def test_measuring_leaves_no_mesh_on_the_part():
     import build123d as b
     from OCP.BRepTools import BRepTools
