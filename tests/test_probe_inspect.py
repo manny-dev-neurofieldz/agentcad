@@ -760,11 +760,11 @@ def test_a_sweep_names_what_it_cannot_run(knob_part, tmp_path):
         knobs.knob_sweep(plain, ["a=1"])
     broken = tmp_path / "broken.py"
     broken.write_text("from build123d import *\n\ndef build(a=1.0):\n    raise RuntimeError('does not build')\n")
-    with pytest.raises(RuntimeError, match="the base run does not build: RuntimeError: does not build"):
+    with pytest.raises(RuntimeError, match=r"the base run does not build: RuntimeError: does not build \(broken.py line 4\)$"):
         knobs.knob_sweep(broken, ["a=1"])
     quiet = tmp_path / "quiet.py"
     quiet.write_text("from build123d import *\n\ndef build(a=1.0):\n    raise RuntimeError()\n")
-    assert knobs._build(quiet, {})["error"] == "RuntimeError"
+    assert knobs._build(quiet, {})["error"] == "RuntimeError (quiet.py line 4)"
 
 
 def test_probe_knobs_through_the_cli(knob_part, tmp_path, capsys):

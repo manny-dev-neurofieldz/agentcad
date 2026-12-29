@@ -36,6 +36,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from maceff_agentcad.textfile import said
+
 
 def _b3d():
     from maceff_agentcad.engines.build123d_worker import _bootstrap
@@ -1192,7 +1194,7 @@ def parameter_snapshot(source: Path, defines=None) -> Dict[str, Any]:
                 params.update(coerce_defines(defines, build))
                 snap["params"] = {k: v for k, v in params.items() if isinstance(v, (bool, int, float, str)) or v is None}
         except Exception as e:  # a snapshot that cannot read the program says so; the fit still stands
-            snap["params_error"] = f"{type(e).__name__}: {e}"
+            snap["params_error"] = said(e)
     return snap
 
 
@@ -1338,7 +1340,7 @@ def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly
                       transform=transform, windows={name: m.window} if m.window else None, contact_mm=contact_mm,
                       out_dir=Path(out_dir) / name if out_dir is not None else None, frame=frame)
         except Exception as e:  # one mate that cannot be fitted never stops the others or the finalize
-            results.append({"mate": name, "pair": pair, "skipped": f"fit failed: {type(e).__name__}: {e}"})
+            results.append({"mate": name, "pair": pair, "skipped": f"fit failed: {said(e)}"})
             continue
         res["pose"].update(pose_info)
         if m.window and m.nominal_mm is not None and res.get("windows"):

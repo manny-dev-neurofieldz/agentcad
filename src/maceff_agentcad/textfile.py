@@ -7,6 +7,13 @@ class FileError(ValueError):
     """A file that was written by hand can't be read; the message names it and says what to do."""
 
 
+def said(e: BaseException) -> str:
+    """An exception for a line of a report: a FileError is a sentence already, any other needs its kind in front."""
+    if isinstance(e, FileError):
+        return str(e)
+    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
 class NotUtf8(FileError):
     """A text file is in another encoding."""
 
