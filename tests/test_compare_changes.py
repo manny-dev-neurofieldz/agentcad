@@ -1,0 +1,185 @@
+"""What compare says of a part that was changed: which hole, which side, by how much, and nothing else."""
+
+import json
+import math
+
+import numpy as np
+import pytest
+
+from maceff_agentcad import changes, cli, fit, probe
+from maceff_agentcad.engines import get_engine, list_engines
+
+pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
+                                reason="build123d backend not available")
+
+BRACKET = '''from build123d import *
+
+def build(hx=15.0, hole=4.2, thick=4.0, rib=3.0, round_=3.0, up=30.0, boss=0.0, two=True, void=False, nick=False):
+    p = Pos(0, 0, 2) * Box(60, 40, 4) + Pos(0, -20 + thick / 2, 20) * Box(60, thick, 40)
+    p += Pos(5, -16, 4) * extrude(Plane.YZ * Polygon((0, 0), (25, 0), (0, 25), align=None), rib / 2, both=True)
+    p = fillet(p.edges().filter_by(Axis.Z).group_by(Axis.Y)[-1], round_)
+    for x in (-hx, 20) if two else (-hx,):
+        p -= Pos(x, 8, 2) * Cylinder(hole / 2, 10)
+    for x in (-15, 20):
+        p -= Pos(x, -18, up) * Rot(90, 0, 0) * Cylinder(2.1, 20)
+    if boss:
+        p += Pos(-20, -6, 4 + boss / 2) * Cylinder(2, boss)
+    if void:
+        p -= Pos(20, -5, 2) * Box(6, 6, 2)
+    if nick:
+        p -= Pos(-28, -18, 40) * Box(1, 1, 0.6)
+    return p
+'''
+
+
+@pytest.fixture(scope="module")
+def bracket(tmp_path_factory):
+    path = tmp_path_factory.mktemp("changes") / "bracket.py"
+    path.write_text(BRACKET)
+    return path
+
+
+@pytest.fixture(scope="module")
+def shape(bracket):
+    return probe.load_shape(bracket)
+
+
+def said(shape, other):
+    found = changes.face_changes(shape, other)
+    assert not found["same_part"]
+    return sorted(c["sentence"] for c in found["changes"])
+
+
+@pytest.mark.parametrize("change, sentences", [
+    ({"hx": "15.3"}, ["hole d 4.2 along z at x -15, y 8: moved 0.3 mm to x -15.3, y 8"]),
+    ({"hole": "4.4"}, ["hole d 4.2 -> 4.4 along z at x -15, y 8", "hole d 4.2 -> 4.4 along z at x 20, y 8"]),
+    ({"up": "30.2"}, ["hole d 4.2 along y at x -15, z 30: moved 0.2 mm to x -15, z 30.2",
+                      "hole d 4.2 along y at x 20, z 30: moved 0.2 mm to x 20, z 30.2"]),
+    ({"two": "False"}, ["hole d 4.2 along z at x 20, y 8: gone"]),
+    ({"boss": "1"}, ["flat side towards +z at z 5: new", "round d 4 along z at x -20, y -6: new"]),
+    ({"rib": "2.8"}, ["flat side towards +x: x 6.5 -> 6.4", "flat side towards -x: x 3.5 -> 3.6"]),
+    ({"round_": "3.5"}, ["rounded side r 3 -> 3.5 along z at x -27, y 17", "rounded side r 3 -> 3.5 along z at x 27, y 17"]),
+    ({"void": "True"}, ["6 flat sides within x 17 to 23, y -8 to -2, z 1 to 3: new"]),
+    ({"nick": "True"}, ["5 flat sides within x -28.5 to -27.5, y -18.5 to -17.5, z 39.7 to 40: new"])])
+def test_one_change_is_told_and_nothing_else(bracket, shape, change, sentences):
+    assert said(shape, probe.load_shape(bracket, change)) == sentences
+
+
+def b3d():
+    import build123d
+    return build123d
+
+
+def laid(name, s):
+    b = b3d()
+    return {"in place": lambda: s, "moved": lambda: b.Pos(0, 0, -2) * s, "turned": lambda: b.Rot(0, 0, 0.5) * s,
+            "half": lambda: b.Rot(0, 0, 180) * s, "mirrored": lambda: b.mirror(s, b.Plane.YZ),
+            "askew": lambda: b.Pos(3, -2, 7) * b.Rot(20, 35, 50) * s}[name]()
+
+
+@pytest.mark.parametrize("name, words", [("in place", ""), ("moved", "moved by (0, 0, -2)"), ("turned", "turned 0.5 deg about z"),
+                                         ("half", "turned 180 deg about z"), ("mirrored", "mirrored along x"),
+                                         ("askew", "turned 67.975 deg about (0.492, 0.355, 0.795), then moved by (3, -2, 7)")])
+def test_a_part_laid_otherwise_is_the_same_part(shape, name, words):
+    found = changes.face_changes(shape, laid(name, shape))
+    assert found["same_part"] and found["motion"] == words
+
+
+def round_parts():
+    b = b3d()
+    square = b.Plane.XY * b.Rectangle(20, 20)
+    return {"ring": b.Torus(10, 2), "cup": b.Cylinder(10, 30) - b.Pos(0, 0, 2) * b.Cylinder(8, 30), "dome": b.Sphere(10) & b.Pos(0, 0, 10) * b.Box(20, 20, 20),
+            "gear": b.Cylinder(10, 5) + [b.Rot(0, 0, 30 * i) * b.Pos(10, 0, 0) * b.Box(4, 2, 5) for i in range(12)],
+            "twist": b.loft([square, b.Pos(0, 0, 30) * b.Rot(0, 0, 40) * square])}
+
+
+@pytest.mark.parametrize("name", ["ring", "cup", "dome", "gear", "twist"])
+def test_parts_with_no_face_of_their_own_size_are_found_turned(name):
+    """Every tooth of a gear is as large as the next, and a ring's one face has its centre in the middle."""
+    b, part = b3d(), round_parts()[name]
+    found = changes.face_changes(part, b.Pos(3, -2, 7) * b.Rot(20, 35, 50) * part)
+    assert found["same_part"] and "turned" in found["motion"] and "mirrored" not in found["motion"]
+    # the turn told is one that lays the part on the other
+    R, t = changes.rigid_motion(changes.read_faces(part), changes.read_faces(b.Pos(3, -2, 7) * b.Rot(20, 35, 50) * part))
+    assert np.allclose(R @ R.T, np.eye(3), atol=1e-6) and np.linalg.det(R) == pytest.approx(1)
+
+
+def test_a_left_hand_twist_is_no_right_hand_twist_turned():
+    b, twist = b3d(), round_parts()["twist"]
+    assert changes.face_changes(twist, b.mirror(twist, b.Plane.XZ))["motion"].startswith("mirrored")
+
+
+def test_a_hollow_is_not_the_body_that_fills_it():
+    b = b3d()
+    outer, inner = b.Box(20, 20, 20), b.Box(6, 6, 6)
+    assert not changes.face_changes(outer - inner, b.Compound([outer, inner]))["same_part"]
+
+
+def test_a_step_file_of_the_part_is_the_same_part(shape, tmp_path):
+    b3d().export_step(shape, str(tmp_path / "bracket.step"))
+    found = changes.face_changes(shape, probe.load_shape(tmp_path / "bracket.step"))
+    assert found["same_part"] and found["motion"] == ""
+
+
+def test_a_side_that_is_square_to_no_axis_is_told_by_its_distance():
+    b = b3d()
+    lean = b.Rot(0, 0, 30)
+    [one] = said(lean * b.Box(20, 10, 5), lean * (b.Pos(0.25, 0, 0) * b.Box(20.5, 10, 5)))
+    assert one.startswith("flat side towards (0.866, 0.5, 0) at ") and one.endswith("0.5 mm out")
+
+
+# --- the command ----------------------------------------------------------------------------------------------
+
+def test_the_command_says_it_first_and_writes_it_down(bracket, tmp_path, capsys):
+    cli.main(["compare", str(bracket), str(bracket), "-D", "two=False", "-o", str(tmp_path)])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "changed, original -> candidate:"
+    assert "  through holes 4 -> 3" in out and "  hole d 4.2 along z at x 20, y 8: gone" in out
+    data = json.loads((tmp_path / "compare.json").read_text())
+    assert data["faces"]["changes"][0]["what"] == "gone" and data["facts"]["original"]["counts"]["through_holes"] == 4
+    cli.main(["compare", str(bracket), str(bracket)])
+    assert capsys.readouterr().out.startswith("the same part: every face")
+
+
+def test_an_override_that_the_program_can_not_take_stops_the_command(tmp_path, capsys):
+    plain = tmp_path / "plain.py"
+    plain.write_text("from build123d import *\nW = 10\nresult = Box(W, 10, 10)\n")
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["compare", str(plain), str(plain), "-D", "W=12"])
+    heard = capsys.readouterr()
+    assert stop.value.code == 1 and "-D W can't change plain.py" in heard.err and "deviation" not in heard.out
+
+
+def test_two_meshes_are_told_by_their_measures(tmp_path, capsys):
+    b = b3d()
+    for name, h in (("a", 10), ("b", 12)):
+        b.export_stl(b.Box(20, 20, h), str(tmp_path / f"{name}.stl"))
+    cli.main(["compare", str(tmp_path / "a.stl"), str(tmp_path / "b.stl")])
+    out = capsys.readouterr().out
+    assert "volume 4000 -> 4800 mm^3 (+20 %)" in out and "box 20 x 20 x 10 -> 20 x 20 x 12 mm" in out and "faces" not in out
+
+
+# --- the distances --------------------------------------------------------------------------------------------
+
+def test_rounding_is_no_deviation(bracket):
+    """A rib 0.2 mm thinner: the worst places are on the rib, not all over the part at 1e-16 mm."""
+    dev = probe.compare(bracket, bracket, defines={"rib": "2.8"})["deviation_surface"]["candidate_to_original"]
+    assert dev["p50"] == 0 and dev["max"] == pytest.approx(0.1, abs=1e-6)
+    low, high = dev["worst5"]["bbox_min"], dev["worst5"]["bbox_max"]
+    assert low[0] > 3 and high[0] < 7 and dev["worst5"]["threshold"] > 1e-4
+
+
+@pytest.mark.parametrize("name", ["apart", "beside a ball", "in a ball"])
+def test_far_points_have_the_exact_distance(name, monkeypatch):
+    b = b3d()
+    one, other = {"apart": (b.Box(10, 4, 10), b.Pos(60, 0, 0) * b.Box(30, 20, 6)),
+                  "beside a ball": (b.Pos(40, 9, 0) * b.Box(10, 4, 10), b.Sphere(10)),
+                  "in a ball": (b.Pos(1, 2, 0) * b.Box(2, 2, 2), b.Sphere(10))}[name]
+    a, lattice = fit._lattice(one, 0.05, 1.0), fit._lattice(other, 0.05, 1.0)
+    monkeypatch.setattr(fit, "_DIST_PAIRS", 5000)                     # so that the boxes are asked
+    P, V, T = a[0], lattice[2], lattice[3]
+    tri = V[T]
+    brute = np.array([np.linalg.norm(fit._closest_on_triangles(np.tile(p, (len(T), 1)), tri[:, 0], tri[:, 1], tri[:, 2]) - p,
+                                     axis=1).min() for p in P])
+    assert np.allclose(fit._surface_distances(P, lattice), brute, atol=1e-9)
+    assert math.isfinite(brute.max())

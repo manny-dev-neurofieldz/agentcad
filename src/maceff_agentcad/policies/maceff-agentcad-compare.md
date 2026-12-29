@@ -7,10 +7,11 @@
 
 ## Purpose
 
-A replication or a revision is judged against something: an original STEP, a reference program, an earlier revision. `maceff_agentcad compare` answers in three instruments of different strength: a gate on the number of section loops per plane, which catches a missing or extra feature outright; distances between the two sections inside named windows, which say where a feature differs and by how much; and a sampled deviation over the whole surface, which summarises, measured vertex to vertex and, more truthfully on flat faces, point to triangle. This policy says what each instrument measures, how to read it, and why the strongest number is rarely the smallest one.
+A replication or a revision is judged against something: an original STEP, a reference program, an earlier revision. `maceff_agentcad compare` answers in words first: what of the original's holes and flat sides moved, grew, went or came, or that the part is the same one laid otherwise. Then come three instruments of different strength: a gate on the number of section loops per plane, which catches a missing or extra feature outright; distances between the two sections inside named windows, which say where a feature differs and by how much; and a sampled deviation over the whole surface, which summarises, measured vertex to vertex and, more truthfully on flat faces, point to triangle. This policy says what each instrument measures, how to read it, and why the strongest number is rarely the smallest one.
 
 ## Reaching for It
 
+- What did this edit do to the part, and nothing else? `maceff_agentcad compare BEFORE AFTER`, and read its first lines (section 1.1).
 - Holes or walls that may have moved a fraction of a millimetre on a large flat part: `maceff_agentcad compare`, and read the point-to-triangle deviation (section 4.1), not the vertex one.
 - A rebuild or a revision judged against an original STEP, a reference program or an earlier revision: `maceff_agentcad compare`, with planes through every feature that matters.
 - Two parts that must fit together, rather than match: `maceff_agentcad fit` (`maceff-agentcad-fit`).
@@ -22,6 +23,10 @@ A replication or a revision is judged against something: an original STEP, a ref
 **1 What Compare Takes**
 - Which sources can be compared, and with which instruments?
 - How are a program's parameters overridden?
+
+**1.1 What Changed**
+- Which changes does compare tell in words, and which does it leave to the distances?
+- What does it say of a part that was only moved, turned or mirrored?
 
 **2 The Loop-Count Gate**
 - What does the gate compare, and when does it fail?
@@ -61,9 +66,21 @@ A replication or a revision is judged against something: an original STEP, a ref
 
 ## 1 What Compare Takes
 
-`maceff_agentcad compare ORIGINAL CANDIDATE` takes two sources. When both are exact (a STEP file or a build123d program), they are sectioned on the planes named by `--planes` and compared loop by loop, then sampled; when either is a mesh (an STL), only the sampled deviation is reported, and a note says the loops were not compared. `-D`/`--define VAR=VAL` (repeatable) overrides a parameter of the candidate when it is a program; the original is read as it is. For a STEP or STL candidate, which has no parameters, `-D` is named on stderr as ignored.
+`maceff_agentcad compare ORIGINAL CANDIDATE` takes two sources. When both are exact (a STEP file or a build123d program), they are sectioned on the planes named by `--planes` and compared loop by loop, then sampled; when either is a mesh (an STL), only the sampled deviation is reported, and a note says the loops were not compared. `-D`/`--define VAR=VAL` (repeatable) overrides a parameter of the candidate when it is a program; the original is read as it is. For a STEP or STL candidate, which has no parameters, `-D` is named on stderr as ignored. A program that defines no `build(**params)` can't take one, and the command stops there: the comparison would be of the part with itself.
 
-The command prints each plane's loop counts, the windows and the deviation; with `-o`/`--output-dir DIR` it also writes overlay images and `compare.json` with every number. It exits 1 when the loop-count gate fails, and 0 otherwise.
+The command prints what changed, each plane's loop counts, the windows and the deviation; with `-o`/`--output-dir DIR` it also writes overlay images and `compare.json` with every number. It exits 1 when the loop-count gate fails, and 0 otherwise.
+
+### 1.1 What Changed
+
+The first lines say how the candidate differs, the original's value first: volume, box, solids, through holes and faces, each only where it differs, and, between two exact parts, the faces:
+
+- a hole or a round that is larger, smaller or elsewhere, with its diameter and where its axis stands; a rounded edge of another radius;
+- a flat side that lies further in or out, by its coordinate, or by the distance along its normal where it is square to no axis;
+- what only one of them has: a hole, a side, or the flat sides of one pocket or boss together, with the space they span.
+
+Faces on the same plane or the same cylinder are taken as one, so a side that a slot cuts in two is still one side, and a face that is only trimmed otherwise, since its neighbour moved, is not told. Faces of other kinds (cones, balls, free-form ones) are counted and measured with the rest, and left to the distances. The least step told is 0.001 mm. Which of two sides moved is a reading: each is set beside the nearest of about its size, so after a large change a line can say "gone" and another "new" for what you would call moved.
+
+A part whose every face lies on a face of the other, all moved alike, is told as **the same part**: in its place, moved, turned about an axis or mirrored. Then the numbers below show only how it lies. A mirrored part is worth a second look, since a bracket for the left does not fit the right. In `compare.json`: `facts`, `differences` and `faces`.
 
 ## 2 The Loop-Count Gate
 
@@ -79,13 +96,13 @@ With `-o`/`--output-dir`, each plane gets an overlay image of the two sections, 
 
 ## 4 Sampled Deviation
 
-The deviation compares surface samples both ways: from the candidate to the original and from the original to the candidate. An exact source is sampled at its tessellation vertices (tolerance a thousandth of its diagonal), a mesh at its own vertices. Each direction reports the median, the 95th percentile, the maximum and the root mean square of the nearest-sample distances, and where the worst 5 % of the samples lie: their bounding box and up to five clusters with their size and largest distance.
+The deviation compares surface samples both ways: from the candidate to the original and from the original to the candidate. An exact source is sampled at its tessellation vertices (tolerance a thousandth of its diagonal), a mesh at its own vertices. Each direction reports the median, the 95th percentile, the maximum and the root mean square of the nearest-sample distances, and where the worst 5 % of the samples lie: their bounding box and up to five clusters with their size and largest distance. A distance under a millionth of the part's diagonal is the arithmetic's, and counts as none. The command prints it last, on one line, as `nearest-vertex deviation`; the rest is in `compare.json`.
 
 Its floor is the sampling: two identical surfaces sampled at different vertices still differ by up to the vertex spacing. The two directions differ when one part has material the other lacks: a feature present only in the candidate shows in candidate to original. A tight deviation is not evidence of function: a beam half as thick and a hub a quarter too full can average out over the surface.
 
 ### 4.1 Point to Triangle
 
-Beside the vertex deviation, compare measures from the points of a lattice on one surface (spacing a hundred-and-fiftieth of the larger bounding-box diagonal) to the triangles of the other, each distance the exact distance to the nearest triangle, both ways. It is printed as `point-to-triangle deviation` with the same median, 95th percentile, maximum, rms and worst 5 % clusters, and written to `compare.json` under `deviation_surface` (with `step_mm`, the lattice spacing); the vertex numbers stay under `deviation`. A large flat face has vertices only at its edges, so nearest-vertex reads the distance to the neighbouring vertex wherever the two sources are faceted differently (an exact original against an STL, or an STL against an STL cut finer): a plate whose hole moved 0.2 mm reads 0.3 mm or more by vertices and 0.2 mm point to triangle. Its floor is the sagitta of the tessellation (an exact source here is cut to a twentieth of the lattice spacing) and a mesh's own faceting, not the vertex spacing.
+Beside the vertex deviation, compare measures from the points of a lattice on one surface (spacing a hundred-and-fiftieth of the larger bounding-box diagonal) to the triangles of the other, each distance the exact distance to the nearest triangle, both ways. It is printed first, as `point-to-triangle deviation`, with the same median, 95th percentile, maximum, rms and worst 5 % clusters, and written to `compare.json` under `deviation_surface` (with `step_mm`, the lattice spacing); the vertex numbers stay under `deviation`. A large flat face has vertices only at its edges, so nearest-vertex reads the distance to the neighbouring vertex wherever the two sources are faceted differently (an exact original against an STL, or an STL against an STL cut finer): a plate whose hole moved 0.2 mm reads 0.3 mm or more by vertices and 0.2 mm point to triangle. Its floor is the sagitta of the tessellation (an exact source here is cut to a twentieth of the lattice spacing) and a mesh's own faceting, not the vertex spacing.
 
 When the two disagree, the vertex number carries the facet spacing and the point-to-triangle one the geometry; read the second, and use the first only to see how much of the first was sampling. It sees a feature in a mesh as well as in an exact source: an STL on either side is read by triangles in the same way, and nothing is refused for being open here, since no containment is tested.
 
@@ -99,7 +116,7 @@ flowchart LR
     W -- "yes" --> D["deviation: summary, and the worst 5% the windows did not cover"]
 ```
 
-Read the gate first: a count that differs is a missing or extra feature, and no distance makes up for it. Then the windows, feature by feature: they say where the parts differ and by how much, at the resolution of exact curves. Then the point-to-triangle deviation, as the summary and as a pointer to regions the windows did not cover (its worst 5 %). For a replication, aim for window percentiles under the original's own export discretisation and a deviation at the tessellation's floor; for a revision, the windows over the changed features should show the change and the others nothing.
+Read what changed first: it names the features. Then the gate: a count that differs is a missing or extra feature, and no distance makes up for it. Then the windows, feature by feature: they say where the parts differ and by how much, at the resolution of exact curves. Then the point-to-triangle deviation, as the summary and as a pointer to regions the windows did not cover (its worst 5 %). For a replication, aim for window percentiles under the original's own export discretisation and a deviation at the tessellation's floor; for a revision, the windows over the changed features should show the change and the others nothing.
 
 ## 6 Recipes
 
@@ -108,12 +125,13 @@ A revision judged against the part it revises: the hook with a 6.4 mm peg agains
 ```console
 # recipe: examples
 $ maceff_agentcad compare examples/j_hook/source/j_hook.py examples/j_hook/source/j_hook.py --planes z=3 --window peg=-4,-4,4,4 -D peg_d=6.4
+round d 6.2 -> 6.4 along z at x 0, y 0
 z=3: loops 1 vs 1 ok
 window peg: p95 0.1, max 0.1
 deviation candidate->original p95 0.1
 ```
 
-The gate holds, and the window says the peg differs by 0.1 mm all round, which is the radius change asked for; the deviation agrees. Next: a window over each feature that should not have changed, each reading near zero.
+The first lines name the change, and nothing else is on them. The gate holds, and the window says the peg differs by 0.1 mm all round, which is the radius change asked for; the deviation agrees. Next: a window over each feature that should not have changed, each reading near zero.
 
 A rebuild that lost a feature: the original plate has three holes, the candidate two. The gate fails whatever the distances say, and the command exits 1.
 
@@ -123,6 +141,7 @@ $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=
 Exported:
 $ maceff_agentcad compare plate.step examples/peg_plate/source/peg_plate.py --planes z=0 -D part=plate -D n=2
 # exit 1
+through holes 3 -> 2
 z=0: loops 4 vs 3 DIFFERENT
 loop-count gate: FAILED
 ```
@@ -136,6 +155,7 @@ The same plate with its outer holes 0.2 mm farther out, read by the point-to-tri
 $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o plate.step
 Exported:
 $ maceff_agentcad compare plate.step examples/peg_plate/source/peg_plate.py -D part=plate -D pitch=15.2
+hole d 5 along z at x 15, y 0: moved 0.2 mm to x 15.2, y 0
 point-to-triangle deviation candidate->original p95 ... max 0.2
 ```
 
@@ -159,6 +179,7 @@ $ maceff_agentcad compare plate.step plate.step -D pitch=3
 - A loop cap limits the overlays, never the gate: `maceff_agentcad compare ... --max-loops N` says when it applied.
 - The point-to-triangle number is the geometry and the vertex number carries the facet spacing: `maceff_agentcad compare` prints both; a source compared with a differently faceted copy of itself shows the gap between them, and `deviation_surface` in `compare.json` is the one to quote.
 - The deviation's floor is the sampling: `maceff_agentcad compare` of a source against itself reads near that floor, which is the smallest difference the number can show.
+- A hole and a flat side are told by their faces: `maceff_agentcad compare` of two parts of more than 2000 faces says that it did not set them beside each other, and gives the measures and the distances.
 - The cost grows with the faces and the surface triangles, not with the part's size: `maceff_agentcad compare` of two STEP files of 676 faces (about 65 thousand triangles each) peaks near 0.8 GB and takes about 15 s; the point-to-triangle step works in batches and by triangle size, and tests/test_compare_memory.py bounds its memory on a surface of tiny triangles beside large ones. Before comparing a part of many hundreds of faces, time `maceff_agentcad compare` on it with `ulimit -v` set and read the peak resident size, not the address space.
 - `-D` reaches only a candidate that is a program: `maceff_agentcad compare` names it on stderr as ignored for a STEP or STL candidate.
 
@@ -173,6 +194,7 @@ $ maceff_agentcad compare plate.step plate.step -D pitch=3
 ## 9 Anti-Patterns
 
 - **The vertex deviation as the gap**: nearest-vertex distances include the spacing of the facets; quote the point-to-triangle number.
+- **"Nothing changed" read off the words alone**: a free-form face that was pulled is in the distances, not in the list of holes and flat sides.
 - **The deviation alone**: a small p95 can hide a missing tooth and a misplaced wall; read the gate and the windows first.
 - **One window over two features**: the nearer feature answers for both; name a window per feature.
 - **A capped count as evidence**: a listing that kept N loops says nothing about loop N + 1.

@@ -88,7 +88,7 @@ maceff_agentcad probe sketches design.dump.json --against part.step        # wha
 maceff_agentcad probe inventory part.step --planes z=mid                    # bbox, volume, census, cylinder AXES, loops
 maceff_agentcad probe rays part.py --line -30,0,0:1,0,0 --fan 5,0,0:0,0,1:45   # material and void along lines and a radial fan
 maceff_agentcad probe knobs part.py --knob width=2 --knob wall=10%          # which parameters move the part, which do nothing
-maceff_agentcad compare original.step candidate.py --planes y=3.2 -o cmp/   # loop-count gate, deviation both ways, overlays
+maceff_agentcad compare original.step candidate.py --planes y=3.2 -o cmp/   # what changed in words, loop-count gate, deviation, overlays
 ```
 
 `loops.json` (loops of typed edges per plane) and `points.json` (sampled

@@ -1,0 +1,444 @@
+"""What changed between two exact parts, in words.
+
+A distance says that two parts differ somewhere by some amount. The faces say what was done: a hole is larger, a
+wall's side moved, a boss is gone. Faces that lie on the same plane, or on the same cylinder, are taken together;
+those both parts have are left out, and each of the rest is set beside the one nearest to it in the other part. A
+part that is only moved, turned or mirrored is told as that, since every one of its faces would differ.
+"""
+
+import math
+from itertools import permutations, product
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+#: Lengths (mm) and directions (the sine of an angle) closer than this are the same; a STEP file keeps more.
+SAME_MM, SAME_DIR = 1e-3, 1e-4
+#: A part of more faces than this is measured, but its faces are not set beside each other one by one.
+MAX_FACES = 2000
+
+
+def _v(p) -> Tuple[float, float, float]:
+    return (float(p.X), float(p.Y), float(p.Z))
+
+
+def _dot(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _along(origin, direction, t: float) -> Tuple[float, ...]:
+    return tuple(o + t * d for o, d in zip(origin, direction))
+
+
+def _parallel(a, b) -> bool:
+    return math.dist(a, b) < SAME_DIR
+
+
+def _one_way(d) -> Tuple[float, ...]:
+    """An axis has no front: the direction whose first coordinate that isn't nothing is positive."""
+    for x in d:
+        if abs(x) > 1e-6:
+            return tuple(-c for c in d) if x < 0 else tuple(d)
+    return tuple(d)
+
+
+def _turn_of(face) -> float:
+    """How far a cylinder's face goes round, in radians."""
+    from OCP.BRepTools import BRepTools
+    u0, u1, _, _ = BRepTools.UVBounds_s(face.wrapped)
+    return abs(u1 - u0)
+
+
+def _spread(face) -> List[List[float]]:
+    """The face's moments of inertia about its own centre: with its area and its centre, what tells one way for it to
+    lie from another (a ring on its edge from one lying flat, a left-hand twist from a right-hand one)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.gp import gp_Pnt
+    here = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face.wrapped, here)
+    c = here.CentreOfMass()
+    about = GProp_GProps(gp_Pnt(c.X(), c.Y(), c.Z()))
+    BRepGProp.SurfaceProperties_s(face.wrapped, about)
+    m = about.MatrixOfInertia()
+    return [[m.Value(i, j) for j in (1, 2, 3)] for i in (1, 2, 3)]
+
+
+def read_faces(shape) -> List[Dict[str, Any]]:
+    """Each face: its kind, area and centre, a plane's normal, a cylinder's axis, radius and which side is solid."""
+    from build123d import CenterOf
+    out = []
+    for f in shape.faces():
+        kind = str(f.geom_type).split(".")[-1].lower()
+        box = f.bounding_box()
+        rec: Dict[str, Any] = {"kind": kind, "area": float(f.area), "at": _v(f.center(CenterOf.MASS)),
+                               "low": _v(box.min), "high": _v(box.max), "spread": _spread(f)}
+        try:
+            if kind == "plane":
+                rec["normal"] = _v(f.normal_at())
+                rec["level"] = _dot(rec["normal"], rec["at"])
+            elif kind == "cylinder":
+                axis = f.axis_of_rotation
+                d = _one_way(_v(axis.direction))
+                o = _v(axis.position)
+                rec["axis"], rec["foot"] = d, _along(o, d, -_dot(o, d))       # the axis' point nearest the origin
+                rec["radius"], rec["turn"] = float(f.radius), _turn_of(f)
+                p = f.position_at(0.5, 0.5)
+                out_of_axis = [a - b for a, b in zip(_v(p), _along(rec["foot"], d, _dot(_v(p), d)))]
+                rec["hollow"] = _dot(_v(f.normal_at(p)), out_of_axis) < 0
+        except Exception:  # noqa: BLE001 - a face the kernel can't describe is counted with its kind alone
+            rec = {k: rec[k] for k in ("kind", "area", "at", "low", "high", "spread")}
+        out.append(rec)
+    return out
+
+
+def _joined(faces: Sequence[Dict[str, Any]], same) -> List[Dict[str, Any]]:
+    """Faces that lie on the same surface as one: their areas together, the centre by area."""
+    groups: List[Dict[str, Any]] = []
+    for f in faces:
+        for g in groups:
+            if same(g, f):
+                area = g["area"] + f["area"]
+                g["at"] = tuple((a * g["area"] + b * f["area"]) / area for a, b in zip(g["at"], f["at"])) if area else g["at"]
+                g["low"], g["high"] = tuple(map(min, g["low"], f["low"])), tuple(map(max, g["high"], f["high"]))
+                g["area"], g["turn"] = area, min(2 * math.pi, g.get("turn", 0.0) + f.get("turn", 0.0))
+                break
+        else:
+            groups.append(dict(f))
+    return groups
+
+
+def _same_flat(a, b) -> bool:
+    return _parallel(a["normal"], b["normal"]) and abs(a["level"] - b["level"]) < SAME_MM
+
+
+def _same_axis(a, b) -> bool:
+    return _parallel(a["axis"], b["axis"]) and math.dist(a["foot"], b["foot"]) < SAME_MM
+
+
+def _same_round(a, b) -> bool:
+    return a["hollow"] == b["hollow"] and abs(a["radius"] - b["radius"]) < SAME_MM and _same_axis(a, b)
+
+
+def _leftover(old, new, same) -> Tuple[List, List]:
+    """What each side has that the other hasn't."""
+    return ([f for f in old if not any(same(f, g) for g in new)],
+            [g for g in new if not any(same(f, g) for f in old)])
+
+
+def _paired(old, new, cost) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
+    """The nearest of ``old`` and ``new`` two by two, by ``cost`` (None: never the same thing), and the rest."""
+    offers = sorted(((c, i, j) for i, f in enumerate(old) for j, g in enumerate(new)
+                     if (c := cost(f, g)) is not None), key=lambda o: o[0])
+    pairs, seen_i, seen_j = [], set(), set()
+    for _, i, j in offers:
+        if i not in seen_i and j not in seen_j:
+            seen_i.add(i)
+            seen_j.add(j)
+            pairs.append((old[i], new[j]))
+    return pairs, [f for i, f in enumerate(old) if i not in seen_i], [g for j, g in enumerate(new) if j not in seen_j]
+
+
+def _flat_cost(f, g) -> Optional[float]:
+    if not _parallel(f["normal"], g["normal"]):
+        return None
+    step = abs(f["level"] - g["level"])
+    beside = math.sqrt(max(0.0, math.dist(f["at"], g["at"]) ** 2 - step ** 2))
+    small, large = sorted((f["area"], g["area"]))
+    # a side that moved is about as large as it was, and still mostly over its old place
+    if small < 0.25 * large or beside > 0.5 * math.sqrt(large) or step > math.sqrt(large):
+        return None
+    return step + beside
+
+
+def _round_cost(f, g) -> Optional[float]:
+    if f["hollow"] != g["hollow"] or not _parallel(f["axis"], g["axis"]) or _whole(f) != _whole(g):
+        return None
+    shift, grown = math.dist(f["foot"], g["foot"]), abs(f["radius"] - g["radius"])
+    if shift > 4 * max(f["radius"], g["radius"]) or (shift >= SAME_MM and grown >= 0.5 * f["radius"]):
+        return None
+    along = abs(_dot(f["at"], f["axis"]) - _dot(g["at"], f["axis"]))
+    return shift + grown + 1e-3 * along
+
+
+def _whole(f) -> bool:
+    return f["turn"] > 2 * math.pi - 0.02
+
+
+def _n(x: float) -> str:
+    x = round(x, 3) + 0.0
+    return f"{x:.6g}"
+
+
+def _named(p, but: Optional[int] = None) -> str:
+    return ", ".join(f"{a} {_n(x)}" for i, (a, x) in enumerate(zip("xyz", p)) if i != but)
+
+
+def _way(d) -> Tuple[str, Optional[int]]:
+    """A direction in words, and the index of the axis it lies along."""
+    for i, a in enumerate("xyz"):
+        if abs(abs(d[i]) - 1) < 1e-6:
+            return ("+" if d[i] > 0 else "-") + a, i
+    return "(" + ", ".join(f"{x:.3g}" for x in (round(c, 3) + 0.0 for c in d)) + ")", None
+
+
+def _round_words(f) -> str:
+    if _whole(f):
+        return f"{'hole' if f['hollow'] else 'round'} d {_n(2 * f['radius'])}"
+    return f"{'hollow' if f['hollow'] else 'rounded'} side r {_n(f['radius'])}"
+
+
+def _axis_words(f) -> str:
+    way, i = _way(f["axis"])
+    if i is None:
+        return f"along {way} through {_named(_along(f['foot'], f['axis'], _dot(f['at'], f['axis'])))}"
+    return f"along {way[1]} at {_named(f['foot'], i)}"
+
+
+def _flat_words(f) -> str:
+    return f"flat side towards {_way(f['normal'])[0]}"
+
+
+def _flat_place(f) -> str:
+    _, i = _way(f["normal"])
+    return f"{'xyz'[i]} {_n(f['at'][i])}" if i is not None else f"{_named(f['at'])}"
+
+
+def _pair_words(f, g) -> str:
+    if f["kind"] == "plane":
+        _, i = _way(f["normal"])
+        step = g["level"] - f["level"]
+        if i is None:
+            return f"{_flat_words(f)} at {_flat_place(f)}: {_n(abs(step))} mm {'out' if step > 0 else 'in'}"
+        return f"{_flat_words(f)}: {_flat_place(f)} -> {_n(g['at'][i])}"
+    what = _round_words(f)
+    if abs(f["radius"] - g["radius"]) >= SAME_MM:
+        what += f" -> {_n(2 * g['radius'] if _whole(g) else g['radius'])}"
+    shift = math.dist(f["foot"], g["foot"])
+    _, i = _way(f["axis"])
+    # a rounded edge of another radius has its axis elsewhere, and nobody moved it
+    told = shift >= SAME_MM and (_whole(f) or abs(f["radius"] - g["radius"]) < SAME_MM)
+    moved = f": moved {_n(shift)} mm to {_named(_along(g['foot'], g['axis'], _dot(f['at'], f['axis'])), i)}" if told else ""
+    return f"{what} {_axis_words(f)}{moved}"
+
+
+def _together(faces) -> List[List[Dict[str, Any]]]:
+    """Faces whose boxes touch, as one group: the sides of a pocket or of a boss."""
+    groups: List[List[Dict[str, Any]]] = []
+    for f in faces:
+        near = [g for g in groups if any(all(f["low"][k] <= h["high"][k] + SAME_MM and h["low"][k] <= f["high"][k] + SAME_MM
+                                             for k in range(3)) for h in g)]
+        groups = [g for g in groups if not any(g is n for n in near)] + [[f] + [h for g in near for h in g]]
+    return groups
+
+
+def _rest_words(kind: str, faces, word: str) -> List[Dict[str, Any]]:
+    """The faces only one part has: a sentence each, or one for three flat sides or more that touch."""
+    out = []
+    for group in (_together(faces) if kind == "plane" else [[f] for f in faces]):
+        area = sum(f["area"] for f in group)
+        if len(group) >= 3:
+            spans = ", ".join(f"{a} {_n(min(f['low'][k] for f in group))} to {_n(max(f['high'][k] for f in group))}"
+                              for k, a in enumerate("xyz"))
+            out.append({"kind": kind, "what": word, "area": area, "sentence": f"{len(group)} flat sides within {spans}: {word}"})
+            continue
+        for f in group:
+            text = f"{_round_words(f)} {_axis_words(f)}" if kind == "cylinder" else f"{_flat_words(f)} at {_flat_place(f)}"
+            out.append({"kind": kind, "what": word, "area": f["area"], "sentence": f"{text}: {word}"})
+    return out
+
+
+# --- a part that only moved -----------------------------------------------------------------------------
+
+def _arrays(faces):
+    import numpy as np
+    return (np.array([f["area"] for f in faces]), np.array([f["at"] for f in faces]),
+            np.array([f["spread"] for f in faces]))
+
+
+def _lies_on(old, new, R, t) -> bool:
+    """Whether each face of ``old``, moved, is one of ``new``: as large, in its place, and lying the same way."""
+    import numpy as np
+    (area, at, spread), (area2, at2, spread2) = old, new
+    left = np.ones(len(area2), dtype=bool)
+    at, spread = at @ R.T + t, R @ spread @ R.T
+    for i in range(len(area)):
+        size = float(np.trace(spread[i]))
+        hit = np.nonzero(left & (np.abs(area2 - area[i]) <= 1e-4 * area[i] + 1e-3)
+                         & (np.linalg.norm(at2 - at[i], axis=1) < 5 * SAME_MM)
+                         & (np.abs(spread2 - spread[i]).max(axis=(1, 2)) <= 1e-3 * size + 1e-6))[0]
+        if not len(hit):
+            return False
+        left[hit[0]] = False
+    return True
+
+
+def _frame(u, v):
+    """Two directions made into a right-handed frame, its axes in the columns; None where they are nearly one."""
+    import numpy as np
+    x = u / np.linalg.norm(u)
+    z = np.cross(x, v)
+    if np.linalg.norm(z) < 1e-3 * max(np.linalg.norm(v), 1e-12):
+        return None
+    z = z / np.linalg.norm(z)
+    return np.stack([x, np.cross(z, x), z], axis=1)
+
+
+def _tries(old, new, a, b):
+    """The turns worth a try, likeliest first: none, the quarter turns, those that lay two faces of ``old`` and the
+    middle on two faces of ``new`` as large and as far apart, and for a part round about an axis the turn of that."""
+    import numpy as np
+    quarter = []
+    for perm in permutations(range(3)):
+        for signs in product((1.0, -1.0), repeat=3):
+            R = np.zeros((3, 3))
+            for row, (col, s) in enumerate(zip(perm, signs)):
+                R[row, col] = s
+            quarter.append(R)
+    turns = sorted(quarter, key=lambda R: (np.linalg.det(R) < 0, -np.trace(R)))
+    yield from (R for R in turns if np.linalg.det(R) > 0)
+    (area, at, spread), (area2, at2, spread2) = old, new
+    arms, arms2 = at - a, at2 - b
+    far, far2 = np.linalg.norm(arms, axis=1), np.linalg.norm(arms2, axis=1)
+    diag = max(float(far.max()), 1e-9)
+
+    def like(i):
+        return np.nonzero((np.abs(area2 - area[i]) <= 1e-4 * area[i] + 1e-3) & (np.abs(far2 - far[i]) < 5 * SAME_MM))[0]
+
+    out = [i for i in range(len(area)) if far[i] > 0.05 * diag]
+    matches = {i: like(i) for i in out}
+    out.sort(key=lambda i: len(matches[i]))
+    pair = next(((i, j) for i in out[:40] for j in out[:40]
+                 if i != j and np.linalg.norm(np.cross(arms[i], arms[j])) > 0.05 * far[i] * far[j]), None)
+    mirrored = []
+    if pair is not None:
+        i, j = pair
+        F, apart = _frame(arms[i], arms[j]), np.linalg.norm(at[i] - at[j])
+        for k in matches[i][:200]:
+            for m in matches[j][:200]:
+                if abs(np.linalg.norm(at2[k] - at2[m]) - apart) < 10 * SAME_MM:
+                    G = _frame(arms2[k], arms2[m])
+                    if G is not None:
+                        yield G @ F.T
+                        mirrored.append(G @ np.diag([1.0, 1.0, -1.0]) @ F.T)
+    else:                                                  # every centre on one line, or in one point
+        def about(at, spread, area, mid):
+            d = at - mid
+            whole = spread.sum(axis=0) + sum(w * (v @ v * np.eye(3) - np.outer(v, v)) for w, v in zip(area, d))
+            size, way = np.linalg.eigh(whole)
+            return way[:, 0] if size[1] - size[0] > size[2] - size[1] else way[:, 2]
+        u, w = about(at, spread, area, a), about(at2, spread2, area2, b)
+        for w in (w, -w):
+            v = np.eye(3)[int(np.argmin(np.abs(u) + np.abs(w)))]
+            F, G = _frame(u, v), _frame(w, v)
+            if F is not None and G is not None:
+                yield G @ F.T
+    yield from (R for R in turns if np.linalg.det(R) < 0)
+    yield from mirrored
+
+
+def rigid_motion(old, new):
+    """The turn (a 3 x 3 matrix, a mirroring one only where no turn does) and the shift that lay the faces ``old``
+    on the faces ``new``, or None when none does."""
+    import numpy as np
+    if len(old) != len(new) or not old:
+        return None
+    A, B = _arrays(old), _arrays(new)
+    if abs(A[0].sum() - B[0].sum()) > 1e-4 * A[0].sum() or np.abs(np.sort(A[0]) - np.sort(B[0])).max() > 1e-4 * A[0].max() + 1e-3:
+        return None
+    a, b = (x[0] @ x[1] / x[0].sum() for x in (A, B))
+    for R in _tries(A, B, a, b):
+        t = b - R @ a
+        if _lies_on(A, B, R, t):
+            return R, t
+    return None
+
+
+def motion_words(R, t) -> str:
+    """A turn and a shift in words; "" for none."""
+    import numpy as np
+    R = np.array(R)
+    parts = []
+    if np.linalg.det(R) < 0:
+        w, v = np.linalg.eigh((R + R.T) / 2)
+        n = v[:, 0]                                          # R = I - 2 n n^T turns this one round
+        if np.allclose(R, np.eye(3) - 2 * np.outer(n, n), atol=1e-6):
+            parts.append(f"mirrored along {_way(_one_way(n))[0].lstrip('+')}")
+            R = np.eye(3)
+        else:
+            parts.append("mirrored along x")
+            R = R @ np.diag([-1.0, 1.0, 1.0])
+    angle = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(R) - 1) / 2))))
+    if angle > 1e-3:
+        if angle > 179.999:
+            axis = _one_way(np.linalg.eigh((R + R.T) / 2)[1][:, 2])
+        else:
+            axis = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / (2 * math.sin(math.radians(angle)))
+            if tuple(_one_way(axis)) != tuple(axis):
+                axis, angle = -axis, -angle
+        parts.append(f"turned {_n(angle)} deg about {_way(axis)[0].lstrip('+')}")
+    if math.dist(t, (0, 0, 0)) >= SAME_MM:
+        parts.append(f"moved by ({', '.join(_n(x) for x in t)})")
+    return ", then ".join(parts)
+
+
+# --- the whole ------------------------------------------------------------------------------------------
+
+def face_changes(original, candidate) -> Dict[str, Any]:
+    """What of ``original``'s faces moved, grew, went or came in ``candidate`` (both build123d shapes): ``same_part``
+    with the ``motion`` when it is the same part laid otherwise, else ``changes``, a sentence for each."""
+    old, new = read_faces(original), read_faces(candidate)
+    if max(len(old), len(new)) > MAX_FACES:
+        return {"note": f"{max(len(old), len(new))} faces: not set beside each other one by one"}
+    was, now = float(original.volume), float(candidate.volume)
+    # a hollow and a body of its shape have the same faces
+    moved = rigid_motion(old, new) if abs(now - was) <= 1e-4 * max(abs(was), abs(now)) + 1e-3 else None
+    if moved is not None:
+        return {"same_part": True, "motion": motion_words(*moved), "changes": []}
+    said: List[Dict[str, Any]] = []
+    for kind, need, same, cost in (("cylinder", "axis", _same_round, _round_cost), ("plane", "normal", _same_flat, _flat_cost)):
+        a = _joined([f for f in old if need in f], same)
+        b = _joined([f for f in new if need in f], same)
+        pairs, gone, came = _paired(*_leftover(a, b, same), cost)
+        for f, g in pairs:
+            said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g)})
+        for word, rest in (("gone", gone), ("new", came)):
+            said += _rest_words(kind, rest, word)
+    return {"same_part": False, "changes": said}
+
+
+#: The measures set beside each other, with the unit each is told in.
+_COUNTS = (("solids", "solids"), ("through_holes", "through holes"), ("faces", "faces"))
+
+
+def facts(part) -> Dict[str, Any]:
+    """Volume, box and counts of a part: a build123d shape, or the path of an STL."""
+    if not hasattr(part, "wrapped"):
+        from maceff_agentcad.meshmeasure import measure_stl
+        md = measure_stl(part)
+        return {k: md[k] for k in ("volume", "bbox_min", "bbox_size", "counts") if k in md}
+    from maceff_agentcad.engines.build123d_worker import _through_holes
+    from maceff_agentcad.extent import part_box
+    low, size, _ = part_box(part)
+    return {"volume": float(part.volume), "bbox_min": list(low), "bbox_size": list(size),
+            "counts": {"solids": len(part.solids()), "faces": len(part.faces()), "through_holes": _through_holes(part)}}
+
+
+def fact_lines(a: Dict[str, Any], b: Dict[str, Any], exact: bool = True) -> List[str]:
+    """The measures that differ, original first. Between meshes the faces are triangles, and not counted."""
+    out = []
+    if "volume" in a and "volume" in b:
+        was, now = a["volume"], b["volume"]
+        if abs(now - was) > 1e-6 * max(abs(was), abs(now)):
+            by = f" ({100 * (now - was) / was:+.3g} %)" if was else ""
+            out.append(f"volume {was:.7g} -> {now:.7g} mm^3{by}")
+    if "bbox_size" in a and "bbox_size" in b:
+        size = [" x ".join(_n(x) for x in m["bbox_size"]) for m in (a, b)]
+        low = ["(" + ", ".join(_n(x) for x in m["bbox_min"]) + ")" for m in (a, b)]
+        if max(abs(x - y) for x, y in zip(a["bbox_size"], b["bbox_size"])) >= SAME_MM:
+            out.append(f"box {size[0]} -> {size[1]} mm")
+        elif max(abs(x - y) for x, y in zip(a["bbox_min"], b["bbox_min"])) >= SAME_MM:
+            out.append(f"box {size[0]} mm, its low corner {low[0]} -> {low[1]}")
+    for key, name in _COUNTS:
+        was, now = ((m.get("counts") or {}).get(key) for m in (a, b))
+        if was is not None and now is not None and was != now and (exact or key != "faces"):
+            out.append(f"{name} {was} -> {now}")
+    return out

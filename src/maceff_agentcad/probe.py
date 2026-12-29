@@ -48,6 +48,8 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     """
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
 
+    from maceff_agentcad.textfile import FileError
+
     b3d = _b3d()
     source = Path(source)
     if source.suffix.lower() in (".step", ".stp"):
@@ -58,7 +60,10 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
         warnings: List[str] = []
         path = str(source.absolute())
         with in_source_folder(path):                      # build() runs there too, as in the worker
-            shape = _harvest(b3d, _execute(path), dict(defines or {}), warnings)
+            namespace = _execute(path)
+            if defines and not callable(namespace.get("build")):
+                raise FileError(f"-D {', '.join(sorted(defines))} can't change {source.name}: it defines no build(**params)")
+            shape = _harvest(b3d, namespace, dict(defines or {}), warnings)
         for w in warnings:
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
         return shape
@@ -298,8 +303,8 @@ def _census_notes(b3d, shape, census) -> List[str]:
 
 # --- sampled points ---------------------------------------------------------------
 
-def sample_points(source: Path, tolerance: Optional[float] = None, defines=None) -> Dict[str, Any]:
-    """Surface points of a shape (tessellation vertices) or of a mesh file."""
+def sample_points(source: Path, tolerance: Optional[float] = None, defines=None, shape=None) -> Dict[str, Any]:
+    """Surface points of a shape (tessellation vertices) or of a mesh file. ``shape``: the source, already loaded."""
     import numpy as np
 
     source = Path(source)
@@ -308,8 +313,7 @@ def sample_points(source: Path, tolerance: Optional[float] = None, defines=None)
         V, _ = read_stl(source)
         pts = np.unique(np.round(V, 6), axis=0)
         return {"source": str(source), "sampler": {"kind": "stl_vertices"}, "points": pts.tolist()}
-    shape = load_shape(source, defines)
-    b3d = _b3d()
+    shape = load_shape(source, defines) if shape is None else shape
     bb = shape.bounding_box()
     diag = math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2)
     tol = tolerance or diag / 1000.0
@@ -334,9 +338,12 @@ def deviation(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> Dic
 
 
 def deviation_stats(A, d) -> Dict[str, Any]:
-    """The summary of distances ``d`` measured at points ``A``: p50, p95, max, rms, n and the worst 5%."""
+    """The summary of distances ``d`` measured at points ``A``: p50, p95, max, rms, n and the worst 5%.
+    A distance under a millionth of the part's diagonal is the arithmetic's, and counts as none."""
     import numpy as np
 
+    A, d = np.asarray(A, dtype=float), np.asarray(d, dtype=float)
+    d = np.where(d < 1e-6 * float(np.linalg.norm(A.max(axis=0) - A.min(axis=0))), 0.0, d)
     return {"p50": float(np.percentile(d, 50)), "p95": float(np.percentile(d, 95)), "max": float(d.max()), "n": int(len(A)),
             "rms": float(np.sqrt((d ** 2).mean())), "worst5": worst_region(A, d)}
 
@@ -428,11 +435,22 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     Two sampled deviations are reported. ``deviation`` is vertex to nearest vertex (its floor is the vertex
     spacing: on a large flat face it reads the spacing, not the gap). ``deviation_surface`` is point to triangle:
     the points of a lattice on one surface to the other surface's triangles (see ``fit.surface_deviation``).
+
+    ``facts`` holds the volume, box and counts of each, ``differences`` the ones that differ as sentences, and
+    ``faces`` what changed between two exact parts, face by face (``changes.face_changes``).
     """
+    from maceff_agentcad import changes
     result: Dict[str, Any] = {"original": str(original), "candidate": str(candidate), "planes": [], "gate": None}
     exact = all(Path(p).suffix.lower() in (".step", ".stp", ".py") for p in (original, candidate))
+    # each source is run once, whatever is read off it
+    so, sc = (load_shape(p, d) if Path(p).suffix.lower() != ".stl" else None
+              for p, d in ((original, None), (candidate, defines)))
+    result["facts"] = {"original": changes.facts(Path(original) if so is None else so),
+                       "candidate": changes.facts(Path(candidate) if sc is None else sc)}
+    result["differences"] = changes.fact_lines(result["facts"]["original"], result["facts"]["candidate"], exact)
+    if exact:
+        result["faces"] = changes.face_changes(so, sc)
     if exact and planes:
-        so, sc = load_shape(original), load_shape(candidate, defines)
         gate_ok = True
         for spec in planes:
             po, _ = parse_plane(spec, so)
@@ -460,15 +478,15 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     elif planes:
         result["planes_note"] = "a mesh source has no exact loops; only the sampled deviation is reported"
     try:
-        po = sample_points(original)["points"]
-        pc = sample_points(candidate, defines=defines)["points"]
+        po = sample_points(original, shape=so)["points"]
+        pc = sample_points(candidate, shape=sc)["points"]
         result["deviation"] = {"candidate_to_original": deviation(pc, po), "original_to_candidate": deviation(po, pc)}
     except ImportError as e:
         result["deviation_error"] = f"scipy unavailable: {e}"
     try:
         from maceff_agentcad import fit as fitmod
         result["deviation_surface"] = fitmod.surface_deviation(
-            fitmod.load_part(original, require_closed=False), fitmod.load_part(candidate, defines, require_closed=False))
+            *(fitmod.load_part(p, require_closed=False) if s is None else s for p, s in ((original, so), (candidate, sc))))
     except ImportError as e:
         result["deviation_surface_error"] = f"scipy unavailable: {e}"
     return result

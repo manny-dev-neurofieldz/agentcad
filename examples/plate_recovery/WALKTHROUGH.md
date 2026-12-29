@@ -16,6 +16,8 @@ A top view suggests holes about 4.8 mm across, about 14 mm apart. The program `s
 $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
 $ maceff_agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -D pitch=14 -D hole_d=4.8 -o cmp_guess
+hole d 5 -> 4.8 along z at x 0, y 0
+hole d 5 -> 4.8 along z at x 15, y 0: moved 1 mm to x 14, y 0
 z=0: loops 4 vs 4 ok
 window outer_hole: p95 1.091, max 1.1
 window middle_hole: p95 0.1, max 0.1
@@ -24,7 +26,7 @@ window middle_hole: p95 0.1, max 0.1
 
 ![Iteration 1: the outer hole, original black, rebuild red](../../docs/images/plate_recovery/v1_outer_hole.png)
 
-**Looked at**: the rebuild's outer hole sits a millimetre inboard of the original's and is a little smaller. **Measured**: the loop-count gate passes, 4 loops against 4, because every hole is there; only the windows find what is wrong. They also tell the two errors apart: the middle hole, which the pitch does not move, is off by 0.1 mm (the radius alone); the outer hole by 1.1 (the radius and the pitch).
+**Looked at**: the rebuild's outer hole sits a millimetre inboard of the original's and is a little smaller. **Measured**: the first lines name both errors, since the two sources are exact: every hole is 0.2 mm too small, and the outer ones stand 1 mm too far in. The loop-count gate passes, 4 loops against 4, because every hole is there; the windows give the same errors as distances: the middle hole, which the pitch does not move, is off by 0.1 mm (the radius alone); the outer hole by 1.1 (the radius and the pitch).
 
 ## Iteration 2: the radius from a section, the pitch from the axes
 
@@ -49,6 +51,7 @@ r 2.5000  center (-15.0000, 0.0000)  sweep 360.00 deg
 $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=plate -o original.step
 Exported:
 $ maceff_agentcad compare original.step examples/plate_recovery/source/plate_rebuild.py --planes z=0 --window outer_hole=11,-4,19,4 --window middle_hole=-4,-4,4,4 -o cmp_recovered
+the same part
 z=0: loops 4 vs 4 ok
 window outer_hole: p95 0, max 0
 window middle_hole: p95 0, max 0
@@ -66,6 +69,6 @@ counts     solids 1, faces 9
 
 ## What this session shows
 
-- A passing loop gate says every feature is there, not that each is in its place: the windows say where.
+- A passing loop gate says every feature is there, not that each is in its place: the lines on what changed say which is not, and a window measures one feature at a time.
 - A window per feature separates errors that a single number would add together.
 - A number read from a probe's exact edge (an axis, an arc) replaces a number read from a picture; nothing is traced.

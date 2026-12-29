@@ -590,6 +590,7 @@ def _closest_on_triangles(P, A, B, C):
 
 
 _DIST_CHUNK = 20000      # points per batch (at most): bounds the candidate pairs held at once
+_FAR = 8                 # lattice spacings: from here on the boxes are quicker than the lattice's points
 _DIST_PAIRS = 2_000_000  # candidate pairs per batch (at most); a batch that gathers more is split
 
 
@@ -617,12 +618,69 @@ def _lattice_classes(lattice):
     return out
 
 
+class _Boxes:
+    """Triangles in blocks that lie together, each block and each triangle with its box: for points far from a
+    surface, near which thousands of its lattice points are about as far as the nearest."""
+
+    BLOCK = 32
+
+    def __init__(self, V, T):
+        import numpy as np
+        self.V, self.T = V, T
+        corners = V[T]
+        self.lo, self.hi = corners.min(axis=1), corners.max(axis=1)
+        mid = (self.lo + self.hi) / 2
+        blocks, stack = [], [np.arange(len(T))]
+        while stack:
+            mine = stack.pop()
+            if len(mine) <= self.BLOCK:
+                blocks.append(mine)
+                continue
+            axis = int(np.argmax(np.ptp(mid[mine], axis=0)))
+            half = len(mine) // 2
+            mine = mine[np.argpartition(mid[mine, axis], half)]
+            stack += [mine[:half], mine[half:]]
+        self.members = np.concatenate(blocks)
+        self.sizes = np.array([len(b) for b in blocks])
+        self.starts = np.cumsum(self.sizes) - self.sizes
+        self.block_lo = np.array([self.lo[b].min(axis=0) for b in blocks])
+        self.block_hi = np.array([self.hi[b].max(axis=0) for b in blocks])
+
+    @staticmethod
+    def _to_box(P, lo, hi):
+        """The distance of each point to its box: no triangle in it is nearer."""
+        import numpy as np
+        return np.sqrt((np.maximum(np.maximum(lo - P, P - hi), 0.0) ** 2).sum(axis=-1))
+
+    def nearest(self, P, upper):
+        """The exact distance of each point to the triangles, given an upper bound on it."""
+        import numpy as np
+        if len(P) * len(self.sizes) > _DIST_PAIRS and len(P) > 1:
+            half = len(P) // 2
+            return np.concatenate([self.nearest(P[:half], upper[:half]), self.nearest(P[half:], upper[half:])])
+        reach = upper + 1e-9
+        i, b = np.nonzero(self._to_box(P[:, None, :], self.block_lo, self.block_hi) <= reach[:, None])
+        n = self.sizes[b]
+        if int(n.sum()) > _DIST_PAIRS and len(P) > 1:
+            half = len(P) // 2
+            return np.concatenate([self.nearest(P[:half], upper[:half]), self.nearest(P[half:], upper[half:])])
+        i = np.repeat(i, n)
+        t = self.members[np.repeat(self.starts[b] - (np.cumsum(n) - n), n) + np.arange(int(n.sum()))]
+        near = self._to_box(P[i], self.lo[t], self.hi[t]) <= reach[i]
+        i, tri = i[near], self.T[t[near]]
+        best = upper.copy()
+        Q = _closest_on_triangles(P[i], self.V[tri[:, 0]], self.V[tri[:, 1]], self.V[tri[:, 2]])
+        np.minimum.at(best, i, np.linalg.norm(Q - P[i], axis=1))
+        return best
+
+
 def _surface_distances(P, lattice, tree=None):
     """Distance from each point to the tessellated surface of ``lattice`` (exact to the tessellation,
     not to the lattice's sample points). The nearest lattice point bounds each distance from above; every
     triangle with a lattice point within that bound plus its own lattice spacing is tested, which includes
     the triangle holding the closest point. Triangles are searched by size class (see
-    :func:`_lattice_classes`) and points go in batches, so the candidate pairs stay few."""
+    :func:`_lattice_classes`) and points go in batches, so the candidate pairs stay few. Points far from the
+    surface have too many lattice points at about the same distance, and ask the triangles' boxes instead."""
     import numpy as np
     from scipy.spatial import cKDTree
     pts, owners, V, T, spacing = lattice
@@ -631,14 +689,18 @@ def _surface_distances(P, lattice, tree=None):
     tree = tree if tree is not None else cKDTree(pts)
     classes = _lattice_classes(lattice)
     out = np.empty(len(P))
+    boxes: List[_Boxes] = []
 
     def refine(Pc, upper):
         """The distance of each point, given an exact upper bound ``upper`` on it."""
         radii = [upper + bound + 1e-9 for _, _, bound in classes]
-        gathered = sum(int(ct.query_ball_point(Pc, r, return_length=True).sum()) for (ct, _, _), r in zip(classes, radii))
-        if gathered > _DIST_PAIRS and len(Pc) > 1:             # too many neighbours at once: split the batch
-            mid = len(Pc) // 2
-            return np.concatenate([refine(Pc[:mid], upper[:mid]), refine(Pc[mid:], upper[mid:])])
+        far = bool(boxes) and float(np.median(upper)) > _FAR * float(spacing)
+        gathered = _DIST_PAIRS + 1 if far else sum(
+            int(ct.query_ball_point(Pc, r, return_length=True).sum()) for (ct, _, _), r in zip(classes, radii))
+        if gathered > _DIST_PAIRS and len(Pc) > 1:             # far from the surface: too many neighbours at once
+            if not boxes:
+                boxes.append(_Boxes(V, T))
+            return boxes[0].nearest(Pc, upper)
         best, seen = upper.copy(), []
         for (ctree, cown, _), r in zip(classes, radii):
             near = ctree.query_ball_point(Pc, r)
