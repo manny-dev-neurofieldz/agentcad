@@ -213,7 +213,7 @@ $ maceff_agentcad export examples/peg_plate/source/peg_plate.py -f step -D part=
 Exported:
 $ maceff_agentcad probe inventory plate.step
 census {'plane': 6, 'cylinder': 3
-3 x hole d 5 along z, through, 6 long: at x -15, y 0, z -4 to 2
+3 x hole d 5 along z, through, 6 long: at x -15, y 0, z -3 to 3
 cylinder r 2.5: axis through (0, 0, -4) along (0, 0, 1)
 $ maceff_agentcad probe rays plate.step --fan 0,0,0:0,0,1:90 --length 12
 brep, exact face crossings
