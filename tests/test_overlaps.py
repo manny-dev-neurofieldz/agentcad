@@ -99,3 +99,48 @@ def test_three_ends_in_the_words():
     head, line = overlaps.overlap_words([row], inside="b")
     assert head == "overlap in 1 place; all of part B is inside part A:"
     assert line == "  2 mm^3, 0.0004 mm deep at (0.00, 0.00, 1.00), box (0.00, 0.00, 0.00) to (1.00, 1.00, 2.00)"
+
+
+def test_an_invalid_cut_is_not_believed(b3d, tmp_path, capsys, monkeypatch):
+    """OpenCASCADE 8 gives the whole smaller ball, marked not valid, for a quarter of all pairs of balls (found by Bez)."""
+    for name, body in (("a", "Sphere(12)"), ("b", "Pos(0, 0, 20) * Sphere(10)")):
+        (tmp_path / f"{name}.py").write_text(f"from build123d import *\nresult = {body}\n")
+    truth = math.pi * (12 + 10 - 20) ** 2 * (20 ** 2 + 2 * 20 * 22 - 3 * 2 ** 2) / (12 * 20)
+    monkeypatch.setattr(type(b3d.Sphere(1)), "is_valid", property(lambda s: False))
+    monkeypatch.setattr(b3d.Shape, "is_valid", property(lambda s: False))
+    with pytest.raises(SystemExit):
+        cli.main(["fit", str(tmp_path / "a.py"), str(tmp_path / "b.py"), "--sweep", "z", "--travel", "4", "--sweep-steps", "2"])
+    out = capsys.readouterr().out
+    assert "exact cut of the two is not a valid body" in out and "ESTIMATED" in out and "overlap in" not in out
+    assert "clearance 0 mm\n" in out and "insertion at 0 mm out: interference ~" in out
+    res = fit.fit(tmp_path / "a.py", tmp_path / "b.py")
+    assert res["interference_cut_failed"] and res["interference_mm3"] == pytest.approx(truth, rel=0.02)
+    assert fit.fit_record(res)["interference_cut_failed"] and "overlaps" not in res
+
+
+def test_many_pairs_of_balls_have_the_volume_of_their_lens(b3d):
+    import random
+    rnd = random.Random(8)
+    for _ in range(25):
+        r, s = rnd.uniform(3, 12), rnd.uniform(3, 12)
+        d = r + s - rnd.uniform(0.3, 1.5)
+        turn = b3d.Rot(rnd.uniform(0, 360), rnd.uniform(0, 360), 0)
+        a, b = b3d.Sphere(r), turn * b3d.Pos(0, 0, d) * b3d.Sphere(s)
+        lens = math.pi * (r + s - d) ** 2 * (d * d + 2 * d * (r + s) - 3 * (r - s) ** 2) / (12 * d)
+        assert fit.interference(a, b) == pytest.approx(lens, rel=0.08)
+
+
+def test_a_place_that_cannot_be_meshed_keeps_its_volume_and_box(b3d, monkeypatch):
+    def fails(*_):
+        raise AttributeError("no triangulation")
+    monkeypatch.setattr(overlaps, "_points_of", fails)
+    rows, _ = places(b3d, b3d.Box(10, 10, 10), b3d.Pos(9, 0, 0) * b3d.Box(10, 10, 10))
+    assert "depth_mm" not in rows[0] and "deep" not in overlaps.overlap_words(rows)[1]
+
+
+def test_the_census_does_not_believe_an_invalid_cut_either(b3d, monkeypatch):
+    from maceff_agentcad import census
+    monkeypatch.setattr(b3d.Shape, "is_valid", property(lambda s: False))
+    said = []
+    assert census._common(b3d.Box(2, 2, 2), b3d.Box(1, 1, 1), said, "the lid") == 0.0
+    assert len(said) == 1 and said[0].startswith("the lid: ValueError: the kernel's cut is not a valid body")

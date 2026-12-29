@@ -129,7 +129,10 @@ def overlaps(a, b, common) -> List[Dict[str, Any]]:
         out.append({"mm3": float(body.volume), "min": lo, "max": hi})
         if len(out) > DEPTHS:
             continue
-        points = _points_of(body, max(fit._diagonal(body) / 2000.0, 1e-5))
+        try:
+            points = _points_of(body, max(fit._diagonal(body) / 2000.0, 1e-5))
+        except (AttributeError, RuntimeError):        # a body the kernel cannot mesh keeps its volume and its box
+            continue
         if len(points) == 0:
             continue
         found = [(*_deepest(body, points, surface), name) for name, surface in surfaces]

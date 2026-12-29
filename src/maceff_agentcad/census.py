@@ -265,6 +265,8 @@ def _volume(shape, said: Optional[List[str]] = None, what: str = "") -> float:
 def _common(a, b, said: Optional[List[str]] = None, what: str = "") -> float:
     try:
         both = a & b
+        if both is not None and not all(s.is_valid for s in (both if isinstance(both, list) else [both])):
+            raise ValueError("the kernel's cut is not a valid body, and its volume can be far off")
         return 0.0 if both is None else _volume(both, said, what)        # None: they share no volume
     except Exception as e:
         return _failed(said, what, e, 0.0)

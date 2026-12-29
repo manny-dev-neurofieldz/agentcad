@@ -1624,15 +1624,16 @@ def cmd_fit(args):
         res["verdicts"] = fitmod.judge_windows(res["windows"], nominals)
     for side, m in (res.get("mesh_sides") or {}).items():
         print(f"  part {side.upper()} is a mesh: {m['triangles']} triangles, mean edge {m['mean_edge_mm']:.3g} mm")
+    if res.get("interference_cut_failed"):
+        print("  the kernel's exact cut of the two is not a valid body, so the overlap is estimated and its places are not listed")
+    good_to = f" (to {res['clearance_spacing_mm']:.3g} mm)" if "clearance_spacing_mm" in res else ""
     if res.get("interference_unresolved"):
-        print(f"interference UNRESOLVED (ESTIMATED: {res['interference_note']}); clearance {res['clearance_mm']:.4g} mm "
-              f"(to {res['clearance_spacing_mm']:.3g} mm)")
+        print(f"interference UNRESOLVED (ESTIMATED: {res['interference_note']}); clearance {res['clearance_mm']:.4g} mm{good_to}")
     elif res.get("interference_estimated"):
         spacing = res.get("interference_spacing_mm")
         how = (f"columns {spacing:.3g} mm apart, uncertainty +/- {res['interference_uncertainty_mm3']:.3g} mm^3"
                if spacing else res.get("interference_note", "no overlap"))
-        print(f"interference ~{res['interference_mm3']:.4g} mm^3 (ESTIMATED: {how}); clearance {res['clearance_mm']:.4g} mm "
-              f"(to {res['clearance_spacing_mm']:.3g} mm)")
+        print(f"interference ~{res['interference_mm3']:.4g} mm^3 (ESTIMATED: {how}); clearance {res['clearance_mm']:.4g} mm{good_to}")
     else:
         print(f"interference {res['interference_mm3']:.4g} mm^3; clearance {res['clearance_mm']:.4g} mm")
         for line in overlap_words(res.get("overlaps") or [], res.get("all_inside", "")):
