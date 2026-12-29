@@ -7,7 +7,9 @@ whose backend is missing still constructs, and reports ``available() ==
 False`` so callers can say why rather than crash.
 """
 
+import ast
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Type
 
 from maceff_agentcad.engine import CADEngine
@@ -39,6 +41,23 @@ def list_engines() -> List[str]:
 def engine_extensions() -> Dict[str, str]:
     """Registered engine name -> source file extension (with dot)."""
     return {name: cls.FILE_EXTENSION for name, cls in _REGISTRY.items()}
+
+
+def engines_of(source) -> List[str]:
+    """The engines a source can be for, read without running it: those that read its kind of file, and of several (two
+    engines run Python) the ones whose package it imports. All of them when it imports none: a program may get its
+    package through a module of its own."""
+    source = Path(source)
+    names = [name for name, ext in engine_extensions().items() if ext == source.suffix.lower()]
+    if len(names) < 2:
+        return names
+    try:
+        tree = ast.parse(source.read_text(encoding="utf-8-sig", errors="replace"))
+    except (OSError, SyntaxError):
+        return names                                       # the engine reports the syntax
+    roots = {a.name.partition(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names}
+    roots |= {(node.module or "").partition(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    return [name for name in names if name in roots] or names
 
 
 def all_export_formats() -> List[str]:
