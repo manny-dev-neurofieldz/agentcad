@@ -288,7 +288,8 @@ table also travels in the session's print manifest (`slice_intent`).
 `gcode supports` says where supports touch the part, found from the toolpaths themselves: support extrusion
 under the part's own extrusion within a Z window of the slicer's contact distance plus two layer heights (the
 feature labels alone miss organic supports, which end in tips with no interface layer). Contacts are grouped
-into bands, each with its object, height range, area and bed position:
+into bands, one for each place supports touch (their lines lie apart; strips up to 3.5 mm apart are one place),
+each with its object, height range, area and bed position:
 
 ```bash
 maceff_agentcad gcode supports plate.bgcode                                   # bands in the bed frame
@@ -297,7 +298,7 @@ maceff_agentcad gcode supports plate.bgcode --placement plate.placement.json  # 
 ```
 
 A placement sidecar (schema `maceff_agentcad.placement/1`) records, per slicer label, the STL and its offset on the
-bed. With it, each band is located in its object's own frame and checked against the mesh: on an outer surface,
+bed. With it, each band is located in its object's own frame and checked against the mesh: open to a side,
 or walled in on every side (a bore or pocket), which is an error (exit status 1): such supports are hard to
 remove and foul the fit.
 
@@ -320,7 +321,8 @@ maceff_agentcad gcode view plate.bgcode -o plate.toolpaths.html --placement plat
 as B minus A: the stated printing time, the filament used (the summary's total beside the total the file
 states, in mm and in grams), layers and top height, the support share, the contact bands that `gcode supports`
 finds (count and area; bands under `--min-area`, 1 mm2 by default, are counted apart and said so), and the
-extrusion of each object, where an object in only one file gets a row of its own. Under the table it lists the
+extrusion of each object, where an object in only one file gets a row of its own. An object whose size differs is
+listed with both sizes, and as turned or scaled when it is. Under the table it lists the
 settings that differ between the two embedded configurations (the first 20, with a count of the rest;
 `--all-settings` lists every one). Credentials and local paths in a configuration are never compared or shown.
 `--json` prints the record, schema `maceff_agentcad.gcode.compare/1`: `a`, `b`, `delta` (B minus A) and `settings`.

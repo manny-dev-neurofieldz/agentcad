@@ -1,4 +1,7 @@
 """Support contact from the toolpaths: a part printed over a support block, three thin layers up."""
+import subprocess
+import sys
+
 import pytest
 from maceff_agentcad.gcode import model as gm, supports as sp
 
@@ -370,3 +373,122 @@ def test_each_band_is_coloured_by_its_own_region_and_one_not_checked_is_grey(tmp
                id(bands[2]): (None, None, None, None, "its STL could not be read: no region check")}
     cli._supports_png(tmp_path / "s.png", bands, sp.load_placement(p), {}, tmp_path, regions)
     assert colours == ["seagreen", "red", "darkgray"], colours
+
+
+# --- places, copies and the STL that was placed -------------------------------------------------------------
+
+def _strip(x, y, z, object="part", length=2.0, width=0.45):
+    """A strip of contact ``length`` long along x, as one support line leaves it."""
+    cells = [(x + 0.25 * k, y, z) for k in range(int(length / 0.25))]
+    return sp.Band(object, (int(z / 0.2), int(z / 0.2)), (z, z), (x, y), (x + length, y + 0.25), round(length * width, 1),
+                   len(cells), cells)
+
+
+def test_the_strips_of_one_place_are_one_band_whatever_their_size():
+    ledge = [_strip(0, 2.4 * k, 10.0) for k in range(5)]                     # 5 support lines under a flat ledge
+    slope = [_strip(20 + 2.4 * k, 0, 10 + 2.4 * k, length=0.5) for k in range(5)]   # and under a 45 degree slope
+    bands = sp.join(ledge + slope + [_strip(0, 30, 10.0)] + [_strip(0, 2.4, 10.0, object="other")])
+    assert [(b.object, b.points) for b in bands] == [("other", 8), ("part", 40), ("part", 10), ("part", 8)]
+    whole = bands[1]
+    assert whole.xy_min == (0, 0) and whole.xy_max == (2.0, pytest.approx(9.85)) and whole.z == (10.0, 10.0)
+    assert whole.area_mm2 == 4.5 and len(whole.cells) == 40                  # 5 x 2 mm x 0.45 mm
+    assert bands[2].z == (10.0, pytest.approx(19.6))
+    assert sp.join([]) == []
+
+
+def test_places_apart_or_told_apart_by_the_key_stay_apart():
+    near, far = [_strip(0, 0, 5.0), _strip(0, 3.4, 5.0)], [_strip(0, 0, 5.0), _strip(0, 3.7, 5.0)]
+    assert len(sp.join(near)) == 1 and len(sp.join(far)) == 2                # the reach is 3.5 mm
+    assert len(sp.join(near, key=lambda b: b.xy_min[1])) == 2
+
+
+def _sidecar(folder, stl, copies=1, name="ledge", at=0.0):
+    import hashlib
+    import json
+    T = [[1, 0, 0, at], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    far = [[1, 0, 0, 500], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+    p = folder / "plate.placement.json"
+    p.write_text(json.dumps({"schema": "maceff_agentcad.placement/2", "instances": [
+        {"part": name, "copy": k + 1, "stl": stl.name, "transform": T if k == copies - 1 else far,
+         "sha256": hashlib.sha256(stl.read_bytes()).hexdigest()} for k in range(copies)]}))
+    return p
+
+
+def test_a_copy_is_found_by_the_number_the_slicer_gives_it(tmp_path):
+    f, _ = _ledge_plate(tmp_path, (10.0, 1.0))
+    placement = sp.load_placement(_sidecar(tmp_path, tmp_path / "ledge.stl", copies=2))
+    assert sp.entry(placement, "ledge (Instance 1)") is placement["ledge"]
+    assert sp.entry(placement, "ledge (Instance 2)") is placement["ledge (2)"]
+    assert sp.entry(placement, "ledge (2)") is placement["ledge (2)"]
+    assert sp.entry(placement, "ledge (Instance 3)") is None and sp.entry(placement, None) is None
+    # the second copy stands where the supports are, in its bore; the first is far away
+    f.write_text(TEXT.replace("ledge.stl", "ledge (Instance 2)"))
+    r = _supports(f, "--placement", tmp_path / "plate.placement.json")
+    assert r.returncode == 1 and "ERROR: walled in on every side" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_stl_is_the_one_that_was_placed_or_none(tmp_path):
+    exports, staged = tmp_path / "exports", tmp_path / "exports" / "stage_x"
+    staged.mkdir(parents=True)
+    f, _ = _ledge_plate(exports, (10.0, 1.0))
+    f.write_text(TEXT.replace("ledge.stl", "ledge"))
+    p = _sidecar(staged, exports / "ledge.stl")
+    r = _supports(f, "--placement", p)                       # the project's export lies above the staged folder
+    assert r.returncode == 1 and "walled in on every side" in r.stdout, r.stdout + r.stderr
+    r = _supports(f, "--placement", p, "--stl-root", staged)              # told where to look, it looks nowhere else
+    assert r.returncode == 0 and f"STL not found under {staged}: no region check" in r.stdout, r.stdout + r.stderr
+    (exports / "ledge.stl").write_bytes((exports / "ledge.stl").read_bytes() + b" ")        # exported again since
+    r = _supports(f, "--placement", p)
+    assert r.returncode == 0 and "is not the STL that was placed" in r.stdout, r.stdout + r.stderr
+
+
+def test_small_strips_in_a_bore_add_up_and_stay_apart_from_those_outside_its_wall(tmp_path):
+    """Supports in lines of 0.2 mm2 each: none was listed, so none failed the check."""
+    pv = pytest.importorskip("pyvista")
+    ring = [pv.Cylinder(center=(10.0, 10.0, 0.0), radius=r, height=4, direction=(0, 0, 1), capping=False, resolution=64)
+            for r in (5.0, 6.0)]                                             # a wall 1 mm thick
+    (ring[0] + ring[1]).save(str(tmp_path / "ledge.stl"))
+    dots = [(x, y) for x in (7.0, 9.0, 11.0, 13.0) for y in (8.2, 10.2, 12.2)] + [(17.5, y) for y in (8.2, 10.2, 12.2)]
+    line = "G1 X{0} Y{1}\nG1 X{2} Y{1} E.1\n"
+    held = ";TYPE:Support material\n;WIDTH:0.45\n" + "".join(line.format(x, y, x + 0.4) for x, y in dots)
+    over = ";TYPE:Bridge infill\n;WIDTH:0.45\n" + "".join(line.format(x, y, x + 0.4) for x, y in dots)
+    f = tmp_path / "ledge.gcode"
+    f.write_text("M83\nM486 S0\nM486 Aledge\n" + _layer(0.15, held) + _layer(0.30, ELSEWHERE) + _layer(0.45, over))
+    strips = sp.find_contacts(gm.parse(f.read_text()), contact_distance=0.25)
+    assert len(strips) == 15 and max(b.area_mm2 for b in strips) < 1
+    import json
+    run = [sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())"]
+    p = _sidecar(tmp_path, tmp_path / "ledge.stl")
+    r = subprocess.run(run + ["gcode", "supports", str(f), "--placement", str(p), "--json", "--min-area", "0.5"],
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert sorted((b["region"], b["region_votes"][b["region"]] >= n) for b, n in zip(json.loads(r.stdout), (12, 3))) \
+        == [("cavity", True), ("outside", True)]
+
+
+def test_stage_reads_a_slice_against_the_very_stls_it_placed(tmp_path, monkeypatch, capsys):
+    """The export of a part lies in another folder than the staged project, and copies are named by the slicer."""
+    from maceff_agentcad import cli
+    from maceff_agentcad.commands import stage
+    parts, out = tmp_path / "somewhere" / "exports", tmp_path / "staged"
+    parts.mkdir(parents=True)
+    out.mkdir()
+    _ledge_plate(parts, (10.0, 1.0))
+    project = out / "plate.3mf"
+    project.write_bytes(b"a project")
+
+    class Target:
+        name = "fake"
+
+        def slice(self, project_file, folder):
+            made = folder / "plate.gcode"
+            text = TEXT.replace("ledge.stl", "ledge (Instance 2)").replace("G1 X0 Y1\nG1 X10 Y1", "G1 X7 Y0\nG1 X10 Y0")
+            made.write_text(text + "; prusaslicer_config = begin\n"
+                            "; support_material_contact_distance = 0.25\n; prusaslicer_config = end\n")
+            return made
+
+    monkeypatch.setattr(cli, "cmd_gcode_check", lambda a: 0)
+    written = [project, _sidecar(out, parts / "ledge.stl", copies=2)]
+    assert stage._slice_and_read(Target(), written, out, tmp_path, (), [parts / "ledge.stl"]) == 0
+    said = capsys.readouterr().out
+    assert "walled in on every side" in said and "no region check" not in said and "placement unknown" not in said, said

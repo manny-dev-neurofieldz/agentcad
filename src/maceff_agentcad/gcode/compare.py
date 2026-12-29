@@ -112,7 +112,7 @@ def describe(s: Sliced, min_area: float = DEFAULT_MIN_AREA) -> Dict:
     distance = supports.contact_distance_from(s.config)
     sizes = object_sizes(s) if known else {}       # without feature comments a brim cannot be told from the part
     if known:
-        bands = supports.find_contacts(s.model, contact_distance=distance)
+        bands = supports.join(supports.find_contacts(s.model, contact_distance=distance))
         kept = [b for b in bands if b.area_mm2 >= min_area]
         rest = [b for b in bands if b.area_mm2 < min_area]
         contacts: Dict = {"count": len(kept), "area_mm2": round(sum(b.area_mm2 for b in kept), 1),
