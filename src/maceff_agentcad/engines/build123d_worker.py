@@ -254,6 +254,9 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
             "solids": len(shape.solids()), "faces": len(shape.faces()),
             "edges": len(shape.edges()), "vertices": len(shape.vertices()),
         }
+        holes = _through_holes(shape)
+        if holes is not None:
+            m["counts"]["through_holes"] = holes
     except Exception as e:
         m["counts_error"] = _last_line(e)
     try:
@@ -294,6 +297,23 @@ def _face_census(b3d, shape) -> Dict[str, int]:
         name = str(f.geom_type).split(".")[-1].upper()
         census[_CENSUS_NAMES.get(name, "other")] += 1
     return census
+
+
+def _through_holes(shape) -> Optional[int]:
+    """The ways through the solids: one for a tube, none for a cup or a hollow ball, three where two drilled holes
+    cross. From each shell's Euler number: points less edges plus faces, a face with a hole in it counting one less for
+    each. None for a shell that isn't closed, and for a part with no shell."""
+    from OCP.BRep import BRep_Tool
+
+    shells = shape.shells()
+    twice = 0
+    for shell in shells:
+        if not BRep_Tool.IsClosed_s(shell.wrapped):
+            return None
+        # build123d leaves out edges without length: the pole of a sphere, the tip of a cone
+        points, edges, faces, loops = (len(found) for found in (shell.vertices(), shell.edges(), shell.faces(), shell.wires()))
+        twice += 2 - (points - edges + faces - (loops - faces))
+    return twice // 2 if shells and twice % 2 == 0 else None
 
 
 def _twisted_faces(b3d, shape, samples: int = 5, max_turn_deg: float = 60.0) -> List[Dict[str, Any]]:

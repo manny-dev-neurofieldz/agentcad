@@ -746,9 +746,8 @@ class DesignSession:
 
     def rules(self) -> Dict[str, Any]:
         """The tray's limits as the engine holds them now, with the layer that set each."""
-        return {"expected_solids": int(self.engine.setting("expected_solids")),
-                "short_edge_mm": float(self.engine.setting("short_edge_mm")),
-                "limits_from": {k: self.engine.setting_layer(k) for k in ("expected_solids", "short_edge_mm")}}
+        from maceff_agentcad.report import rules_of
+        return rules_of(self.engine)
 
     def rejudge(self) -> None:
         """Judge every stored iteration's measurements against the current rules."""

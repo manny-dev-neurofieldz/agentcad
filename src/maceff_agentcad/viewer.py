@@ -238,16 +238,13 @@ def _load_session_banner(state_file: Path) -> Optional[str]:
 def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
     """Each iteration's findings, judged now from the measurements a session state file stored,
     against the engine's current rules (what the session would say if it were loaded)."""
-    from maceff_agentcad.report import rejudge
+    from maceff_agentcad.report import rejudge, rules_of
     by_version: Dict[int, List[Dict]] = {}
     if not state_file.exists():
         return by_version
     try:
         iterations = json.loads(state_file.read_text(encoding="utf-8")).get("iterations", [])
-        rules = {"expected_solids": int(engine.setting("expected_solids")),
-                 "short_edge_mm": float(engine.setting("short_edge_mm")),
-                 "limits_from": {k: engine.setting_layer(k) for k in ("expected_solids", "short_edge_mm")}}
-        for it, report in zip(iterations, rejudge(iterations, **rules)):
+        for it, report in zip(iterations, rejudge(iterations, **rules_of(engine))):
             if report is not None:
                 by_version[int(it["number"])] = [f.to_dict() for f in report.findings]
     except (OSError, ValueError, KeyError, TypeError) as e:

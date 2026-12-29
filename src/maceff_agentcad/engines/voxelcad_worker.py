@@ -258,9 +258,9 @@ def _render(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     t0 = time.time()
     mesh = model.render_surface_mesh(**_surface_kwargs(job, model))
     out["metadata"]["surface"] = _surface_record(job, model, triangles=int(mesh.n_cells), seconds=round(time.time() - t0, 3))
-    from maceff_agentcad.meshmeasure import count_bodies
+    from maceff_agentcad.meshmeasure import mesh_counts
     try:                # the bodies of the mesh: what the file holds and a printer builds, not the voxels' pieces
-        out["metadata"]["counts"] = {"solids": count_bodies(mesh.points.astype(float), mesh.faces.reshape(-1, 4)[:, 1:])}
+        out["metadata"]["counts"] = mesh_counts(mesh.points.astype(float), mesh.faces.reshape(-1, 4)[:, 1:])
     except (ImportError, TypeError, ValueError, MemoryError) as e:
         out["metadata"]["counts_error"] = _last_line(e)
     if not mesh.n_cells:

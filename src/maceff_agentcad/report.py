@@ -8,6 +8,8 @@ the failures this project has met:
 
 * a body count other than the one expected (a part in three pieces renders
   whole from every angle);
+* another number of through holes than the designer stated (one that ends
+  blind, or that a voxel mesh closed);
 * edges shorter than the short-edge threshold (a skim ridge no fillet can
   cross);
 * an invalid B-rep;
@@ -22,12 +24,12 @@ engine did not report prints as "n/a"; nothing is guessed.
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from maceff_agentcad.engine import warning_text
+from maceff_agentcad.engine import UNIVERSAL_SETTINGS, warning_text
 from maceff_agentcad.findings import Finding
 
 _CENSUS_ORDER = ("plane", "cylinder", "cone", "sphere", "torus", "bspline", "other")
 _ANALYTIC_CURVED = ("cylinder", "cone", "sphere", "torus")
-_COUNT_ORDER = ("solids", "faces", "edges", "vertices")
+_COUNT_ORDER = ("solids", "faces", "edges", "vertices", "through_holes")
 _ZERO_CHANGE_REL = 1e-9
 _TWIST_AREA_FRAC = 0.02   # a twisted face smaller than this share of the part is a thread flank, not a loft
 BSPLINE_HIDES_FRACTION = 0.9   # at or above this share of BSpline faces the census cannot see analytic types
@@ -122,9 +124,19 @@ def _box_of_grid(md: Mapping[str, Any]) -> bool:
     return isinstance(surface, dict) and "exact" not in surface
 
 
+def rules_of(engine) -> Dict[str, Any]:
+    """The report's limits as an engine holds them now, with the layer that set each."""
+    holes = engine.setting("expected_through_holes")
+    return {"expected_solids": int(engine.setting("expected_solids")),
+            "expected_through_holes": None if holes is None else int(holes),
+            "short_edge_mm": float(engine.setting("short_edge_mm")),
+            "limits_from": {k: engine.setting_layer(k) for k in UNIVERSAL_SETTINGS}}
+
+
 def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                    source_changed: Optional[bool] = None,
                    expected_solids: Optional[int] = None,
+                   expected_through_holes: Optional[int] = None,
                    short_edge_mm: float = 0.25,
                    limits_from: Optional[Mapping[str, str]] = None) -> Report:
     """Compare the current iteration's metadata with the previous one's.
@@ -171,15 +183,15 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
     parts = []
     for name in _COUNT_ORDER:
         if name in counts:
-            v = int(counts[name])
+            v, label = int(counts[name]), name.replace("_", " ")
             if name in pcounts:
                 d = v - int(pcounts[name])
                 rep.deltas[f"counts.{name}"] = d
                 if d:
                     changed_any = True
-                parts.append(f"{name} {v} ({'+' if d >= 0 else ''}{d})")
+                parts.append(f"{label} {v} ({'+' if d >= 0 else ''}{d})")
             else:
-                parts.append(f"{name} {v}")
+                parts.append(f"{label} {v}")
     rep.lines.append(f"{'counts':<10} " + (", ".join(parts) if parts else "n/a"))
 
     # --- census -------------------------------------------------------------
@@ -228,6 +240,17 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                  f"solids {solids} != expected {expect}: the part is in pieces (or joined to another)",
                  why="a part that renders whole can be several bodies", layer=layer_of.get("expected_solids", "default"),
                  fix="join the bodies (or separate them), or set expected_solids for a multi-body part")
+    holes, holes_expected = counts.get("through_holes"), expected_through_holes
+    if holes_expected is not None and solids is not None and holes != holes_expected:
+        rep.warn("through_hole_count", "through_holes", holes, str(holes_expected),
+                 f"through holes {holes} != expected {holes_expected}: one is blind, closed or missing, or there is one too many"
+                 if holes is not None else
+                 f"through holes not counted, so the {holes_expected} expected are not confirmed: the surface isn't closed, or the "
+                 "part was measured before agentcad counted them",
+                 why="a hole that ends inside the part, or that a mesh closes, looks open from one side",
+                 layer=layer_of.get("expected_through_holes", "default"),
+                 fix="section the part along each hole; on a voxel grid make the voxels smaller or the hole wider. "
+                     "Two holes that cross count for three")
     if cur.get("short_edges"):
         rep.warn("short_edge", "short_edges", cur["short_edges"], f"none under {short_edge_mm:g} mm",
                  f"{cur['short_edges']} edge(s) shorter than {short_edge_mm:g} mm "
@@ -268,6 +291,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
 
 
 def rejudge(records: Sequence[Mapping[str, Any]], *, expected_solids: Optional[int] = None,
+            expected_through_holes: Optional[int] = None,
             short_edge_mm: float = 0.25, limits_from: Optional[Mapping[str, str]] = None) -> List[Optional[Report]]:
     """The reports of a run of iteration records (each with ``metadata`` and ``source_hash``),
     judged against the given rules: what a stored session says under today's settings. A record
@@ -283,7 +307,8 @@ def rejudge(records: Sequence[Mapping[str, Any]], *, expected_solids: Optional[i
         if prev is not None and prev.get("source_hash") and rec.get("source_hash"):
             changed = prev["source_hash"] != rec["source_hash"]
         reports.append(feature_effect(prev.get("metadata") if prev else None, meta, source_changed=changed,
-                                      expected_solids=expected_solids, short_edge_mm=short_edge_mm,
+                                      expected_solids=expected_solids, expected_through_holes=expected_through_holes,
+                                      short_edge_mm=short_edge_mm,
                                       limits_from=limits_from))
     return reports
 
