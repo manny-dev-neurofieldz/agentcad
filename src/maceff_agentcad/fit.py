@@ -6,6 +6,7 @@ with its own defines), poses the second, and reports:
 
 * ``interference_mm3``: the volume of their intersection (zero is the only
   passing value for parts that must not touch);
+* where they overlap, place by place, and how deep (``maceff_agentcad.overlaps``);
 * ``clearance_mm``: the minimum distance between the bodies (line-to-line
   mates read 0.000 here while every single-part instrument passes);
 * per named window, the minimum distance between the two surfaces inside
@@ -243,15 +244,27 @@ def pose_matrix(shape, matrix: Sequence[Sequence[float]]):
 
 def interference(a, b) -> float:
     """The volume both bodies occupy: exact for two shapes, an estimate (see :func:`estimate_interference`)
-    when either is a mesh."""
+    when either is a mesh, or when the kernel's own answer is not a valid body."""
     if _is_mesh(a) or _is_mesh(b):
         return estimate_interference(a, b)["mm3"]
+    over, common = _shared(a, b)
+    return estimate_interference(a, b)["mm3"] if over is None else over
+
+
+def _shared(a, b):
+    """The volume two shapes share and the material itself (None when there is none, or when the boolean raised).
+    The volume is None when the kernel's answer is not a valid body: its volume is then wrong, by a factor of up to
+    hundreds (two balls: the whole of the smaller one)."""
     try:
         common = a & b
-        return float(common.volume) if common is not None else 0.0
+        if common is None:
+            return 0.0, None
+        if not all(s.is_valid for s in (common if isinstance(common, list) else [common])):
+            return None, None
+        return float(common.volume), common
     except Exception as e:  # a failed boolean is reported, never read as zero
         print(f"maceff_agentcad fit: intersection failed ({e}); interference unknown", file=sys.stderr)
-        return float("nan")
+        return float("nan"), None
 
 
 SWEEP_REFINE_POINTS = 0           # kept for callers: the column method has no refinement budget (see estimate_interference)
@@ -435,10 +448,24 @@ def estimate_interference(a, b, points: int = LATTICE_POINTS, refine_points: int
     cell = float(h[0] * h[1])
     mm3 = float(length.sum()) * cell
     unc = _outline_error(length.reshape(int(n[0]), int(n[1])), cell) + int(bad.sum()) * cell * float(hi[2] - lo[2])
+    i, j = np.nonzero(length.reshape(int(n[0]), int(n[1])) > 0)      # the box of the overlap itself, not of the parts' boxes
+    out["overlap_box_mm"] = [float((i.max() - i.min() + 1) * h[0]), float((j.max() - j.min() + 1) * h[1]),
+                             float(hi[2] - lo[2])] if len(i) else [0.0, 0.0, 0.0]
     out.update(mm3=mm3, spacing_mm=float(h.max()), spacing_axes_mm=[float(h[0]), float(h[1])],
                refined_spacing_mm=float(h.max()), refine_levels=0, uncertainty_mm3=unc, points=ncol,
                refine_points=0, columns_unreadable=int(bad.sum()))
     return out
+
+
+def _estimate_shapes(a, b, points: int = LATTICE_POINTS) -> Dict[str, Any]:
+    """:func:`estimate_interference` for two exact shapes whose cut failed. A mesh is its own facets; a round shape
+    lies up to a sag of diagonal / 2000 outside its facets, so the uncertainty takes that depth over the faces of
+    the overlap's box as well."""
+    est = estimate_interference(a, b, points, 0)
+    if est["mm3"] > 0:
+        x, y, z = est["overlap_box_mm"]
+        est["uncertainty_mm3"] += max(_diagonal(a), _diagonal(b)) / 2000.0 * 2.0 * (x * y + y * z + z * x)
+    return est
 
 
 def clearance(a, b, step: Optional[float] = None) -> float:
@@ -855,15 +882,17 @@ def _moved(part, vec):
 
 def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10) -> List[Dict[str, Any]]:
     """Interference of ``b`` at each step as it slides ``travel`` along ``axis`` into place (from out to in).
-    With a mesh on either side each row is an estimate (``estimated`` true, with its ``spacing_mm``)."""
+    With a mesh on either side, or where the exact cut fails, a row is an estimate (``estimated`` true, with its ``spacing_mm``)."""
     unit = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis.lower()]
     estimated = _is_mesh(a) or _is_mesh(b)
     rows: List[Dict[str, Any]] = []
     for i in range(steps, -1, -1):
         s = travel * i / steps
         moved = _moved(b, [unit[0] * s, unit[1] * s, unit[2] * s])
-        if estimated:
-            e = estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS)
+        over = None if estimated else _shared(a, moved)[0]
+        if over is None:
+            e = (estimate_interference(a, moved, SWEEP_LATTICE_POINTS, SWEEP_REFINE_POINTS) if estimated
+                 else _estimate_shapes(a, moved, SWEEP_LATTICE_POINTS))
             row = {"offset_mm": s, "interference_mm3": e["mm3"], "estimated": True, "spacing_mm": e["spacing_mm"],
                    "uncertainty_mm3": e["uncertainty_mm3"]}
             finest = e.get("refined_spacing_mm") or e.get("spacing_mm")
@@ -872,7 +901,7 @@ def insertion_sweep(a, b, axis: str = "z", travel: float = 10.0, steps: int = 10
                 row.update(interference_mm3=None, unresolved=True, estimate_mm3=e["mm3"])
             rows.append(row)
         else:
-            rows.append({"offset_mm": s, "interference_mm3": interference(a, moved)})
+            rows.append({"offset_mm": s, "interference_mm3": over})
     return rows
 
 
@@ -927,15 +956,19 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
     meshes = {side: part.summary() for side, part in (("a", a), ("b", b)) if _is_mesh(part)}
     if meshes:
         result["mesh_sides"] = meshes
-    if meshes:
-        est = estimate_interference(a, b)
+    over, common = (None, None) if meshes else _shared(a, b)
+    if over is None:
+        est = estimate_interference(a, b) if meshes else _estimate_shapes(a, b)
+        if not meshes:
+            result["interference_cut_failed"] = True
         result.update(interference_mm3=est["mm3"], interference_estimated=True, interference_method=est["method"],
                       interference_spacing_mm=est["spacing_mm"], interference_uncertainty_mm3=est["uncertainty_mm3"])
         if est.get("note"):
             result["interference_note"] = est["note"]
         c = clearance(a, b, sample_step)
         result["clearance_mm"] = 0.0 if est["mm3"] > 0 else c
-        result["clearance_spacing_mm"] = sample_step or _diagonal(a) / 100.0
+        if meshes:                                   # between two shapes the clearance is exact
+            result["clearance_spacing_mm"] = sample_step or _diagonal(a) / 100.0
         finest = est.get("refined_spacing_mm") or est.get("spacing_mm")
         if est["mm3"] <= 0 and finest and c < finest:
             # no lattice point fell inside both, yet the surfaces come closer than the lattice can see: an overlap
@@ -945,10 +978,16 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
                                             f"than the finest lattice spacing {finest:.3g} mm: an overlap thinner than "
                                             f"that cannot be told from a gap")
     else:
-        over = interference(a, b)
         # the kernel measures between surfaces: a body deep inside the other's material is far from its surface
         result.update(interference_mm3=over, interference_estimated=False,
                       clearance_mm=0.0 if over > 0 else clearance(a, b))
+        if over > 0:
+            from maceff_agentcad.overlaps import overlaps, swallowed
+            try:
+                result["overlaps"] = overlaps(a, b, common)
+                result["all_inside"] = swallowed(a, b, over)
+            except ImportError as e:
+                result["overlaps_error"] = f"scipy unavailable: {e}"
     if windows:
         try:
             result["windows"] = window_clearances(a, b, windows, step=sample_step)
@@ -1181,10 +1220,13 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     keep = ("a", "b", "a_defines", "b_defines", "pose", "interference_mm3", "clearance_mm",
             "windows", "verdicts", "contact_mm", "mesh_sides", "interference_estimated", "interference_spacing_mm",
             "interference_uncertainty_mm3", "clearance_spacing_mm", "interference_unresolved",
-            "interference_estimate_mm3", "interference_note")
+            "interference_estimate_mm3", "interference_note", "interference_cut_failed")
     record: Dict[str, Any] = {"recorded": datetime.now().astimezone().isoformat(timespec="seconds"),
                               "mate": mate or res.get("pose", {}).get("mate")}
     record.update({k: res[k] for k in keep if k in res})
+    if "overlaps" in res:
+        record["overlaps"] = res["overlaps"][:20]
+        record["overlap_places"] = len(res["overlaps"])
     if "contacts" in res:
         record["contacts"] = res["contacts"][:20]
         record["contact_regions"] = len(res["contacts"])
