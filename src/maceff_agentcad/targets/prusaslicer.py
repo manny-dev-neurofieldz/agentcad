@@ -378,7 +378,7 @@ def reach_of(settings: Dict[str, str]) -> Reach:
 
     first = value("first_layer_height", value("layer_height"))
     line = value("first_layer_extrusion_width", first) or 1.5 * value("nozzle_diameter")
-    brim, why = 0.0, ""
+    brim, why, beyond = 0.0, "", ""
     if value("raft_layers") > 0:                    # then PrusaSlicer lays no brim
         brim = value("raft_expansion") + line / 2 + 0.15
         if value("raft_layers") > 1:                # a single one is the interface, which gets no wider first layer
@@ -388,15 +388,16 @@ def reach_of(settings: Dict[str, str]) -> Reach:
             brim += math.sqrt(2) * (value("support_material_spacing") + width)
         brim = round(brim, 2)
         why = f"a raft (raft_layers {settings['raft_layers']})"
+        beyond = "a raft grows a point beside a sharp corner of a part, past the room it has here"
     elif value("brim_width") > 0 and settings.get("brim_type", "outer_only") in ("outer_only", "outer_and_inner"):
         brim = value("brim_width") + value("brim_separation")
         why = f"a brim (brim_width {settings['brim_width']}" + (
             f", brim_separation {settings['brim_separation']})" if value("brim_separation") else ")")
     if value("skirts") < 1 or value("skirt_height") < 1:
-        return Reach(brim, 0.0, why)
+        return Reach(brim, 0.0, why, beyond)
     skirt = value("skirt_distance") + value("skirts") * line
     shield = settings.get("draft_shield", "disabled") not in ("disabled", "0")      # then measured from the part
-    return Reach(brim, max(0.0, skirt - brim) if shield else skirt, why)
+    return Reach(brim, max(0.0, skirt - brim) if shield else skirt, why, beyond)
 
 
 def check_bed(instances: Sequence[Dict[str, Any]], meshes: Dict[str, Tuple[Any, Any]], bed: Bed,

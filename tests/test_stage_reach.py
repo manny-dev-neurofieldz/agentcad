@@ -64,6 +64,13 @@ def test_what_the_slicer_lays_down_stays_on_the_bed_or_is_an_error(tmp_path, cap
     code, said = stage(tmp_path, capsys, copies, "--slice", **settings)
     assert ("Skirt/Brim is laid outside the bed" in said, code) == (past, int(past)), said
     assert past or "every line the slicer laid down is" in said
+    assert "a raft grows a point" not in said
+
+
+@pytest.mark.parametrize("settings, told", [(dict(skirts=0, raft_layers=2), 1), (dict(skirts=0, brim_width=5), 0)])
+def test_a_raft_that_is_not_sliced_gets_a_word_about_its_corners(tmp_path, capsys, settings, told):
+    code, said = stage(tmp_path, capsys, 1, **settings)
+    assert (code, said.count("note: a raft grows a point")) == (0, told), said
 
 
 # --- the check of a sliced file -------------------------------------------------
