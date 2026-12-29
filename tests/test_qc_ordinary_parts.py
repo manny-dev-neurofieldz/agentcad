@@ -127,6 +127,26 @@ def test_necks_between_two_points_in_outlines_drawn_at_random(outline):
     assert len(found) and found.min() < LIMIT
 
 
+@pytest.mark.parametrize("deg", [40, 50, 60])
+@pytest.mark.parametrize("pitch", [0.4, 0.8, 1.0])
+def test_the_foot_of_a_ridge_is_no_neck(deg, pitch):
+    """A fine knurl (Bez, on #159): from foot to foot of a tooth is short across and long round."""
+    n = int(round(math.pi * 20 / pitch))
+    deep = pitch / 2 / math.tan(math.radians(deg / 2))
+    a = np.arange(2 * n) * math.pi / n
+    r = np.where(np.arange(2 * n) % 2, 10 - deep, 10)
+    assert not len(necks(np.stack([r * np.cos(a), r * np.sin(a)], axis=1)))
+
+
+@pytest.mark.parametrize("wide", [0.1, 0.2, 0.4])
+def test_a_narrow_slit_hides_no_neck(wide):
+    """Two bent slits back to back: each corner has the other wall of its own slit nearer than the neck (Bez, on #159)."""
+    ell = np.array([(0, 0), (6, 0), (6, wide), (wide, wide), (wide, 6), (0, 6.0)])
+    gap = 0.4 / math.sqrt(2)
+    found = necks(SQUARE, (ell + 10 + gap / 2)[::-1], (10 - gap / 2 - ell)[::-1])
+    assert len(found) == 2 and found == pytest.approx([0.4, 0.4])
+
+
 def test_what_is_no_neck():
     stairs = [(0, -5), (10, -5), (10, 0.3), (9, 0.3), (9, 0.6), (8, 0.6), (8, 5), (0, 5)]         # steps as low as a layer
     gear = [(r * math.cos(a), r * math.sin(a)) for i in range(24) for r, a in
