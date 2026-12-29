@@ -115,11 +115,12 @@ After every iterate, before the next: read the tray and look at every render. An
 
 ### 2.1 The Tray
 
-The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration (the last one that was measured: an iteration that did not build is passed over, and the heading names the one compared with): volume and area, bounding box, solid and face counts, the face census by surface type, edge statistics, validity, and run time.
+The tray is the measured report printed by iterate (and by `maceff_agentcad render --report`). Its lines give the change since the previous iteration (the last one that was measured: an iteration that did not build is passed over, and the heading names the one compared with): volume and area, bounding box, the counts of solids, faces and through holes, the face census by surface type, edge statistics, validity, and run time.
 
 Its warnings each name a defect a render does not show:
 
 - the solid count differs from the expected count (one, unless the engine's `expected_solids` setting says otherwise): parts that should be one body are touching or apart (for a voxel part this is the count of the mesh; a line `pieces` names the grid's where it differs, `maceff-agentcad-engines`, section 5);
+- the through holes differ from the number stated in `expected_through_holes` (nothing is judged until it is set): one ends blind, was missed by its cutter, or was closed by a voxel mesh. A blind hole counts for none, a tube for one, and two holes that cross for three;
 - short edges, with the shortest length: slivers that break fillets and slicers;
 - the kernel reports the shape invalid;
 - twisted faces: a free-form face whose normal turns sharply along a ruling (a twisted loft);

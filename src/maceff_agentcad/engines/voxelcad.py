@@ -35,7 +35,8 @@ Settings (``[engine.voxelcad]``):
 Measured metadata: grid_resolution, voxel_size, grid_target, surface
 (the pipeline that actually ran: method, cutoff, order, stride, exact, triangles,
 seconds), bbox_min, bbox_size (the box of the filled cells), occupied_voxels, volume (occupied cells times the cell volume),
-counts.solids (the bodies of the mesh, hollows left out), voxel_pieces (connected pieces on the grid), runtime_s. Area, validity
+counts.solids (the bodies of the mesh, hollows left out), counts.through_holes (the ways through the mesh),
+voxel_pieces (connected pieces on the grid), runtime_s. Area, validity
 and a face census have no meaning on a voxel grid and are not reported.
 
 For QC it also reports qc_annotations (the program's ``maceff_agentcad.annotate``

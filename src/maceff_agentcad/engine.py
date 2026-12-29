@@ -28,9 +28,10 @@ Defines = Optional[Mapping[str, str]]
 #:   bbox_min, bbox_size   [x, y, z] in model units
 #:   volume, area          model units cubed / squared
 #:   center_of_mass        [x, y, z]
-#:   counts                {solids, faces, edges, vertices}; solids is the
+#:   counts                {solids, through_holes, faces, edges, vertices}; solids is the
 #:                         connectivity gate (a part in three pieces renders whole). An engine
-#:                         that makes a mesh counts the bodies of the mesh
+#:                         that makes a mesh counts the bodies of the mesh, and the
+#:                         ways through them (none for a blind hole; left out where the mesh isn't closed)
 #:   is_valid              kernel validity (B-rep engines)
 #:   face_census           {plane, cylinder, cone, sphere, torus, bspline, other: n}
 #:   short_edges           edges shorter than the ``short_edge_mm`` setting
@@ -91,9 +92,11 @@ def warning_text(record: Mapping[str, Any]) -> str:
 #: Settings every engine accepts in its ``[engine.<name>]`` table regardless
 #: of backend: they parameterise the report, not the kernel.
 #:   expected_solids   how many bodies a single-part source should produce (default 1)
+#:   expected_through_holes   how many ways through the part there should be: one for a tube, none for a blind
+#:                     hole, three where two drilled holes cross (default: not judged)
 #:   short_edge_mm     an edge below this length is counted in ``short_edges`` (default 0.25)
-UNIVERSAL_SETTINGS: Tuple[str, ...] = ("expected_solids", "short_edge_mm")
-UNIVERSAL_DEFAULTS: Dict[str, Any] = {"expected_solids": 1, "short_edge_mm": 0.25}
+UNIVERSAL_SETTINGS: Tuple[str, ...] = ("expected_solids", "expected_through_holes", "short_edge_mm")
+UNIVERSAL_DEFAULTS: Dict[str, Any] = {"expected_solids": 1, "expected_through_holes": None, "short_edge_mm": 0.25}
 
 
 @dataclass

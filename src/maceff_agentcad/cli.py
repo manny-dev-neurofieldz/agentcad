@@ -114,10 +114,8 @@ def cmd_render(args):
 
     rep = None
     if getattr(args, "report", False):
-        from maceff_agentcad.report import feature_effect, render_lines
-        rep = feature_effect(None, result.metadata,
-                             expected_solids=int(engine.setting("expected_solids")),
-                             short_edge_mm=float(engine.setting("short_edge_mm")))
+        from maceff_agentcad.report import feature_effect, render_lines, rules_of
+        rep = feature_effect(None, result.metadata, **rules_of(engine))
     for warn in result.warnings:
         if rep is None or warn not in rep.warnings:          # the report says it below
             print(f"Warning: {warn}", file=sys.stderr)

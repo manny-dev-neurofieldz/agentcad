@@ -202,7 +202,7 @@ def test_a_part_the_mesh_loses_whole_counts_no_solid_and_the_render_says_so(tmp_
     drawn = engine.render(src, tmp_path / "out", views=["iso"], image_size=64)
     assert not drawn.success and drawn.errors == ["the mesh is empty: nothing of the part is left to draw"]
     written = engine.export(src, tmp_path / "speck.stl")
-    assert drawn.metadata["counts"] == written.metadata["counts"] == {"solids": 0}
+    assert drawn.metadata["counts"] == written.metadata["counts"] == {"solids": 0, "through_holes": 0}
 
 
 def test_module_level_model_is_harvested_and_overrides_are_reported(engine, tmp_path):

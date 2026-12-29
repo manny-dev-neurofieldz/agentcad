@@ -254,6 +254,9 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
             "solids": len(shape.solids()), "faces": len(shape.faces()),
             "edges": len(shape.edges()), "vertices": len(shape.vertices()),
         }
+        holes = _through_holes(shape)
+        if holes is not None:
+            m["counts"]["through_holes"] = holes
     except Exception as e:
         m["counts_error"] = _last_line(e)
     try:
@@ -294,6 +297,33 @@ def _face_census(b3d, shape) -> Dict[str, int]:
         name = str(f.geom_type).split(".")[-1].upper()
         census[_CENSUS_NAMES.get(name, "other")] += 1
     return census
+
+
+def _through_holes(shape) -> Optional[int]:
+    """The ways through the solids: one for a tube, none for a cup or a hollow ball, three where two drilled holes
+    cross. From each shell's Euler number: points less edges plus faces, a face with a hole in it counting one less for
+    each. None for a shell that isn't closed, and for a part with no shell."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_VERTEX, TopAbs_WIRE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_IndexedMapOfShape
+
+    def parts_of(of, kind):
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(of, kind, found)
+        return [found.FindKey(i) for i in range(1, found.Extent() + 1)]
+
+    shells = parts_of(shape.wrapped, TopAbs_SHELL)
+    twice = 0
+    for shell in shells:
+        if not BRep_Tool.IsClosed_s(shell):
+            return None
+        points, faces, loops = (len(parts_of(shell, kind)) for kind in (TopAbs_VERTEX, TopAbs_FACE, TopAbs_WIRE))
+        # the pole of a sphere and the tip of a cone are edges without length
+        edges = sum(not BRep_Tool.Degenerated_s(TopoDS.Edge_s(e)) for e in parts_of(shell, TopAbs_EDGE))
+        twice += 2 - (points - edges + faces - (loops - faces))
+    return twice // 2 if shells and twice % 2 == 0 else None
 
 
 def _twisted_faces(b3d, shape, samples: int = 5, max_turn_deg: float = 60.0) -> List[Dict[str, Any]]:
