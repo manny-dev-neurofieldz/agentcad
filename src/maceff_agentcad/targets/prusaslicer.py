@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from maceff_agentcad import printers
 from maceff_agentcad.gcode import slicer_strings
-from maceff_agentcad.targets import Job, OutputTarget, TargetError, Written, canonical, generic, layer_native
+from maceff_agentcad.targets import Job, OutputTarget, Reach, TargetError, Written, canonical, generic, layer_native
 from maceff_agentcad.targets import prusaslicer_3mf as project
 from maceff_agentcad.targets import prusaslicer_config as pconfig
 from maceff_agentcad.targets import stamp
@@ -352,9 +352,48 @@ def _inside(poly: Sequence[Tuple[float, float]], x: float, y: float, eps: float)
     return inside
 
 
-def check_bed(instances: Sequence[Dict[str, Any]], meshes: Dict[str, Tuple[Any, Any]], bed: Bed) -> None:
-    """Refuse a placement whose posed part is below the bed, higher than the printer prints or outside the
-    bed's outline: TargetError naming the instances and how far they reach."""
+#: PrusaSlicer's value of a first-layer setting that a configuration leaves out.
+FIRST_LAYER_DEFAULTS = {"brim_width": "0", "brim_separation": "0", "brim_type": "outer_only", "raft_layers": "0",
+                        "raft_expansion": "1.5", "raft_first_layer_expansion": "3", "support_material_spacing": "2.5",
+                        "skirts": "1", "skirt_distance": "6", "skirt_height": "1", "draft_shield": "disabled",
+                        "first_layer_extrusion_width": "200%", "first_layer_height": "0.35", "layer_height": "0.3",
+                        "nozzle_diameter": "0.4"}
+
+
+def reach_of(settings: Dict[str, str]) -> Reach:
+    """How far past the parts the first layer of a slice with these settings goes. The brim is exact. A raft's reach
+    isn't documented: this is a little more than PrusaSlicer 2.9.6 laid in ten trials. A skirt can be longer than
+    it says where ``min_skirt_length`` asks for more loops. A value that is not a number counts as PrusaSlicer's own."""
+    def value(key: str, of: float = 0.0) -> float:
+        for text in (str(settings.get(key, "")), FIRST_LAYER_DEFAULTS[key]):
+            text = text.split(",")[0].strip()
+            try:
+                return max(0.0, float(text[:-1]) / 100 * of if text.endswith("%") else float(text))
+            except ValueError:
+                continue
+        return 0.0
+
+    brim, why = 0.0, ""
+    if value("raft_layers") > 0:                    # then PrusaSlicer lays no brim
+        brim = value("raft_expansion") + value("raft_first_layer_expansion") + value("support_material_spacing") / 2 + 2.1
+        why = f"a raft (raft_layers {settings['raft_layers']})"
+    elif value("brim_width") > 0 and settings.get("brim_type", "outer_only") in ("outer_only", "outer_and_inner"):
+        brim = value("brim_width") + value("brim_separation")
+        why = f"a brim (brim_width {settings['brim_width']}" + (
+            f", brim_separation {settings['brim_separation']})" if value("brim_separation") else ")")
+    if value("skirts") < 1 or value("skirt_height") < 1:
+        return Reach(brim, 0.0, why)
+    first = value("first_layer_height", value("layer_height"))
+    line = value("first_layer_extrusion_width", first) or 1.5 * value("nozzle_diameter")
+    skirt = value("skirt_distance") + value("skirts") * line
+    shield = settings.get("draft_shield", "disabled") not in ("disabled", "0")      # then measured from the part
+    return Reach(brim, max(0.0, skirt - brim) if shield else skirt, why)
+
+
+def check_bed(instances: Sequence[Dict[str, Any]], meshes: Dict[str, Tuple[Any, Any]], bed: Bed,
+              reach: Reach = Reach()) -> None:
+    """Refuse a placement whose posed part is below the bed, higher than the printer prints or, with what the slicer
+    lays round it, outside the bed's outline: TargetError naming the instances and how far they reach."""
     import numpy as np
     xs, ys = [p[0] for p in bed.outline], [p[1] for p in bed.outline]
     lo, hi = (min(xs), min(ys)), (max(xs), max(ys))
@@ -372,17 +411,22 @@ def check_bed(instances: Sequence[Dict[str, Any]], meshes: Dict[str, Tuple[Any, 
         if b[2] > bed.height + eps:
             problems.append(f"{who} is {b[2]:.1f} mm high in its pose, over the {bed.height:g} mm the printer prints")
         if rectangle:
-            off = a[0] < lo[0] - eps or b[0] > hi[0] + eps or a[1] < lo[1] - eps or b[1] > hi[1] + eps
+            off = (a[0] - reach.part < lo[0] - eps or b[0] + reach.part > hi[0] + eps
+                   or a[1] - reach.part < lo[1] - eps or b[1] + reach.part > hi[1] + eps)
         else:                                    # a footprint is inside a bed outline when its hull corners are
-            off = not all(_inside(bed.outline, x, y, eps) for x, y in _hull(P[:, :2]))
+            ring = [(reach.part * math.cos(k * math.pi / 8), reach.part * math.sin(k * math.pi / 8))
+                    for k in range(16)] if reach.part else [(0.0, 0.0)]
+            off = not all(_inside(bed.outline, x + dx, y + dy, eps) for x, y in _hull(P[:, :2]) for dx, dy in ring)
         if off:
-            problems.append(f"{who} covers x {a[0]:.1f} to {b[0]:.1f} and y {a[1]:.1f} to {b[1]:.1f} mm, off the bed "
+            beside = f" with {reach.part:g} mm more on each side for {reach.why}" if reach.part else ""
+            problems.append(f"{who} covers x {a[0]:.1f} to {b[0]:.1f} and y {a[1]:.1f} to {b[1]:.1f} mm{beside}, off the bed "
                             f"(x {lo[0]:g} to {hi[0]:g}, y {lo[1]:g} to {hi[1]:g})")
     if problems:
         more = f"; and {len(problems) - NAMED_IN_REFUSAL} more" if len(problems) > NAMED_IN_REFUSAL else ""
         raise TargetError(f"the placement does not fit the bed of {bed.label}: "
                           + "; ".join(problems[:NAMED_IN_REFUSAL]) + more
-                          + " (fewer copies, another pose, or a base configuration for a larger printer)")
+                          + f" (fewer copies, another pose, {'less round the parts, ' if reach.part else ''}or a base "
+                            f"configuration for a larger printer)")
 
 
 # --- the base configuration the user supplies -------------------------------------------------------------
@@ -491,6 +535,15 @@ class PrusaSlicerTarget(OutputTarget):
         made.replace(final)
         return final
 
+    def _resolved(self, job: Job) -> Tuple[Path, Dict[str, str], Resolved]:
+        base_path = base_config_path(job.options)
+        base = pconfig.load(base_path)
+        pconfig.check_complete(base, base_path.name)
+        return base_path, base, resolve(job, base)
+
+    def reach(self, job: Job) -> Reach:
+        return reach_of(self._resolved(job)[2].settings)
+
     def write_job(self, job: Job, out_dir: Path) -> List[Path]:
         if not job.parts:
             raise TargetError("the job has no parts")
@@ -498,10 +551,7 @@ class PrusaSlicerTarget(OutputTarget):
         twice = sorted(n for n, k in names.items() if k > 1)
         if twice:
             raise TargetError(f"two parts are named {', '.join(twice)}: a project names its objects apart")
-        base_path = base_config_path(job.options)
-        base = pconfig.load(base_path)
-        pconfig.check_complete(base, base_path.name)
-        resolved = resolve(job, base)
+        base_path, base, resolved = self._resolved(job)
         meshes = {}
         for part in job.parts:
             try:
@@ -511,7 +561,7 @@ class PrusaSlicerTarget(OutputTarget):
             if not len(meshes[part.name][1]):
                 raise TargetError(f"the mesh of {part.name} ({Path(part.stl).name}) has no triangles")
         insts = generic.instances(job, meshes)
-        check_bed(insts, meshes, bed_of(resolved.settings))
+        check_bed(insts, meshes, bed_of(resolved.settings), reach_of(resolved.settings))
         out_dir = Path(out_dir)
         written = out_dir / f"{job.name}.3mf"
         sidecar = out_dir / f"{job.name}.placement.json"

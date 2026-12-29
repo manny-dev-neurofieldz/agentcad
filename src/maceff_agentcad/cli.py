@@ -1164,7 +1164,13 @@ def cmd_gcode_check(args):
     except (OSError, ValueError) as e:                      # G-code that cannot be read costs the readback only
         rc_ = retraction.RetractionCheck(notes=[f"retraction: not checked: the G-code could not be read ({e})"])
     pc.findings.extend(rc_.findings)                        # advisory: ok or warning, never an error
-    for n in pc.notes + rc_.notes:
+    from maceff_agentcad.gcode import bedcheck
+    try:
+        on_bed = bedcheck.run(Path(args.file), cfg)
+    except (OSError, ValueError) as e:
+        on_bed = bedcheck.BedCheck(notes=[f"on the bed: not checked: the G-code could not be read ({e})"])
+    pc.findings.extend(on_bed.findings)
+    for n in pc.notes + rc_.notes + on_bed.notes:
         print(f"  {n}", file=said)
     for c in conflicts:
         print(f"  conflict: {c}", file=said)

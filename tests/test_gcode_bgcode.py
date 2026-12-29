@@ -157,6 +157,16 @@ def test_plain_gcode_passes_through(tmp_path):
     assert bg.gcode_text(p) == GCODE
 
 
+def test_a_binary_file_is_unpacked_once_and_again_when_it_changes(tmp_path, monkeypatch):
+    p, calls, real = tmp_path / "t.bgcode", [], bg.read
+    monkeypatch.setattr(bg, "read", lambda *a, **k: calls.append(a) or real(*a, **k))
+    for text in (GCODE, GCODE.replace("X", "Y"), GCODE):
+        packed = meatpack(text)
+        p.write_bytes(bgcode_file(heatshrink(packed, 12), 3, len(packed)))
+        assert normalised(bg.gcode_text(p)) == normalised(bg.gcode_text(p)) == normalised(text)
+    assert len(calls) == 3
+
+
 def test_cli_decode_and_info(tmp_path):
     packed = meatpack(GCODE)
     src = tmp_path / "t.bgcode"

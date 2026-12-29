@@ -15,6 +15,7 @@ The sliced file is the last artifact before plastic and the only one that record
 - Whether the slicer used the settings the project asked for: `maceff_agentcad gcode check FILE --project PROJECT` (or `--intent` a TOML file).
 - Whether the printer will accept the file (its nozzle, model, hardened-nozzle and high-flow checks, which Prusa firmware makes from the `M862` lines): `maceff_agentcad gcode check FILE` reads them with no intent at all (section 13); `--printer NAME` picks the registry printer to compare with.
 - Whether the file retracts as its slicer was set to (length, speeds, lift, wipe, restart extra): `maceff_agentcad gcode check FILE` reads the retraction moves back beside the file's own configuration (section 14).
+- Whether everything the slicer lays down is on the bed (a brim or a skirt can leave it, and the slicer does not say so): `maceff_agentcad gcode check FILE` (section 15).
 - Where supports touch the part: `maceff_agentcad gcode supports`; the toolpaths as a page: `maceff_agentcad gcode view`.
 - Two slices of one part side by side: `maceff_agentcad gcode compare A B`.
 - Whether a plate's layers cool as long as the reference's did: the layer-time table of `maceff_agentcad gcode summary` and the band flags of `maceff_agentcad gcode compare` (7.3).
@@ -93,6 +94,10 @@ The sliced file is the last artifact before plastic and the only one that record
 - What is read from them, and what is it compared with?
 - What does a zero de-retract speed mean, and how is a ramping lift judged?
 - What is said when the file cannot be compared?
+
+**15 On the Bed**
+- What does gcode check say of a brim or a skirt that leaves the bed?
+- Which lines are left out, and when is nothing checked?
 
 === CEP_NAV_BOUNDARY ===
 
@@ -348,3 +353,11 @@ ok: wipe: 61 wiping retractions with 70% before the wipe, ... 1 retraction does 
 ```
 
 Every retraction sums to the configured 1.2 mm in one of two layouts: 33 retract 0.84 mm standing still and 0.36 mm along the wipe; 28 retract 0.84 mm standing still, a shorter wipe, and the rest (0.27 to 0.30 mm) standing still after `;WIPE_END`. The first, after the purge line, has no printed path to wipe along. Next: compare the de-retraction's extra 0.1 mm with the blobs at seams before raising it.
+
+## 15 On the Bed
+
+PrusaSlicer refuses a part that leaves the bed. Of a brim, a skirt or a support that does, it says nothing, and slices the file. `maceff_agentcad gcode check FILE` reads every extrusion back and compares it with the `bed_shape` the file was sliced with; it needs no intent. A line whose middle is more than 0.05 mm outside is an `ERROR:` (exit status 1), one for each kind of line, with how far past which side: "Skirt/Brim is laid outside the bed: 4.6 mm past the left, 4.6 mm past the right". When everything is on the bed, one `ok:` line says that.
+
+What the start and end G-code push out is left out (the lines under `;TYPE:Custom`, and what comes before the first layer): a printer's purge line belongs beside the bed. Nothing is checked, and a `not checked:` line says why, for a file without `;TYPE:` comments, which cannot tell a purge line from the print, and for one whose configuration carries no `bed_shape`. A 3MF project holds no lines.
+
+`maceff_agentcad stage` keeps the room a brim, a raft or a skirt needs (`maceff-agentcad-print-intent`), so an error here on a staged plate is a skirt it warned about, a minimum skirt length, or a support that leans out: put fewer parts on the plate, or change that setting.

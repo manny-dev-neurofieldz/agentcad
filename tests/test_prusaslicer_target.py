@@ -637,6 +637,7 @@ def test_an_assemblys_row_is_laid_edge_to_edge_and_centred_on_the_bed(tmp_path, 
     150 mm deep lid and an 8 mm peg fit the 180 mm deep bed (150 + 10 + 8 = 168), where centring the first part
     alone and stepping by its whole depth put the peg off the bed."""
     parent = staged_assembly(tmp_path, monkeypatch, capsys, (("lid", "30, 150, 5", 1), ("peg", "8, 8, 20", 1)))
+    base = tf.write_ini(tmp_path / "no_skirt.ini", tf.synthetic_config(skirts="0"))     # a skirt would have them share a row
     rc, out, err = run_cli(capsys, "stage", parent, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged")
     assert rc == 0, err
     spans = {}
