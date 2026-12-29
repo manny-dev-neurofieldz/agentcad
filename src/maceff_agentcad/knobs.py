@@ -105,8 +105,8 @@ def _build(source: Path, defines: Dict[str, str], keep_shape: bool = False) -> D
             return {"ok": False, "error": "builds an empty solid (volume 0)"}
         return {"ok": True, **({"shape": shape} if keep_shape else {}), **measured}
     except Exception as e:  # noqa: BLE001 - a knob value can break the program in any way; the error is the finding
-        message = str(e).splitlines()[0][:160] if str(e) else ""
-        return {"ok": False, "error": f"{type(e).__name__}: {message}" if message else type(e).__name__}
+        from maceff_agentcad.textfile import said
+        return {"ok": False, "error": said(e).splitlines()[0][:200]}
 
 
 def _faces_changed(base, shape) -> Dict[str, Any]:
