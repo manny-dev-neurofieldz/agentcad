@@ -2,6 +2,7 @@
 placed on the bed, written by an output target."""
 
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -155,28 +156,40 @@ def _job_items(path):
     from dataclasses import replace
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad.config import ProjectConfig, read_toml
-    data, cfg = read_toml(path), ProjectConfig.load(path)
+    data = read_toml(path)
+    for key in ("print", "slice", "qc", "printers", "stage", "outcome"):
+        if not isinstance(data.get(key, {}), dict):
+            raise ValueError(f"{path}: {key} is a table, [{key}], not {data[key]!r}")
+    cfg = ProjectConfig.load(path)
     items, stage, outcome = data.get("item"), data.get("stage") or {}, data.get("outcome") or {}
     if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
         raise ValueError(f"{path} lists no [[item]] to stage")
-    found, names = [], {}
+    found, stems = [], [Path(str(i.get("stl"))).stem for i in items]
+    taken = set(stems)
     for n, item in enumerate(items, 1):
         which = f"{path}: [[item]] {n} ({item.get('part') or 'no part named'})"
         stl, quantity = item.get("stl"), item.get("quantity", 1)
         if not isinstance(stl, str) or not stl.strip():
-            raise ValueError(f"{which} names no mesh: state stl, a file in the job's folder")
+            raise ValueError(f"{which} names no mesh: state stl, an STL file, by its path from the record's folder")
         if Path(stl).suffix.lower() != ".stl" or not (path.parent / stl).is_file():
             raise ValueError(f"{which}: stl = {stl!r} is not an STL file in {path.parent}")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
             raise ValueError(f"{which}: quantity = {quantity!r} is not a whole number of at least 1")
         pose = item.get("pose") or (cfg.qc or {}).get("pose")
+        if pose and not isinstance(pose, dict):
+            raise ValueError(f"{which}: its pose cannot be used: it is a table, {{ up = [x, y, z] }}, with spin_deg "
+                             f"when wanted, not {pose!r}")
         try:
             qcmod.pose_rotation(pose)
-        except (AttributeError, TypeError, ValueError) as e:
+        except (TypeError, ValueError) as e:
             raise ValueError(f"{which}: its pose cannot be used: {e}") from e
-        name = Path(stl).stem
-        names[name] = names.get(name, 0) + 1
-        name += f"_{names[name]}" if names[name] > 1 else ""
+        name = stems[n - 1]
+        if name in stems[:n - 1]:                   # a plate names its objects apart: the next number nobody has
+            number = 2
+            while f"{name}_{number}" in taken:
+                number += 1
+            name += f"_{number}"
+            taken.add(name)
         found.append((name, path.parent / stl, replace(cfg, quantity=quantity, qc={**(cfg.qc or {}), "pose": pose})))
     notes = []
     if outcome.get("verdict") in ("failed", "partial", "cancelled"):
@@ -274,7 +287,13 @@ def _cmd_stage(args):
     placed = []                                     # each part posed and centred on the bed, with its depth in y
     for part_name, stl, part_cfg in finalized:
         part_qc = qcmod.settings(part_cfg) or qs
-        V, _ = read_stl(stl)
+        try:
+            V, _ = read_stl(stl)
+        except (OSError, ValueError, struct.error) as e:
+            return _refuse(f"{part_name}: {stl} cannot be read as an STL mesh ({e}): cut short, or another kind of "
+                           f"file; nothing was staged")
+        if not len(V):
+            return _refuse(f"{part_name}: {stl} holds no triangles; nothing was staged")
         T, extent = bed_transform(V, part_qc.pose if part_qc.pose is not None else qs.pose, centre)
         placed.append((part_name, stl, part_cfg, T, float(extent[1])))
         pose = part_qc.pose if part_qc.pose is not None else qs.pose

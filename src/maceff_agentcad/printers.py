@@ -144,7 +144,7 @@ def registry(cfg=None) -> Dict[str, Printer]:
     user_file = user_config_dir() / "printers.toml"
     sources = [(user_file, _read_tables(user_file))]
     if cfg is not None and getattr(cfg, "printer_tables", None):
-        where = Path(cfg.project_dir) / "maceff-agentcad.toml" if cfg.project_dir else Path("maceff-agentcad.toml")
+        where = getattr(cfg, "source_file", None) or Path(cfg.project_dir or "") / "maceff-agentcad.toml"
         sources.append((where, cfg.printer_tables))
     for path, tables in sources:
         for name, table in tables.items():

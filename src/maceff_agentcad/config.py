@@ -133,6 +133,8 @@ class ProjectConfig:
 
     # Source path (where maceff-agentcad.toml was loaded from)
     _project_dir: Optional[Path] = field(default=None, repr=False)
+    #: The file itself: a project's, or a print job's ``job.toml``, which holds the same tables.
+    source_file: Optional[Path] = field(default=None, repr=False)
 
     @property
     def project_dir(self) -> Optional[Path]:
@@ -198,7 +200,7 @@ class ProjectConfig:
         if not path.exists():
             return config
 
-        config._project_dir = path.parent
+        config._project_dir, config.source_file = path.parent, path
 
         if tomllib is None:
             return config

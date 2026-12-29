@@ -219,6 +219,7 @@ configuration, the project's `[print]` intent mapped onto it, and its `[slice.pr
 
 ```bash
 maceff_agentcad stage my_part --target prusaslicer --base-config my_printer.ini
+maceff_agentcad stage print_jobs/2026-02-01_clips --target prusaslicer      # a recorded job again, from its job.toml
 ```
 
 The configuration a PrusaSlicer project starts from is yours to supply, since any copy shipped here would be

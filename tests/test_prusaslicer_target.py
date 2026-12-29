@@ -930,7 +930,6 @@ def test_stage_slice_with_no_slicer_installed_is_refused_before_anything_is_writ
 
 @pytest.mark.skipif(not targets.get_target(PRUSA).available(), reason="no PrusaSlicer installed here")
 def test_stage_slice_with_the_real_slicer_writes_a_file_the_check_and_the_supports_read(tmp_path, monkeypatch, capsys, base):
-    monkeypatch.delenv("MACEFF_AGENTCAD_PRUSASLICER", raising=False)
     proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0.25\n')
     rc, out, err = run_cli(capsys, "stage", proj, "--target", PRUSA, "--base-config", base, "-o", tmp_path / "staged",
                            "--slice")

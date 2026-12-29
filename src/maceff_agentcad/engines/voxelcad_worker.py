@@ -263,6 +263,9 @@ def _render(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
         out["metadata"]["counts"] = {"solids": count_bodies(mesh.points.astype(float), mesh.faces.reshape(-1, 4)[:, 1:])}
     except (ImportError, TypeError, ValueError, MemoryError) as e:
         out["metadata"]["counts_error"] = _last_line(e)
+    if not mesh.n_cells:
+        out["errors"].append("the mesh is empty: nothing of the part is left to draw")
+        return
     xmin, xmax, ymin, ymax, zmin, zmax = mesh.bounds
     center = ((xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2)
     radius = max(0.5 * math.sqrt((xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2), 1e-9)
