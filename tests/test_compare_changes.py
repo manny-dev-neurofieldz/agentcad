@@ -285,3 +285,14 @@ def test_a_post_on_a_trimmed_surface_is_a_cylinder_all_the_same(tmp_path):
     assert all(c["radius"] for c in probe.inventory(part)["cylinders"])
     said = []
     assert len(census._cylinders(part, said)) == 8 and not said
+
+
+def test_a_post_that_comes_free_of_its_wall_is_the_same_post():
+    """Found by Bez: told as a rounded side gone and a round one new, though it stands where it stood."""
+    from build123d import Box, Cylinder, Pos
+
+    def box(d):
+        return Box(30, 30, 10) - Pos(0, 0, 2) * Box(26, 26, 10) + Pos(-9.5, 0, 1) * Cylinder(d / 2, 8)
+    assert "rounded side r 4 along z at x -9.5, y 0: now round d 6, all the way round" in said(box(8), box(6))
+    assert "round d 6 along z at x -9.5, y 0: now rounded side r 4, no longer all the way round" in said(
+        box(6), box(8))

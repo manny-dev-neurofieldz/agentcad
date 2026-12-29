@@ -177,8 +177,10 @@ def _flat_cost(f, g) -> Optional[float]:
 
 
 def _round_cost(f, g) -> Optional[float]:
-    if f["hollow"] != g["hollow"] or not _parallel(f["axis"], g["axis"]) or _whole(f) != _whole(g):
+    if f["hollow"] != g["hollow"] or not _parallel(f["axis"], g["axis"]):
         return None
+    if _whole(f) != _whole(g):                  # on its own axis it is the same post, free of its wall now or grown into it
+        return abs(f["radius"] - g["radius"]) if _same_axis(f, g) and _over(f, g) else None
     shift, grown = math.dist(f["foot"], g["foot"]), abs(f["radius"] - g["radius"])
     if shift > 4 * max(f["radius"], g["radius"]) or (shift >= SAME_MM and grown >= 0.5 * f["radius"]):
         return None
@@ -235,7 +237,9 @@ def _alike(f, g=None, word: str = "") -> Dict[str, str]:
     if i is None:
         return {}
     what, end = f"{_round_words(f)} along {'xyz'[i]}", f": {word}" if word else ""
-    if g is not None:
+    if g is not None and _whole(f) != _whole(g):
+        end = f": now {_round_words(g)}, {'all the way round' if _whole(g) else 'no longer all the way round'}"
+    elif g is not None:
         if abs(f["radius"] - g["radius"]) >= SAME_MM:
             what = f"{_round_words(f)} -> {_n(2 * g['radius'] if _whole(g) else g['radius'])} along {'xyz'[i]}"
         if _moved(f, g):
@@ -256,6 +260,8 @@ def _pair_words(f, g) -> str:
             return f"{_flat_words(f)} at {_flat_place(f)}: {_n(abs(step))} mm {'out' if step > 0 else 'in'}"
         return f"{_flat_words(f)}: {_flat_place(f)} -> {_n(g['at'][i])}"
     what = _round_words(f)
+    if _whole(f) != _whole(g):
+        return f"{what} {_axis_words(f)}: now {_round_words(g)}, {'all the way round' if _whole(g) else 'no longer all the way round'}"
     if abs(f["radius"] - g["radius"]) >= SAME_MM:
         what += f" -> {_n(2 * g['radius'] if _whole(g) else g['radius'])}"
     shift = math.dist(f["foot"], g["foot"])
