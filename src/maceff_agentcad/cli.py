@@ -304,7 +304,7 @@ def cmd_info(args):
 def cmd_new_project(args):
     """Create a new design project folder structure with maceff-agentcad.toml."""
     from maceff_agentcad.output import DesignProject
-    from maceff_agentcad.config import OutputConfig, default_designs_dir, generate_config_template, CONFIG_FILENAME
+    from maceff_agentcad.config import OutputConfig, default_designs_dir, generate_config_template, require_folder, CONFIG_FILENAME
 
     if args.name in ("", ".", "..") or Path(args.name).name != args.name:
         print(f"Error: {args.name!r} is not a project name: give one folder name, and -b BASE_DIR for another place",
@@ -319,6 +319,7 @@ def cmd_new_project(args):
         config.base_dir = args.base_dir
     else:                               # where its name will be looked up
         config.base_dir, config.sub_dir = str(default_designs_dir()), "."
+        require_folder(Path(config.base_dir))
 
     project = DesignProject(args.name, config)
     path = project.setup()
@@ -447,7 +448,7 @@ def _project_path(project_arg, here="."):
         if path.exists():
             return path
     found = []
-    for parent in sorted(designs.iterdir()) if designs.exists() else []:
+    for parent in sorted(designs.iterdir()) if designs.is_dir() else []:
         parent_cfg = _find_or_warn(parent) if parent.is_dir() else None         # another design's mistake is no error here
         for pattern in parent_cfg.parts if parent_cfg else []:
             for folder in sorted(parent.glob(pattern)):
