@@ -313,9 +313,16 @@ def cmd_new_project(args):
     path = project.setup()
 
     # Generate maceff-agentcad.toml inside the project
-    engine_name = args.engine if args.engine else "openscad"
+    engine_name = args.engine or "openscad"
     config_path = path / CONFIG_FILENAME
-    if not config_path.exists():
+    if config_path.exists():
+        from maceff_agentcad.config import ProjectConfig
+        has = ProjectConfig.load(config_path).engine
+        print(f"{path} is a project already (engine: {has}); its files are as they were")
+        if args.engine != has or args.description or args.base_dir:
+            print(f"maceff_agentcad: to change what it declares, edit {config_path}", file=sys.stderr)
+        return
+    else:
         desc = args.description if args.description else ""
         config_path.write_text(generate_config_template(args.name, desc, engine_name), encoding="utf-8")
 
@@ -747,6 +754,9 @@ def cmd_session_finalize(args):
     else:
         print("Session finalized." + (" (again: variants rebuilt" + ("" if session.exports_rewritten else ", existing exports reused") + ")"
                                      if already else ""))
+    latest = session.project.variants[0] if session.project.variants else None
+    if latest is not None and latest.stl_path and latest.stl_path.exists():
+        print(f"  Export:      {latest.stl_path}")
     print(f"  HTML viewer: {html_path}")
     print(f"  Iterations:  {session.iteration_count}")
     if session.exports_rewritten:

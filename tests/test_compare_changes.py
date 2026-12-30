@@ -359,3 +359,45 @@ def test_a_hollow_is_not_a_loose_ball():
     hollow = Box(24, 24, 24) - Sphere(1)
     assert not changes.face_changes(hollow, Compound([hollow.solids()[0], Sphere(1)]))["same_part"]
     assert not changes.face_changes(hollow, Compound([Box(24, 24, 24), Sphere(1)]))["same_part"]
+
+
+def _drilled(*at, d=5):
+    b3d = pytest.importorskip("build123d")
+    part = b3d.Box(200, 40, 5)
+    for x, y in at:
+        part -= b3d.Pos(x, y, 0) * b3d.Cylinder(d / 2, 30)
+    return part
+
+
+@pytest.mark.parametrize("was,now,told", [
+    ([(-60, 0)], [(60, 5)], ["hole d 5 along z at x -60, y 0: moved 120.104 mm to x 60, y 5"]),
+    ([(-60, 0), (-45, 0), (-30, 0)], [(0, 0), (15, 0), (30, 0)],                       # a row, by more than its length
+     ["3 x hole d 5 along z: moved 60 mm towards +x, at x -30, y 0; x -45, y 0; x -60, y 0"]),
+    ([(-60, 0), (-40, 0)], [(60, 0)],
+     ["2 x hole d 5 along z: gone, at x -40, y 0; x -60, y 0", "hole d 5 along z at x 60, y 0: new"])])
+def test_a_hole_that_went_far_is_still_the_same_hole(was, now, told):
+    from maceff_agentcad.changes import face_changes, short_lines
+    assert short_lines(face_changes(_drilled(*was), _drilled(*now))) == told
+
+
+def test_another_size_far_away_is_another_hole():
+    from maceff_agentcad.changes import face_changes, short_lines
+    assert short_lines(face_changes(_drilled((-60, 0)), _drilled((60, 0), d=8))) \
+        == ["hole d 5 along z at x -60, y 0: gone", "hole d 8 along z at x 60, y 0: new"]
+
+
+def test_the_floor_of_a_counterbore_goes_with_its_hole():
+    b3d = pytest.importorskip("build123d")
+    from maceff_agentcad.changes import face_changes, short_lines
+    part = lambda x: _drilled((x, 0)) - b3d.Pos(x, 0, 2) * b3d.Cylinder(4, 2)
+    assert "flat side towards +z at z 1: moved 90 mm towards +x" in short_lines(face_changes(part(-50), part(40)))
+
+
+@pytest.mark.parametrize("old, new", [
+    ([(-60, -20, 0), (-59.5, 20, 0)], [(30.4, -20, 0), (30, 20, 0)]),              # sorted by x they crossed
+    ([(x, 0, 0) for x in (-15, -5, 5, 15)], [(x, 0, 0) for x in (-45, -15, 15, 45)]),   # nearest first they cross
+    ([(x, y, 0) for x in (-9, 0, 9) for y in (-6, 6)], [(3 * x + 90, y + 0.2, 0) for x in (-9, 0, 9) for y in (-6, 6)])])
+def test_a_group_that_went_far_keeps_who_is_who(old, new):
+    from maceff_agentcad.changes import _as_a_group
+    n = len(old)
+    assert _as_a_group(old, new[::-1]) == [(k, n - 1 - k) for k in range(n)]

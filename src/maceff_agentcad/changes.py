@@ -166,6 +166,48 @@ def _paired(old, new, cost) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
     return pairs, [f for i, f in enumerate(old) if i not in seen_i], [g for j, g in enumerate(new) if j not in seen_j]
 
 
+def _size(f) -> Tuple:
+    """What a side keeps when it is moved, however far: the way it faces, and its measures."""
+    if f["kind"] == "plane":
+        return "plane", tuple(round(x, 3) + 0.0 for x in f["normal"]), float(f"{f['area']:.4g}")
+    return "round", f["hollow"], _whole(f), tuple(round(x, 3) + 0.0 for x in _one_way(f["axis"])), round(f["radius"], 3), float(f"{f['area']:.4g}")
+
+
+def _as_a_group(old: List[Tuple], new: List[Tuple]) -> List[Tuple[int, int]]:
+    """Which of as many places each went to: the pairs with the least sum of squared distances. How far the whole group
+    went makes no difference to it, and a group that moved, spread, stretched or shrank keeps its order without a cross."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    a, b = np.array(old, dtype=float), np.array(new, dtype=float)
+    return [(int(i), int(j)) for i, j in zip(*linear_sum_assignment(((a[:, None] - b[None]) ** 2).sum(axis=-1)))]
+
+
+def _far(gone, came) -> Tuple[List[Tuple[Dict, Dict]], List, List]:
+    """The sides that went a long way: as many of one size are gone as are new. They are matched as a group,
+    so a row that moved on by more than its pitch moves as a row. The flat sides of a pocket or a post, three or
+    more that touch, are left to be told together."""
+    def by_size(faces):
+        whole = {id(f) for g in _together([f for f in faces if f["kind"] == "plane"]) if len(g) >= 3 for f in g}
+        kinds: Dict[Tuple, List[int]] = {}
+        for i, f in enumerate(faces):
+            if id(f) not in whole:
+                kinds.setdefault(_size(f), []).append(i)
+        return kinds
+
+    def place(f):
+        return tuple(round(x, 3) + 0.0 for x in (f["foot"] if "foot" in f else f["at"]))
+
+    pairs, left, right = [], set(range(len(gone))), set(range(len(came)))
+    new = by_size(came)
+    for size, i in by_size(gone).items():
+        j = new.get(size, [])
+        if len(i) == len(j):
+            i, j = sorted(i, key=lambda k: place(gone[k])), sorted(j, key=lambda k: place(came[k]))
+            pairs += [(gone[i[m]], came[j[n]]) for m, n in _as_a_group([place(gone[k]) for k in i], [place(came[k]) for k in j])]
+            left, right = left - set(i), right - set(j)
+    return pairs, [gone[k] for k in sorted(left)], [came[k] for k in sorted(right)]
+
+
 def _flat_cost(f, g) -> Optional[float]:
     if not _parallel(f["normal"], g["normal"]):
         return None
@@ -262,6 +304,10 @@ def _pair_words(f, g) -> str:
     if f["kind"] == "plane":
         _, i = _way(f["normal"])
         step = g["level"] - f["level"]
+        if abs(step) < SAME_MM:
+            aside = [b - a for a, b in zip(f["at"], g["at"])]
+            far = math.dist(f["at"], g["at"])
+            return f"{_flat_words(f)} at {_flat_place(f)}: moved {_n(far)} mm towards {_way([x / far for x in aside])[0]}"
         if i is None:
             return f"{_flat_words(f)} at {_flat_place(f)}: {_n(abs(step))} mm {'out' if step > 0 else 'in'}"
         return f"{_flat_words(f)}: {_flat_place(f)} -> {_n(g['at'][i])}"
@@ -583,6 +629,8 @@ def face_changes(original, candidate) -> Dict[str, Any]:
         gone, came = _leftover(_joined(each, same), _joined(each2, same), same)
         gone, came = gone + _elsewhere(each, each2, same), came + _elsewhere(each2, each, same)
         pairs, gone, came = _paired(gone, came, lambda f, g: None if same(f, g) else cost(f, g))
+        far, gone, came = _far(gone, came)
+        pairs += far
         for f, g in pairs:
             said.append({"kind": kind, "what": "changed", "area": max(f["area"], g["area"]), "sentence": _pair_words(f, g),
                          **(_alike(f, g) if kind == "cylinder" else {})})

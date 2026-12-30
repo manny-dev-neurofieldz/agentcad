@@ -77,3 +77,19 @@ def test_a_hole_that_only_moved_is_a_change():
     assert feature_effect(md, told, source_changed=True).changed
     still = feature_effect(md, dict(md, face_changes={"since": 1, "same_part": True, "lines": []}), source_changed=True)
     assert not still.changed and any("nothing measurable did" in w for w in still.warnings)
+
+
+def test_a_project_that_exists_is_left_alone_and_the_export_is_named(plate, capsys):
+    """It said "Created project ... (engine: openscad)" of a build123d project it had not touched."""
+    plate()
+    capsys.readouterr()
+    toml = plate.work.parent / "maceff-agentcad.toml"
+    before = toml.read_text()
+    cli.main(["new-project", "plate"])
+    out, err = capsys.readouterr()
+    assert "is a project already (engine: build123d)" in out and "Created" not in out and str(toml) in err
+    assert toml.read_text() == before
+    cli.main(["session", "finalize", "plate"])
+    out = capsys.readouterr().out
+    export = next(line.split(maxsplit=1)[1] for line in out.splitlines() if line.strip().startswith("Export:"))
+    assert export.endswith("plate_v1.stl") and __import__("pathlib").Path(export).is_file()
