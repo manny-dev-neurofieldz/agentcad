@@ -918,6 +918,8 @@ def _windows_arg(items, corners="x0,y0,x1,y1"):
         said = f"--window {item!r}"
         if not name.strip() or not nums:
             raise BadValue(f"{said}: expected NAME={corners}")
+        if name in out:
+            raise BadValue(f"{said}: there is a window {name} already; give each its own name")
         out[name] = box(numbers(nums, corners.count(",") + 1, f"{said}: expected NAME={corners}"), said)
     return out
 
@@ -1820,6 +1822,10 @@ def cmd_fit(args):
         raise BadValue("--travel 0: a sweep goes some way along its axis")
     if args.step is not None and args.step <= 0:
         raise BadValue(f"--step {args.step:g}: a spacing is above 0 mm")
+    if args.allow is not None and args.allow < 0:
+        raise BadValue(f"--allow {args.allow:g}: a volume is 0 mm^3 or more")
+    if args.mates_from and not Path(args.mates_from).exists():
+        raise BadValue(f"--mates-from {args.mates_from}: no such project or file")
     a_defs = _parse_defines(args.a_define) if args.a_define else {}
     b_defs = _parse_defines(args.b_define) if args.b_define else {}
     for flag, part, defs in (("--a-define", args.a, a_defs), ("--b-define", args.b, b_defs)):
