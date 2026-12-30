@@ -303,7 +303,7 @@ class ProjectConfig:
         lines.append(f"  Printer: {self.print.printer_profile}")
         for engine_name, table in sorted(self.engine_configs.items()):
             settings = " ".join(f"{k}={v}" for k, v in table.items())
-            unread = "" if engine_name == self.engine else f"  (not read: the engine is {self.engine})"
+            unread = "" if engine_name == self.engine else f"  (only for a source of that engine: this project's is {self.engine})"
             lines.append(f"  [engine.{engine_name}] {settings}{unread}")
         return "\n".join(lines)
 

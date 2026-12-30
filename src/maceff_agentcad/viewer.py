@@ -209,17 +209,20 @@ def _scan_versioned_files(directory: Path, ext: str) -> Dict[int, Dict]:
 
 def version_rows(record: Dict) -> Dict[str, object]:
     """What a version's Parameters tab says, from its record in the session (or a tag's TAG.json): which iteration,
-    when, every ``-D`` it was built with (the source shows only the defaults), and its measured size."""
+    when, every ``-D`` it was built with (the source shows only the defaults), and its measured size. A field that
+    isn't what a session writes is left out."""
     rows: Dict[str, object] = {"iteration": record.get("number", record.get("iteration"))}
     if record.get("timestamp"):
         rows["timestamp"] = record["timestamp"]
-    rows.update({f"-D {name}": value for name, value in sorted((record.get("defines") or {}).items())})
-    measured = record.get("metadata") or {}
-    size, volume = measured.get("bbox_size"), measured.get("volume")
-    if size:
-        rows["size, mm"] = " x ".join(f"{v:.6g}" for v in size)
-    if volume:
-        rows["volume, mm^3"] = f"{volume:.6g}"
+    defines, measured = (v if isinstance(v, dict) else {} for v in (record.get("defines"), record.get("metadata")))
+    rows.update({f"-D {name}": value for name, value in sorted(defines.items())})
+    for row, key, said in (("size, mm", "bbox_size", lambda size: " x ".join(f"{v:.6g}" for v in size)),
+                           ("volume, mm^3", "volume", lambda volume: f"{volume:.6g}")):
+        try:
+            if measured.get(key):
+                rows[row] = said(measured[key])
+        except (TypeError, ValueError):
+            pass
     return rows
 
 
