@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Tuple, Any, Dict, List, Optional
 
+from maceff_agentcad import projectvalues
 from maceff_agentcad.camera import MULTI_VIEW_DEFAULT
 from maceff_agentcad.textfile import FileError, read_toml
 
@@ -224,6 +225,7 @@ class ProjectConfig:
 
         if name_slips:
             say_near_keys(path, data)
+        projectvalues.check(path, data)
 
         # maceff-agentcad section (version)
         if "agentcad" in data and "maceff-agentcad" not in data:
@@ -242,7 +244,7 @@ class ProjectConfig:
             parts = proj["parts"]
             config.parts = [parts] if isinstance(parts, str) else list(parts)
         if "quantity" in proj:
-            config.quantity = int(proj["quantity"])
+            config.quantity = proj["quantity"]
 
         # Output section
         out = data.get("output", {})
@@ -255,7 +257,8 @@ class ProjectConfig:
         if "base_dir" in out and not Path(out["base_dir"]).is_absolute():
             config.output.base_dir = (path.parent / out["base_dir"]).resolve()
         if "default_views" in out:
-            config.output.default_views = out["default_views"]
+            views = out["default_views"]
+            config.output.default_views = [views] if isinstance(views, str) else list(views)
 
         # Print section
         pr = data.get("print", {})
@@ -311,6 +314,12 @@ class ProjectConfig:
         return "\n".join(lines)
 
 
+def _toml_text(text: str) -> str:
+    """A text as a TOML file spells it: the quotes, backslashes and line breaks in it written out."""
+    named = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\t": "\\t", "\r": "\\r"}
+    return '"' + "".join(named.get(c) or (f"\\u{ord(c):04X}" if ord(c) < 32 or ord(c) == 127 else c) for c in text) + '"'
+
+
 def generate_config_template(name: str = "", description: str = "",
                               engine: str = "openscad") -> str:
     """Generate a well-commented maceff-agentcad.toml template."""
@@ -322,9 +331,9 @@ def generate_config_template(name: str = "", description: str = "",
 version = "{MACEFF_AGENTCAD_VERSION}"          # config format version (for compat)
 
 [project]
-name = "{name}"
+name = {_toml_text(name)}
 engine = "{engine}"                     # "openscad", "voxelcad" or "build123d"
-description = "{description}"
+description = {_toml_text(description)}
 
 # Per-engine settings live in [engine.<name>] tables. Only the table for the
 # project's engine is used; unknown keys are reported, not silently ignored.

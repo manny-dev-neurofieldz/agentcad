@@ -89,7 +89,12 @@ class QCSettings:
         bad = {k: v for k, v in severity.items() if v not in SEVERITIES}
         if bad:
             raise ValueError(f"[qc] severity: each rule is one of {', '.join(SEVERITIES)}, not {bad}")
-        return cls(gate=bool(table.get("gate", False)), printer=table.get("printer"),
+        if not isinstance(table.get("gate", False), bool):
+            raise ValueError(f"[qc] gate is true or false, without quotes, not {table['gate']!r}")
+        for k, v in (table.get("limits") or {}).items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0:
+                raise ValueError(f"[qc] limits: {k} is a number of at least 0, not {v!r}")
+        return cls(gate=table.get("gate", False), printer=table.get("printer"),
                    limits={str(k): float(v) for k, v in (table.get("limits") or {}).items()},
                    severity=severity, pose=dict(table["pose"]) if table.get("pose") else None)
 

@@ -2007,25 +2007,30 @@ def cmd_fit(args):
 def cmd_gallery_build(args):
     """Build a static gallery of project viewers."""
     from maceff_agentcad.config import default_designs_dir
-    from maceff_agentcad.gallery import build
+    from maceff_agentcad.gallery import build, collect
 
     folders = []
     if args.projects:
         import glob as _glob
         for pattern in args.projects:
-            folders += [Path(p) for p in sorted(_glob.glob(pattern)) if (Path(p) / "maceff-agentcad.toml").exists()]
+            here = [Path(p) for p in sorted(_glob.glob(pattern)) if (Path(p) / "maceff-agentcad.toml").exists()]
+            if not here:
+                print(f"Warning: --projects {pattern}: no project there; left out", file=sys.stderr)
+            folders += here
+        folders = list({p.resolve(): p for p in reversed(folders)}.values())[::-1]      # named twice, shown once
     else:
         designs = Path(args.designs_dir) if args.designs_dir else default_designs_dir()
         folders = [p for p in sorted(designs.iterdir()) if (p / "maceff-agentcad.toml").exists()] if designs.exists() else []
-    if not folders:
+    cards = collect(folders)
+    if not cards:
         print("Error: no projects found", file=sys.stderr)
         sys.exit(1)
     try:
-        page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
+        page = build(cards, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
     except (OSError, ValueError) as e:
         print(f"Error: {e.filename}: {e.strerror}" if getattr(e, "strerror", None) else f"Error: {e}", file=sys.stderr)
         sys.exit(1)
-    print(f"Gallery: {page} ({len(folders)} project(s))")
+    print(f"Gallery: {page} ({len(cards)} project(s))")
 
 
 def cmd_gallery_check(args):
