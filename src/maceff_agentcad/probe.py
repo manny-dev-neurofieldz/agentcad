@@ -105,7 +105,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
             try:
                 shape = _harvest(b3d, namespace, dict(defines or {}), warnings)
             except (LookupError, TypeError, ValueError) as e:
-                if isinstance(e, FileError) or place_in_source(e, path):       # raised in the program: its line is named
+                if place_in_source(e, path):                                   # raised in the program: its line is named
                     raise
                 raise FileError(f"{source.name}: {e}") from e                  # it ran, and left no part
         for w in warnings:
@@ -151,6 +151,8 @@ def require_solid(shape, name: str, what: str) -> None:
     if not list(shape.solids()):
         raise ValueError(f"{name} has no solid, only surfaces: {what} can't be measured, and 0 would say nothing. "
                          "Close it into a solid (build123d: Solid(Shell(faces)))")
+    if not shape.volume > 1e-12:
+        raise ValueError(f"{name} has a volume of {shape.volume:.3g} mm^3: {what} can't be measured on it")
     loose = loose_faces(shape)
     if loose:
         print(f"maceff_agentcad: {name} has {loose} face(s) that belong to no solid: {what} leaves them out", file=sys.stderr)

@@ -941,6 +941,11 @@ def _recovery(args):
     if not (want_arcs or chain_n is not None):
         return want_arcs, chain_n, None, None
     from maceff_agentcad import curves
+    from maceff_agentcad.params import BadValue
+    for name in ("min_len", "fit_tol", "tangent_tol"):
+        value = getattr(args, name)
+        if value is not None and value < 0:
+            raise BadValue(f"--{name.replace('_', '-')} {value:g}: a distance is 0 mm or more")
     tols = {k: v for k, v in (("fit_tol", args.fit_tol), ("tangent_tol", args.tangent_tol)) if v is not None}
     return want_arcs, chain_n, tols, (args.min_len if args.min_len is not None else curves.MIN_LEN)
 
@@ -1137,7 +1142,10 @@ def _numbers(flag, text):
 def cmd_probe_draft(args):
     """Will the part leave its mold: draft per face against a pull direction, with an optional gate."""
     from maceff_agentcad import probe
+    from maceff_agentcad.params import BadValue
 
+    if args.samples < 1:
+        raise BadValue(f"--samples {args.samples}: a face is measured in at least 1 place")
     try:
         shape = probe.load_shape(Path(args.source), defines=_parse_defines(args.define) if args.define else None)
     except ValueError as e:            # an STL, for one: draft is judged on exact faces
@@ -2491,6 +2499,8 @@ def _main(argv):
         for name, value in vars(args).items():       # float() reads nan and inf, which no option means
             if isinstance(value, float) and not math.isfinite(value):
                 raise BadValue(f"--{name.replace('_', '-')} {value}: a finite number is needed")
+        if (getattr(args, "show", None) or 0) < 0:
+            raise BadValue(f"--show {args.show}: a count of lines is 0 or more")
         outputs.refuse(args)
         rc = args.func(args)
     except BadValue as e:              # an option with a value it does not take

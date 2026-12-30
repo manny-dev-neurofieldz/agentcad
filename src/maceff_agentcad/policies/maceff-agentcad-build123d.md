@@ -96,7 +96,7 @@ Match the sections' edge structures (a stadium to a stadium, not a stadium to an
 
 ### 2.5 Bodies That Meet
 
-Bodies that end on the same cylinder or face fuse into an invalid solid, or leave a sliver so thin that the mesher refuses it: the render comes back empty while the volume and the solid count look fine. Overlap the bodies, and cut the shared feature once through the union. A fillet that would exist only over part of an edge is refused by the kernel; build it as a body (a revolved quarter-round, a prism along a chord) clipped to where it belongs.
+Bodies that end on the same cylinder or face fuse into an invalid solid, or leave a sliver so thin that the mesher refuses it: the render comes back empty while the volume and the solid count look fine. Overlap the bodies, and cut the shared feature once through the union. A fillet that would exist only over part of an edge is refused by the kernel; build it as a body (a revolved quarter-round, a prism along a chord) clipped to where it belongs. A cut can also turn a body inside out: the kernel calls it valid and it draws like a part, with its holes gone and its volume negative. Such a part is refused wherever one is read; make the cuts in another order, or move the face that only touches another.
 
 ## 3 After Every Feature
 

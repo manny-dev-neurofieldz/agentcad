@@ -90,8 +90,29 @@ def _unwrap(b3d, obj):
 HARVEST_NAMES = ("part", "result", "model")
 
 
+def _inside_out(shape) -> None:
+    """Refuse a body with less than no volume. The kernel makes one when a cut goes wrong, calls it valid, and it draws
+    like a part: a block with a hole and a ball cut out of it came back whole, with the volume -14372.8."""
+    from maceff_agentcad.textfile import FileError
+
+    solids = shape.solids()
+    for n, solid in enumerate(solids, 1):
+        if solid.volume < -1e-9:
+            which = f"body {n} of the part" if len(solids) > 1 else "the part"
+            raise FileError(f"{which} has a volume of {solid.volume:.6g} mm^3: it is inside out. A cut or a join went wrong in "
+                            "the kernel, and features may be missing; make the cuts in another order, or move a face that "
+                            "only touches another by a little")
+
+
 def _harvest(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
-    """The shape a source produced: build(**params) first, else a named module-level object."""
+    """The shape a source produced: build(**params) first, else a named module-level object. One that is inside out is
+    refused."""
+    shape = _found(b3d, namespace, defines, warnings)
+    _inside_out(shape)
+    return shape
+
+
+def _found(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
     from maceff_agentcad.params import coerce_defines
 
     build = namespace.get("build")
