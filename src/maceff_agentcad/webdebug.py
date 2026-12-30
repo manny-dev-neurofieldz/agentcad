@@ -159,7 +159,12 @@ async def _check_async(html_path: Path, timeout_ms: int = 10000) -> CheckResult:
     url = html_path.resolve().as_uri()
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        try:
+            browser = await p.chromium.launch(headless=True)
+        except Exception as e:          # a missing library, no memory: its own first line says which
+            result.page_error = f"the browser did not start: {str(e).splitlines()[0]}"
+            result.success = False
+            return result
         page = await browser.new_page()
 
         def on_console(msg):

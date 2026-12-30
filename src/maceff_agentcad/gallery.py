@@ -4,13 +4,14 @@
 ``index.html`` of cards, one per project, with the latest iso render as a
 thumbnail, the engine, the description, the iteration count and the
 headline numbers of the last session iteration, and links each card to the
-project's own viewer. With ``copy`` the viewer page and its renders are
-copied under the gallery folder so the result is self-contained and can be
+project's own viewer. With ``copy`` the viewer page, its renders and the
+meshes it offers for download are copied under the gallery folder so the result is self-contained and can be
 served as a static site; a project whose files exceed the size budget is
 listed but not copied, and the build says so.
 
-``check`` verifies a built gallery: every card's link and thumbnail
-resolves and no reference is an absolute path.
+``check`` verifies a built gallery: every link, thumbnail and mesh of its page
+and of each copied viewer resolves, no reference is an absolute path, and no page
+shows a path in the home folder of whoever built it.
 
 The gallery never modifies a project; it reads what sessions produced.
 """
@@ -45,8 +46,42 @@ class Card:
     skipped_reason: str = ""
 
 
-def _folder_bytes(folder: Path) -> int:
-    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+def _references(page: str) -> List[str]:
+    """The files beside a page that it links, shows or loads, each once: what a script or an embedded mesh holds is
+    not looked at, and neither is anything on the web."""
+    tags = re.sub(r"(<script\b[^>]*>).*?</script>", r"\1", page, flags=re.DOTALL)
+    refs = [html.unescape(r) for r in re.findall(r'\s(?:href|src|data-src)="([^"]+)"', tags)]
+    return [r for r in dict.fromkeys(refs) if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]+:|#|//", r)]
+
+
+#: The folders of a project, or of a part in it, whose files a gallery may show: never its record, source or settings.
+SHOWN = {"renders", "exports"}
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except (OSError, ValueError):                               # a name no file can have
+        return False
+
+
+def _files_of(card: Card) -> List[Path]:
+    """What a copy of the card's viewer needs beside the page, relative to the project: all its renders, and the renders
+    and exports the page refers to (its meshes, for the download buttons). A symlink out of the project is not
+    followed: what it leads to was never meant for the gallery."""
+    home = card.folder.resolve()
+    asked = [p.relative_to(card.folder) for p in (card.folder / "renders").rglob("*")]
+    asked += [Path(ref) for ref in _references(card.viewer.read_text(encoding="utf-8"))]
+    files = []
+    for path in dict.fromkeys(asked):
+        if (path.is_absolute() or ".." in path.parts or not SHOWN & set(path.parts[:-1])
+                or not _is_file(card.folder / path)):
+            continue
+        if home in (card.folder / path).resolve().parents:
+            files.append(path)
+        else:
+            print(f"maceff_agentcad gallery: {card.name}: {path} is a link out of the project; not copied", file=sys.stderr)
+    return sorted(files)
 
 
 def _read_session(folder: Path) -> Dict[str, Any]:
@@ -183,7 +218,8 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
         link_href = None
         thumb_href = None
         if copy and card.viewer is not None:
-            size = card.viewer.stat().st_size + (_folder_bytes(card.folder / "renders") if (card.folder / "renders").exists() else 0)
+            files = _files_of(card)
+            size = card.viewer.stat().st_size + sum((card.folder / f).stat().st_size for f in files)
             if used + size > budget:
                 card.skipped_reason = f"{size / 1048576:.1f} MB would exceed the {max_mb:g} MB budget; not copied"
                 print(f"maceff_agentcad gallery: {card.name}: {card.skipped_reason}", file=sys.stderr)
@@ -195,8 +231,9 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
                     shutil.rmtree(target)
                 target.mkdir(parents=True)
                 shutil.copy2(card.viewer, target / "index.html")
-                if (card.folder / "renders").exists():
-                    shutil.copytree(card.folder / "renders", target / "renders")
+                for f in files:
+                    (target / f).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(card.folder / f, target / f)
                 used += size
                 card.copied = True
                 link_href = f"{slug}/index.html"
@@ -227,31 +264,24 @@ def _relative_href(out_dir: Path, target: Path) -> str:
 
 
 def check(out_dir: Path) -> List[str]:
-    """Problems with a built gallery: unresolved links or thumbnails, absolute references."""
+    """Problems with a built gallery: files its page or a copied viewer refers to that are not there, absolute
+    references, and a path in the home folder of whoever runs this, which names them to every reader."""
     out_dir = Path(out_dir)
     page = out_dir / "index.html"
     problems: List[str] = []
     if not page.exists():
         return [f"no index.html in {out_dir}"]
-    text = page.read_text(encoding="utf-8")
-    refs = re.findall(r'(?:href|src)="([^"]+)"', text)
-    if not refs:
+    if not _references(page.read_text(encoding="utf-8")):
         problems.append("the page references nothing")
-    for ref in refs:
-        if ref.startswith(("http://", "https://", "#", "data:")):
-            continue
-        if ref.startswith("/"):
-            problems.append(f"absolute reference: {ref}")
-            continue
-        if not (out_dir / ref).exists():
-            problems.append(f"missing: {ref}")
-    for viewer in out_dir.glob("*/index.html"):
-        body = viewer.read_text(encoding="utf-8")
-        for src in re.findall(r'<img[^>]+src="([^"]+)"', body):
-            if src.startswith(("http", "data:")):
-                continue
-            if src.startswith("/"):
-                problems.append(f"{viewer.parent.name}: absolute image reference: {src}")
-            elif not (viewer.parent / src).exists():
-                problems.append(f"{viewer.parent.name}: missing image: {src}")
+    for viewer in [page, *sorted(out_dir.glob("*/index.html"))]:
+        where = "" if viewer == page else f"{viewer.parent.name}: "
+        text = viewer.read_text(encoding="utf-8")
+        local = re.search(re.escape(html.escape(str(Path.home()))) + r"/[^\s\"'<>&]*", text) if Path.home().name else None
+        if local:
+            problems.append(f"{where}shows a path on this computer: {local[0]}")
+        for ref in _references(text):
+            if Path(ref).is_absolute():
+                problems.append(f"{where}absolute reference: {ref}")
+            elif not _is_file(viewer.parent / ref):
+                problems.append(f"{where}missing: {ref}")
     return problems

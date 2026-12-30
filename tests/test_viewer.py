@@ -281,6 +281,42 @@ def test_check_takes_a_project_for_its_page(tmp_path, monkeypatch, capsys):
     assert "no project of that name" in capsys.readouterr().err
 
 
+def test_a_copied_viewer_brings_the_meshes_its_buttons_download(tmp_path):
+    """Every download button of a gallery's viewer led nowhere, and the check of the gallery said clean."""
+    from maceff_agentcad.gallery import build, check
+    d = _example_project(tmp_path / "ex", "alpha")
+    (d / "exports").mkdir()
+    for name in ("a&b_v1.stl", "large_v1.stl", "unused.stl"):
+        (d / "exports" / name).write_bytes(b"\0" * 84)
+    (d / "index.html").write_text(
+        '<a href="exports/a&amp;b_v1.stl" download>x</a> <a href="#top">y</a> <a href="https://example.com/z">z</a>'
+        '<script class="mesh-data" data-src="exports/large_v1.stl"></script>'
+        """<script>el.innerHTML = '<img src="made/later.png">';</script>""")
+    build([d], tmp_path / "site")
+    copied = {f.name for f in (tmp_path / "site" / "alpha" / "exports").iterdir()}
+    assert copied == {"a&b_v1.stl", "large_v1.stl"} and check(tmp_path / "site") == []
+
+    (tmp_path / "site" / "alpha" / "exports" / "large_v1.stl").unlink()
+    assert check(tmp_path / "site") == ["alpha: missing: exports/large_v1.stl"]
+
+
+def test_a_browser_that_does_not_start_is_one_line(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.async_api")
+    from maceff_agentcad.webdebug import check_html
+
+    class Broken:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *exc):
+            return False
+        chromium = property(lambda self: self)
+        async def launch(self, **kw):
+            raise RuntimeError("Target closed\nBrowser logs:\n" + "x\n" * 40)
+    monkeypatch.setattr(playwright, "async_playwright", Broken)
+    result = check_html(tmp_path / "index.html")
+    assert not result.success and result.page_error == "the browser did not start: Target closed"
+
+
 def test_a_version_row_leaves_out_what_no_session_wrote():
     from maceff_agentcad.viewer import version_rows
     good = {"number": 2, "defines": {"arm": 60}, "metadata": {"bbox_size": [60, 20, 30], "volume": 8307.63}}
@@ -288,3 +324,35 @@ def test_a_version_row_leaves_out_what_no_session_wrote():
     for odd in ({"defines": ["arm=60"]}, {"metadata": [1]}, {"metadata": {"bbox_size": [60, None, 30], "volume": "big"}},
                 {"metadata": {"bbox_size": 60, "volume": [1]}}, {"metadata": {"bbox_size": "60 x 20"}}):
         assert version_rows({"number": 2, **odd}) == {"iteration": 2}
+
+
+def test_a_gallery_publishes_no_file_or_path_that_was_not_meant_for_it(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.gallery import build, check
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = _example_project(tmp_path / "ex", "alpha")
+    for name in ("exports/k_v1.stl", "parts/p/exports/p_v1.stl", "_work/session.json", ".env"):
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text("{}")
+    (tmp_path / "secret.txt").write_text("secret")
+    (d / "exports" / "latest.stl").symlink_to("k_v1.stl")
+    (d / "exports" / "out.stl").symlink_to(tmp_path / "secret.txt")
+    (d / "renders" / "out.png").symlink_to(tmp_path / "secret.txt")
+    asked = ["exports/latest.stl", "parts/p/exports/p_v1.stl", "exports/out.stl", "_work/session.json", ".env", "x" * 300]
+    (d / "index.html").write_text("".join(f'<a href="{ref}">x</a>' for ref in asked) + f"<p>{d}</p>")
+
+    build([d], tmp_path / "site")
+    site = tmp_path / "site" / "alpha"
+    copied = {str(f.relative_to(site)) for f in site.rglob("*") if f.is_file()}
+    assert {"exports/latest.stl", "parts/p/exports/p_v1.stl"} <= copied
+    assert not copied & {"exports/out.stl", "renders/out.png", "_work/session.json", ".env"}
+    assert capsys.readouterr().err.count("is a link out of the project; not copied") == 2
+    problems = check(tmp_path / "site")
+    assert problems[0] == f"alpha: shows a path on this computer: {d}"
+    assert [p for p in problems if "missing" in p] == [f"alpha: missing: {ref}" for ref in asked[2:]]
+
+
+def test_a_rebuilt_page_names_its_folder_without_the_path(tmp_path):
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+    d = _example_project(tmp_path / "ex", "alpha")
+    page = Path(regenerate_from_project_dir(d)).read_text()
+    assert "regenerated_from" in page and str(tmp_path) not in page
