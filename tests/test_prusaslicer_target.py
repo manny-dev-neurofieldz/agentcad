@@ -691,16 +691,19 @@ def test_stage_refuses_an_unknown_target_one_that_writes_no_job_and_an_unusable_
         name = "reader"
         capabilities = frozenset({"read_output"})
 
-    proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0\n')
+    proj = staged_project(tmp_path, monkeypatch, capsys, '[print]\nlayer_height = 0.2\n')
     targets.register_target("reader", Reader)
     try:
         for argv, said in [(["--target", "nope"], "unknown output target"),
-                           (["--target", "reader"], "does not write a job"),
-                           (["--target", PRUSA, "--base-config", base], "[print] layer_height must be a number over 0")]:
+                           (["--target", "reader"], "does not write a job")]:
             rc, out, err = run_cli(capsys, "stage", proj, *argv)
             assert rc == 2 and said in err and err.startswith("Error: "), err
     finally:
         targets.unregister_target("reader")
+    toml = Path(proj) / "maceff-agentcad.toml"
+    toml.write_text(toml.read_text().replace("layer_height = 0.2", "layer_height = 0"))
+    rc, out, err = run_cli(capsys, "stage", proj, "--target", PRUSA, "--base-config", base)       # refused where the file is read
+    assert rc == 1 and err == f"Error: {toml}: [print] layer_height is a number over 0, not 0\n", err
     fresh = tmp_path / "designs" / "fresh"
     fresh.mkdir(parents=True)
     (fresh / "maceff-agentcad.toml").write_text(
