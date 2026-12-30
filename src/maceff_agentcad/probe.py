@@ -88,6 +88,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     watches, not a session step.
     """
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
+    from maceff_agentcad.engines.kernelwatch import watching
     from maceff_agentcad.engines.subprocess_worker import place_in_source
 
     b3d = _b3d()
@@ -99,7 +100,8 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     if source.suffix.lower() == ".py":
         warnings: List[str] = []
         path = str(source.absolute())
-        with in_source_folder(path), naming_the_line(path):        # build() runs there too, as in the worker
+        with in_source_folder(path), naming_the_line(path), watching(path, lambda said: print(
+                f"maceff_agentcad probe: {said}", file=sys.stderr)):           # build() runs there too, as in the worker
             namespace = _execute(path)
             if defines and not callable(namespace.get("build")):
                 raise FileError(f"-D {', '.join(sorted(defines))} can't change {source.name}: it defines no build(**params)")

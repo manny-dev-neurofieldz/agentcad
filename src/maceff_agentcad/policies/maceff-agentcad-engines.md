@@ -104,7 +104,7 @@ The keys an engine may report are fixed so that the tray and every later check r
 
 A session needs geometry from every iteration. When a render carries no volume and the engine exports STL, the session exports a mesh and measures it, so an OpenSCAD iteration still reports its box, volume and solid count; a lone `maceff_agentcad render` does not (`maceff-agentcad-render-export`).
 
-What the program and its CAD library warned about while the part was built is reported as `build_warnings`, a record each: `category`, `message`, `line` (of the program), `about` (`mesh` when the exported mesh is not all of the part, else `build`) and `hint` (where in the project the advice is followed). VoxelCAD supplies them (section 5). The tray lists every one, the iteration's record keeps them, and QC judges those about the mesh (`maceff-agentcad-qc`, section 1.2).
+What the program and its CAD library warned about while the part was built is reported as `build_warnings`, a record each: `category`, `message`, `line` (of the program), `about` (`mesh` when the exported mesh is not all of the part, else `build`) and `hint` (where in the project the advice is followed). VoxelCAD and build123d supply them (section 5). The tray lists every one, the iteration's record keeps them, and QC judges those about the mesh (`maceff-agentcad-qc`, section 1.2). The build123d engine checks each cut and join against what the two shapes share, and records one that the kernel got wrong the same way (`about` is `mesh`), with the line of the program.
 
 Three more keys are for QC and not for the tray (`maceff-agentcad-qc`); the iteration keeps them with the rest:
 
