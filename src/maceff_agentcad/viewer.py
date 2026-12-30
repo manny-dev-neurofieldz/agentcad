@@ -339,7 +339,7 @@ def regenerate_from_project_dir(
     project._project_dir = project_dir
     project.metadata["regenerated"] = datetime.now().isoformat()
     project.metadata["engine"] = engine.name
-    project.metadata["regenerated_from"] = str(project_dir)
+    project.metadata["regenerated_from"] = project_dir.resolve().name     # no path: the page may be published
     project.banner = _load_session_banner(project_dir / "_work" / "session.json")     # a held QC gate stays shown
 
     # Add variants in REVERSE order (latest first), matching session.finalize()

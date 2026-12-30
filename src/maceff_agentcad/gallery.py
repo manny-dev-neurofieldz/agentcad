@@ -10,7 +10,8 @@ served as a static site; a project whose files exceed the size budget is
 listed but not copied, and the build says so.
 
 ``check`` verifies a built gallery: every link, thumbnail and mesh of its page
-and of each copied viewer resolves, and no reference is an absolute path.
+and of each copied viewer resolves, no reference is an absolute path, and no page
+shows a path in the home folder of whoever built it.
 
 The gallery never modifies a project; it reads what sessions produced.
 """
@@ -53,14 +54,33 @@ def _references(page: str) -> List[str]:
     return [r for r in dict.fromkeys(refs) if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]+:|#|//", r)]
 
 
+#: The folders of a project, or of a part in it, whose files a gallery may show: never its record, source or settings.
+SHOWN = {"renders", "exports"}
+
+
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except (OSError, ValueError):                               # a name no file can have
+        return False
+
+
 def _files_of(card: Card) -> List[Path]:
-    """What a copy of the card's viewer needs beside the page, relative to the project: all its renders, and every file
-    the page refers to inside the project (its meshes, for the download buttons)."""
-    files = {p.relative_to(card.folder) for p in (card.folder / "renders").rglob("*") if p.is_file()}
-    for ref in _references(card.viewer.read_text(encoding="utf-8")):
-        path = Path(ref)
-        if not path.is_absolute() and ".." not in path.parts and (card.folder / path).is_file():
-            files.add(path)
+    """What a copy of the card's viewer needs beside the page, relative to the project: all its renders, and the renders
+    and exports the page refers to (its meshes, for the download buttons). A symlink out of the project is not
+    followed: what it leads to was never meant for the gallery."""
+    home = card.folder.resolve()
+    asked = [p.relative_to(card.folder) for p in (card.folder / "renders").rglob("*")]
+    asked += [Path(ref) for ref in _references(card.viewer.read_text(encoding="utf-8"))]
+    files = []
+    for path in dict.fromkeys(asked):
+        if (path.is_absolute() or ".." in path.parts or not SHOWN & set(path.parts[:-1])
+                or not _is_file(card.folder / path)):
+            continue
+        if home in (card.folder / path).resolve().parents:
+            files.append(path)
+        else:
+            print(f"maceff_agentcad gallery: {card.name}: {path} is a link out of the project; not copied", file=sys.stderr)
     return sorted(files)
 
 
@@ -244,8 +264,8 @@ def _relative_href(out_dir: Path, target: Path) -> str:
 
 
 def check(out_dir: Path) -> List[str]:
-    """Problems with a built gallery: files its page or a copied viewer refers to that are not there, and absolute
-    references."""
+    """Problems with a built gallery: files its page or a copied viewer refers to that are not there, absolute
+    references, and a path in the home folder of whoever runs this, which names them to every reader."""
     out_dir = Path(out_dir)
     page = out_dir / "index.html"
     problems: List[str] = []
@@ -255,9 +275,13 @@ def check(out_dir: Path) -> List[str]:
         problems.append("the page references nothing")
     for viewer in [page, *sorted(out_dir.glob("*/index.html"))]:
         where = "" if viewer == page else f"{viewer.parent.name}: "
-        for ref in _references(viewer.read_text(encoding="utf-8")):
+        text = viewer.read_text(encoding="utf-8")
+        local = re.search(re.escape(html.escape(str(Path.home()))) + r"/[^\s\"'<>&]*", text) if Path.home().name else None
+        if local:
+            problems.append(f"{where}shows a path on this computer: {local[0]}")
+        for ref in _references(text):
             if Path(ref).is_absolute():
                 problems.append(f"{where}absolute reference: {ref}")
-            elif not (viewer.parent / ref).exists():
+            elif not _is_file(viewer.parent / ref):
                 problems.append(f"{where}missing: {ref}")
     return problems
