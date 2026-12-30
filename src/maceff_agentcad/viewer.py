@@ -207,19 +207,37 @@ def _scan_versioned_files(directory: Path, ext: str) -> Dict[int, Dict]:
     return result
 
 
-def _load_session_notes(state_file: Path) -> Dict[int, List[str]]:
-    """Iteration notes from a session state file, keyed by version number."""
-    notes_by_version: Dict[int, List[str]] = {}
-    if not state_file.exists():
-        return notes_by_version
+def version_rows(record: Dict) -> Dict[str, object]:
+    """What a version's Parameters tab says, from its record in the session (or a tag's TAG.json): which iteration,
+    when, every ``-D`` it was built with (the source shows only the defaults), and its measured size. A field that
+    isn't what a session writes is left out."""
+    rows: Dict[str, object] = {"iteration": record.get("number", record.get("iteration"))}
+    if record.get("timestamp"):
+        rows["timestamp"] = record["timestamp"]
+    defines, measured = (v if isinstance(v, dict) else {} for v in (record.get("defines"), record.get("metadata")))
+    rows.update({f"-D {name}": value for name, value in sorted(defines.items())})
+    for row, key, said in (("size, mm", "bbox_size", lambda size: " x ".join(f"{v:.6g}" for v in size)),
+                           ("volume, mm^3", "volume", lambda volume: f"{volume:.6g}")):
+        try:
+            if measured.get(key):
+                rows[row] = said(measured[key])
+        except (TypeError, ValueError):
+            pass
+    return rows
+
+
+def _load_records(project_dir: Path) -> Dict[int, Dict]:
+    """Each version's record: from the session's state, or in a tag's folder from its TAG.json."""
+    state, tag = project_dir / "_work" / "session.json", project_dir / "TAG.json"
     try:
-        data = json.loads(state_file.read_text(encoding="utf-8"))
-        for it in data.get("iterations", []):
-            if it.get("notes"):
-                notes_by_version[int(it["number"])] = list(it["notes"])
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-        print(f"maceff_agentcad warning: session notes unreadable (viewer built without them): {e}", file=sys.stderr)
-    return notes_by_version
+        if state.exists():
+            return {int(it["number"]): it for it in json.loads(state.read_text(encoding="utf-8")).get("iterations", [])}
+        if tag.exists():
+            record = json.loads(tag.read_text(encoding="utf-8"))
+            return {int(record["iteration"]): {**record, "notes": [record["note"]] if record.get("note") else []}}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"maceff_agentcad warning: session record unreadable (viewer built without it): {e}", file=sys.stderr)
+    return {}
 
 
 def _load_session_banner(state_file: Path) -> Optional[str]:
@@ -307,7 +325,7 @@ def regenerate_from_project_dir(
             f"{'|'.join(export_formats)}) in source/, renders/, or exports/."
         )
 
-    notes_by_version = _load_session_notes(project_dir / "_work" / "session.json")
+    records = _load_records(project_dir)
     findings_by_version = _load_session_findings(project_dir / "_work" / "session.json", engine)
 
     # Set up the DesignProject (sharing the same dir)
@@ -332,9 +350,10 @@ def regenerate_from_project_dir(
         if is_latest:
             label += " (latest)"
             is_latest = False
-        params: Dict[str, object] = {"iteration": n}
-        if notes_by_version.get(n):
-            params["notes"] = "\n".join(notes_by_version[n])
+        record = records.get(n) or {"number": n}
+        params = version_rows(record)
+        if record.get("notes"):
+            params["notes"] = "\n".join(record["notes"])
 
         variant = project.add_variant(label, params)
         if n in findings_by_version:

@@ -39,6 +39,7 @@ from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
 from maceff_agentcad.textfile import read_utf8
+from maceff_agentcad.viewer import version_rows
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
               "written again), so where the mesh sits is not known")
@@ -561,8 +562,7 @@ class DesignSession:
                 label += " (latest)"
 
             variant_params = dict(self.params)
-            variant_params["iteration"] = it.number
-            variant_params["timestamp"] = it.timestamp
+            variant_params.update(version_rows(it.to_dict()))
             if it.notes:
                 variant_params["notes"] = "\n".join(it.notes)
 
@@ -744,8 +744,12 @@ class DesignSession:
             status = "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
             notes_count = len(it.notes)
             lines.append(f"  v{it.number}: [{status}] {notes_count} note(s)")
+            if it.defines:
+                lines.append("    -D " + " -D ".join(f"{k}={v}" for k, v in sorted(it.defines.items())))
             for note in it.notes:
                 lines.append(f"    - {note}")
+        for name, tag in self.tags.items():
+            lines.append(f"  Tag {name}: v{tag.get('iteration', '?')}" + (f" ({tag['note']})" if tag.get("note") else ""))
         if self._finalized:
             lines.append(f"  Finalized: {self.project.project_dir}")
         return "\n".join(lines)

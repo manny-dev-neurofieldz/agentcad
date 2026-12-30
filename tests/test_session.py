@@ -436,3 +436,25 @@ class SlowEngine(FakeEngine):
         import time
         time.sleep(0.3)
         return super().render(*args, **kwargs)
+
+
+def test_every_page_and_the_summary_say_what_a_version_was_built_with(session, tmp_path):
+    """The source shows only the defaults: a page that keeps the -D to itself shows another part than its source."""
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+    session.iterate("volume = 10\n")
+    session.iterate("volume = 8000\n", defines={"arm": "60"})
+    session.note("arm made longer")
+    tag = session.tag("r1", note="for the reviewer")
+    pages = {"finalized": Path(session.finalize()).read_text()}
+    session.save_state()
+    pages["rebuilt"] = regenerate_from_project_dir(session.project.project_dir, cfg=session.config).read_text()
+    pages["tag"] = regenerate_from_project_dir(tag, cfg=session.config).read_text()
+    for which, page in pages.items():
+        for text in ("-D arm", "60", "size, mm", "1 x 1 x 8000", "volume, mm^3"):
+            assert text in page, (which, text)
+        assert page.count("-D arm") == 1, which           # v1 was built with none
+    assert "arm made longer" in pages["rebuilt"] and "for the reviewer" in pages["tag"]
+
+    said = session.summary().splitlines()
+    assert "    -D arm=60" in said and "  Tag r1: v2 (for the reviewer)" in said
+    assert said[said.index("    -D arm=60") - 1].startswith("  v2:")

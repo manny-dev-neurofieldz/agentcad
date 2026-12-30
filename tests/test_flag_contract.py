@@ -907,7 +907,7 @@ EXEMPT = {
     ("status",): "one kind of input: a project",
     ("open",): "one kind of input: a project",
     ("viewer",): "one kind of input: a project",
-    ("check",): "one kind of input: a page",
+    ("check",): "one kind of input: a page (or the project it is the page of)",
     ("gallery", "build"): "one kind of input: project folders",
     ("gallery", "check"): "one kind of input: a gallery folder",
     ("gcode", "thumbnails"): "one kind of input (.bgcode) and one flag, which is required",

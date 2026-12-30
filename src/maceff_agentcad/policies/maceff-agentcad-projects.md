@@ -64,7 +64,7 @@ Every maceff-agentcad command works on a project: a folder whose `maceff-agentca
 
 A project is a folder with an `maceff-agentcad.toml` file; maceff-agentcad recognizes a project by that file and nothing else. The folder holds `source/` (the engine's source files), `renders/` (images), `exports/` (meshes and other geometry, and the print manifest), and once a session has run, `_work/` (the session record and every iteration's files) and `index.html` (the viewer).
 
-A command given a PROJECT takes a name or a path. A name is looked up in the designs directory: the folder `MACEFF_AGENTCAD_DESIGNS_DIR` names, else `designs_dir` in `config.toml` in the user config folder (`$XDG_CONFIG_HOME/maceff-agentcad` or `~/.config/maceff-agentcad`), else the installed package's output defaults. A project's own settings cannot move it, because the lookup happens before any project is read. `new-project` without `-b` creates the project there, so its name is found. When no folder of that name is there, the argument is tried as a path. The session commands, `viewer`, `qc` and `stage` also find a part subproject by its own folder name under any project in the designs directory. `status` takes a name or a path; `open` takes a name only.
+A command given a PROJECT takes a name or a path. A name is looked up in the designs directory: the folder `MACEFF_AGENTCAD_DESIGNS_DIR` names, else `designs_dir` in `config.toml` in the user config folder (`$XDG_CONFIG_HOME/maceff-agentcad` or `~/.config/maceff-agentcad`), else the installed package's output defaults. A project's own settings cannot move it, because the lookup happens before any project is read. `new-project` without `-b` creates the project there, so its name is found. When no folder of that name is there, the argument is tried as a path. `status`, the session commands, `viewer`, `qc` and `stage` also find a part subproject by its own folder name under any project in the designs directory. `open` takes a name only.
 
 ### 1.1 Where Outputs Go
 
@@ -86,7 +86,7 @@ An assembly lists its parts in `[project] parts`: globs, relative to its folder,
 
 `maceff_agentcad projects` names the designs directory and lists the projects that are its direct subfolders, with engine and description, each followed by the part subprojects it declares. A project kept anywhere else is not listed.
 
-`maceff_agentcad status PROJECT` prints the project's resolved configuration and counts its files: sources, PNG renders, STL exports and JSON manifests, and whether a viewer page exists. The state of its session is `maceff_agentcad session status` (`maceff-agentcad-session`).
+`maceff_agentcad status PROJECT` prints the project's resolved configuration and counts its files: sources, PNG renders, exports of each format and JSON manifests, and whether a viewer page exists. An `[engine]` table for another engine than the project's is marked: it's used only for a source of that engine. A project that isn't found is an error (exit 1). The state of its session is `maceff_agentcad session status` (`maceff-agentcad-session`).
 
 `maceff_agentcad open NAME` prints the path NAME has in the designs directory, for a shell to change into; it does not check that the folder exists.
 

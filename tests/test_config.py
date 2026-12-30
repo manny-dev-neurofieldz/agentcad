@@ -171,3 +171,48 @@ def test_the_project_above_the_working_folder_is_found_from_a_relative_path(tmp_
     monkeypatch.chdir(tmp_path / "source")
     found = ProjectConfig.discover(Path("part.py").parent)
     assert found is not None and found.engine == "build123d"
+
+
+def test_status_counts_every_format_finds_a_part_and_fails_on_a_wrong_name(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.cli import main
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    main(["new-project", "frame", "-e", "build123d"])
+    toml = tmp_path / "frame" / "maceff-agentcad.toml"
+    toml.write_text(toml.read_text().replace("[project]\n", '[project]\nparts = ["mechanical_designs/*"]\n', 1))
+    main(["new-project", "bar", "-e", "build123d", "-b", str(tmp_path / "frame")])
+    for name in ("bar_v1.stl", "bar_v1.step", "bar_v2.step"):
+        (tmp_path / "frame" / "mechanical_designs" / "bar" / "exports" / name).write_text("x")
+    capsys.readouterr()
+
+    main(["status", "bar"])                                                     # by its own name, as the session finds it
+    out = capsys.readouterr().out
+    assert "Name: bar" in out and "1 STLs, 2 STEPs, 0 manifests" in out
+    assert "[engine.openscad]" not in out or "(only for a source of that engine: this project's is build123d)" in out
+
+    with pytest.raises(SystemExit) as stop:
+        main(["status", "nosuch"])
+    assert stop.value.code == 1 and "project not found: nosuch" in capsys.readouterr().err
+
+
+def test_a_project_is_found_from_here_and_past_another_ones_mistake(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.cli import main
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    for folder, text in (("aa", "[project\n"), ("asm", '[project]\nname = "asm"\nparts = ["parts/*"]\n'),
+                         ("asm/parts/bad", "[project\n"), ("asm/parts/k", '[project]\nname = "k"\n')):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "maceff-agentcad.toml").write_text(text)
+
+    main(["status", "k"])
+    said = capsys.readouterr()
+    assert "Name: k" in said.out and said.err.count("Warning:") == 1 and "aa" in said.err
+    with pytest.raises(SystemExit):
+        main(["status", "nosuch"])
+    assert "project not found: nosuch" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["status", "bad"])                                                 # the one that was asked for says its own
+    assert "project not found" not in capsys.readouterr().err
+
+    monkeypatch.chdir(tmp_path / "asm" / "parts" / "k")
+    for given, name in ((".", "k"), ("./", "k"), ("../k", "k"), ("../..", "asm")):
+        main(["status", given])
+        assert f"Name: {name}\n" in capsys.readouterr().out

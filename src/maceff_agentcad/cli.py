@@ -357,22 +357,10 @@ def cmd_projects(args):
 
 def cmd_status(args):
     """Show project status."""
-    from maceff_agentcad.config import find_project, default_designs_dir
-    from pathlib import Path
+    from maceff_agentcad.engines import all_export_formats
 
-    # Try to find project by name in designs dir
-    designs = default_designs_dir()
-    project_path = designs / args.project
-    if not project_path.exists():
-        project_path = Path(args.project)
-
-    cfg = find_project(project_path)
-    if cfg:
-        print(cfg.show())
-    else:
-        print(f"No maceff-agentcad.toml found in {project_path}")
-        print("Run: maceff_agentcad new-project <name> to create one")
-        return
+    cfg, project_path, _ = _resolve_project(args.project)
+    print(cfg.show())
 
     # File counts
     source_dir = project_path / "source"
@@ -386,9 +374,9 @@ def cmd_status(args):
         renders = list(renders_dir.glob("*.png"))
         print(f"  renders/ : {len(renders)} PNGs")
     if exports_dir.exists():
-        stls = list(exports_dir.glob("*.stl"))
-        jsons = list(exports_dir.glob("*.json"))
-        print(f"  exports/ : {len(stls)} STLs, {len(jsons)} manifests")
+        counts = {fmt: len(list(exports_dir.glob(f"*.{fmt}"))) for fmt in ["stl", *all_export_formats()]}
+        print("  exports/ : " + ", ".join([f"{n} {fmt.upper()}s" for fmt, n in counts.items() if n or fmt == "stl"]
+                                          + [f"{len(list(exports_dir.glob('*.json')))} manifests"]))
     if (project_path / "index.html").exists():
         print(f"  index.html : present")
 
@@ -429,18 +417,22 @@ def cmd_config_show(args):
 
 def _project_path(project_arg):
     """Where a project named on the command line is: under the designs folder, at that path, or a part subproject of
-    any design there. A path that doesn't exist when there is none."""
-    from maceff_agentcad.config import default_designs_dir, find_project
+    any design there. A path that doesn't exist when there is none. One that starts with ``.`` or ``..`` is from here,
+    never from the designs folder."""
+    from maceff_agentcad.config import CONFIG_FILENAME, _find_or_warn, default_designs_dir
 
+    if project_arg.split("/")[0] in (".", ".."):
+        return Path(project_arg).resolve()
     designs = default_designs_dir()
     for path in (designs / project_arg, Path(project_arg)):
         if path.exists():
             return path
     for parent in sorted(designs.iterdir()) if designs.exists() else []:
-        parent_cfg = find_project(parent) if parent.is_dir() else None
-        for folder, _ in (parent_cfg.part_projects() if parent_cfg else []):
-            if folder.name == project_arg:
-                return folder
+        parent_cfg = _find_or_warn(parent) if parent.is_dir() else None         # another design's mistake is no error here
+        for pattern in parent_cfg.parts if parent_cfg else []:
+            for folder in sorted(parent.glob(pattern)):
+                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file():
+                    return folder
     return designs / project_arg
 
 
@@ -1926,9 +1918,13 @@ def cmd_check(args):
     from maceff_agentcad.webdebug import check_html
 
     html_path = Path(args.html_file)
-    if not html_path.exists():
-        print(f"Error: File not found: {html_path}", file=sys.stderr)
-        sys.exit(1)
+    if not html_path.is_file():                 # a project, by name or folder: its page
+        folder = _project_path(args.html_file)
+        html_path = folder / "index.html"
+        if not html_path.exists():
+            print(f"Error: no page {args.html_file}" + (f": {folder} has no index.html; `maceff_agentcad viewer "
+                  f"{args.html_file}` writes it" if folder.is_dir() else ", and no project of that name"), file=sys.stderr)
+            sys.exit(1)
     problem = webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir())
     if problem:
         print(f"Error: {problem}", file=sys.stderr)
@@ -2234,7 +2230,7 @@ def _register_viewers(sub, groups):
     p_viewer.set_defaults(func=cmd_viewer)
 
     p_check = sub.add_parser("check", help="Check HTML viewer for JS errors")
-    p_check.add_argument("html_file", help="Path to index.html")
+    p_check.add_argument("html_file", help="Path to a page, or a project (name or folder) for its index.html")
     p_check.add_argument("-t", "--timeout", type=int, default=10000, help="Timeout in ms (default: 10000)")
     p_check.set_defaults(func=cmd_check)
 

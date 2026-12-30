@@ -261,7 +261,7 @@ class VariantBuilder:
                 if k in skip or not v:
                     continue
                 label = k.replace("_", " ").title()
-                val = str(v)
+                val = ", ".join(f"{name}: {x}" for name, x in v.items()) if isinstance(v, dict) else str(v)
                 pt.row(label, val)
             print_html = pt.build()
             parts = self._print_manifest.get("parts") or []

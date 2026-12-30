@@ -82,12 +82,13 @@ class QCSettings:
 
     @classmethod
     def from_table(cls, table: Dict[str, Any]) -> "QCSettings":
+        for key, example in (("severity", '{ min_wall = "error" }'), ("limits", "{ min_wall_mm = 1.2 }"), ("pose", "{ up = [1, 0, 0] }")):
+            if table.get(key) and not isinstance(table[key], dict):
+                raise ValueError(f"{key} is a table, such as {example}, not {table[key]!r}")
         severity = {str(k): str(v).lower() for k, v in (table.get("severity") or {}).items()}
         bad = {k: v for k, v in severity.items() if v not in SEVERITIES}
         if bad:
             raise ValueError(f"[qc] severity: each rule is one of {', '.join(SEVERITIES)}, not {bad}")
-        if table.get("pose") and not isinstance(table["pose"], dict):
-            raise ValueError(f"pose is a table, such as {{ up = [1, 0, 0] }}, not {table['pose']!r}")
         return cls(gate=bool(table.get("gate", False)), printer=table.get("printer"),
                    limits={str(k): float(v) for k, v in (table.get("limits") or {}).items()},
                    severity=severity, pose=dict(table["pose"]) if table.get("pose") else None)
