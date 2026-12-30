@@ -35,7 +35,7 @@ import math
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
 
 from maceff_agentcad.textfile import said
 
@@ -1353,6 +1353,38 @@ def record_fit(project_dir: Path, record: Dict[str, Any]) -> Optional[Path]:
     m.fit.append(_named_from(record, project_dir))
     m.save(path)
     return path
+
+
+def forget_fits(project_dir: Path, declared: Set[str], folders: Sequence[Path]) -> Dict[str, int]:
+    """Drop the fits an earlier finalize recorded for a mate nobody declares any more (renamed, or taken out), from the
+    manifests of a project and its parts; how many held each. Nothing would ever measure such a fit again, and it
+    would be owed for good. A fit somebody ran by hand stays, and so does one between files of another project."""
+    from maceff_agentcad import mates
+    from maceff_agentcad.manifest import PrintManifest
+    gone: Dict[str, int] = {}
+    root = Path(project_dir).resolve()
+    known = set(declared)
+    # an assembly above, or one between this project and a part, may declare the mate of the same two parts
+    near = {place for folder in [root, *(Path(f).resolve() for f in folders)] for place in [folder, *list(folder.parents)[:4]]}
+    for place in near:
+        try:
+            known |= set(mates.load_all(place))
+        except mates.MateError:
+            return {}                               # what it declares can't be told: nothing is dropped
+    for folder in [project_dir, *folders]:
+        for path in sorted(Path(folder).glob("exports/*.print.json")):
+            try:
+                m = PrintManifest.load(path)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            old = [f for f in m.fit if isinstance(f, dict) and f.get("mate") not in known and _of_a_session(f)
+                   and all((Path(folder) / str(f[side])).resolve().is_relative_to(root) for side in ("a", "b"))]
+            if old:
+                for name in {f["mate"] for f in old}:
+                    gone[name] = gone.get(name, 0) + 1
+                m.fit = [f for f in m.fit if f not in old]
+                m.save(path)
+    return gone
 
 
 def project_of(source: Path, max_up: int = 4) -> Optional[Path]:

@@ -39,7 +39,7 @@ from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
-from maceff_agentcad.textfile import read_utf8
+from maceff_agentcad.textfile import FileError, read_utf8
 from maceff_agentcad.viewer import version_rows
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
@@ -394,7 +394,10 @@ class DesignSession:
                 render_result.errors.append(note)
 
         metadata = dict(render_result.metadata)
-        if "volume" not in metadata and "stl" in self.engine.supported_export_formats:
+        late = next((e for e in render_result.errors or [] if "timed out after" in e), None)
+        if "volume" not in metadata and late:               # the same program again would take as long again
+            metadata["measure_error"] = late
+        elif "volume" not in metadata and "stl" in self.engine.supported_export_formats:
             # An engine whose render carries no geometry (OpenSCAD renders
             # through its CLI) still measures through the mesh it exports.
             measured = self.engine.export(
@@ -544,7 +547,8 @@ class DesignSession:
         ``session start -f`` used to overwrite session.json and restart
         numbering at v1, clobbering the earlier v1 files. Now the record and
         every ``_work/v*`` folder and ``_work/<name>_v*`` file move to
-        ``_work/archive_<timestamp>/`` with a NOTE naming the reason. Returns
+        ``_work/archive_<timestamp>/`` with a NOTE naming the reason, and so do
+        its pictures and exports: v1 of the new session is another part. Returns
         the archive folder, or None when there was nothing to archive.
         """
         config = config or ProjectConfig()
@@ -565,6 +569,11 @@ class DesignSession:
                 continue
             if (item.is_dir() and item.name.startswith("v")) or item.name.startswith(f"{project_name}_v"):
                 shutil.move(str(item), str(archive / item.name))
+        for kind in ("renders", "exports"):
+            for item in sorted((work.parent / kind).glob(f"{project_name}_v*")):
+                if item.is_file() and re.match(r"_v\d+(?=[._])", item.name[len(project_name):]):
+                    (archive / kind).mkdir(exist_ok=True)
+                    shutil.move(str(item), str(archive / kind / item.name))
         (archive / "NOTE.txt").write_text(
             f"Archived {datetime.now().isoformat()} before a new session start.\n"
             f"Reason: {reason or 'session start --force'}\n", encoding="utf-8"
@@ -657,6 +666,10 @@ class DesignSession:
 
             # Register renders
             for view, img_path in it.image_paths.items():
+                if not Path(img_path).is_file():
+                    print(f"maceff_agentcad warning: v{it.number}: its picture {img_path} is not there any more; the viewer "
+                          f"goes without it", file=sys.stderr)
+                    continue
                 self.project.register_render(
                     variant, view, img_path,
                     filename=f"{self.name}_v{it.number}_{view}.png",
@@ -818,6 +831,16 @@ class DesignSession:
         self.project.metadata["iterations"] = self.iteration_count
         return self.project.generate_viewer()
 
+    def own_export(self, it: Iteration) -> Optional[Path]:
+        """The STL in exports/ that this session's finalize wrote for an iteration, or None. A file of that name may be an
+        earlier session's: ``start --no-archive`` leaves it there. The record says what finalize wrote; one from before it
+        did is judged as finalize judges it, by whether the mesh is as new as the program."""
+        stl = self.project.exports_dir / f"{self.name}_v{it.number}.stl"
+        if not stl.is_file():
+            return None
+        made = it.source_path.stat().st_mtime if it.source_path and Path(it.source_path).exists() else 0.0
+        return stl if "export_facts" in it.metadata or stl.stat().st_mtime >= made else None
+
     @staticmethod
     def _set_aside(existing: Path, src_mtime: float) -> None:
         """Another program's mesh (an earlier session's) under this iteration's name must not pass for its own."""
@@ -838,11 +861,13 @@ class DesignSession:
         lines.append(f"  Engine: {self.engine.name}")
         lines.append(f"  Iterations: {self.iteration_count}/{self.max_iterations}")
         for it in self.iterations:
-            status = "FAILED" if it.failed else "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
+            status = "FAILED" if it.failed else "NO PART" if it.no_part else "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
             notes_count = len(it.notes)
             lines.append(f"  v{it.number}: [{status}] {notes_count} note(s)")
             if it.failed:
                 lines.append(f"    {it.failed.splitlines()[0]}")
+            elif it.no_part:
+                lines.append(f"    {it.no_part[0]}: {it.no_part[1].splitlines()[0]}")
             if it.defines:
                 lines.append("    -D " + " -D ".join(f"{k}={v}" for k, v in sorted(it.defines.items())))
             for note in it.notes:
@@ -919,7 +944,13 @@ class DesignSession:
                 f"No session state at {state_path}. Run `maceff_agentcad session start {project_name}` first."
             )
 
-        data = json.loads(state_path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("iterations", []), list):
+                raise ValueError("it holds no session")
+        except ValueError as e:
+            raise FileError(f"{state_path} is no whole session record ({e}): put back a good copy, or start again with "
+                            f"`maceff_agentcad session start {project_name} --force`, which keeps this one in an archive") from e
 
         # Sanity: engine match
         if data.get("engine_name") and data["engine_name"] != engine.name:

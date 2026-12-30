@@ -44,9 +44,9 @@ def _latest_mesh(session, command):
     from maceff_agentcad import qc as qcmod
 
     it = session.iterations[-1]
-    stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
+    stl = session.own_export(it)
     mesh_md = qcmod.judged_facts(it.metadata, session.engine.MESH_FRAME)     # what the export that wrote this mesh said; None when unknown
-    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
+    if stl is None or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
         # export the latest iteration for QC alone
         stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
         result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
@@ -71,6 +71,9 @@ def _no_part(it):
 
 
 def cmd_qc(args):
+    if getattr(args, "max_runs", None) is not None and args.max_runs < 1:
+        print(f"Error: --max-runs {args.max_runs}: at least 1 rebuild is needed, the base's own", file=sys.stderr)
+        return 2
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad.cli import _engine_for, _resolve_project
     from maceff_agentcad.session import NOT_JUDGED, DesignSession
@@ -120,6 +123,9 @@ def cmd_qc(args):
                 runs = getattr(args, "max_runs", None)
                 report["sensitivity"] = qcmod.sensitivity(report, src, it.defines or session.defines or None,
                                                           max_runs=16 if runs is None else runs, layer=layer)
+                if not report["sensitivity"]:
+                    print("maceff_agentcad qc: --fixes tries the knobs a declared feature names for an error in it, and there "
+                          "is no such error; nothing was tried", file=sys.stderr)
             except (ValueError, RuntimeError) as e:
                 print(f"maceff_agentcad qc: no fixes measured: {e}", file=sys.stderr)
     if args.json:

@@ -41,6 +41,7 @@ from maceff_agentcad.targets import Job, OutputTarget, Reach, TargetError, Writt
 from maceff_agentcad.targets import prusaslicer_3mf as project
 from maceff_agentcad.targets import prusaslicer_config as pconfig
 from maceff_agentcad.targets import stamp
+from maceff_agentcad.targets.slicer_run import run_slicer
 from maceff_agentcad.textfile import read_toml
 
 USER_FILE = "targets.toml"
@@ -449,7 +450,7 @@ def user_base_config() -> Optional[Path]:
         raise TargetError(f"{path} is a folder; the file of that name says what each target starts from")
     if not path.is_file():
         return None
-    from maceff_agentcad.config import tomllib
+    from maceff_agentcad.config import say_once, tomllib
     if tomllib is None:
         raise TargetError(f"{path} exists but this Python has no TOML reader (use Python 3.11 or install tomli); "
                           f"pass --base-config instead")
@@ -466,7 +467,7 @@ def user_base_config() -> Optional[Path]:
                           f"as [prusaslicer]")
     for name in data:                            # it may be for a target of a newer version, or of the user's own
         if name not in list_targets():
-            printers._say(path, f"[{name}] is not read: the targets here are {', '.join(list_targets())}")
+            say_once(path, f"[{name}] is not read: the targets here are {', '.join(list_targets())}")
     table = data.get("prusaslicer", {})
     if not isinstance(table, dict):
         raise TargetError(f"{path}: [prusaslicer] must be a table")
@@ -537,8 +538,7 @@ class PrusaSlicerTarget(OutputTarget):
         made = out_dir / f"{project_file.stem}.sliced"
         made.unlink(missing_ok=True)
         try:
-            run = subprocess.run([program, "--export-gcode", "--output", str(made), str(project_file)],
-                                 capture_output=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT_S)
+            run = run_slicer(program, ["--export-gcode", "--output", str(made), str(project_file)], SLICE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             made.unlink(missing_ok=True)
             raise TargetError(f"PrusaSlicer did not finish slicing {project_file.name} in {SLICE_TIMEOUT_S} s") from None

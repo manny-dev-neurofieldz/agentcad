@@ -13,7 +13,7 @@ import sys
 from datetime import datetime
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Iterable, List, Optional
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Set
 from urllib.parse import quote, unquote
 
 from maceff_agentcad.templating import Page
@@ -247,6 +247,17 @@ def _load_records(project_dir: Path) -> Dict[int, Dict]:
     return {}
 
 
+def of_this_session(project_dir: Path) -> Optional[Set[int]]:
+    """The iterations the project's session holds, or None where no record says. ``session start --force`` begins again
+    at v1 and leaves the earlier session's pictures and exports where they are: a v7 beside a record that ends at v3
+    is that session's."""
+    try:
+        data = json.loads((Path(project_dir) / "_work" / "session.json").read_text(encoding="utf-8"))
+        return {int(it["number"]) for it in data["iterations"]} or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _load_session_banner(state_file: Path) -> Optional[str]:
     """The banner the last finalize left when the QC gate held it back, from the session state's project
     metadata; None when the last finalize was not held (or there is no state)."""
@@ -272,7 +283,7 @@ def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
         for it, report in zip(iterations, rejudge(iterations, **rules_of(engine))):
             if report is not None:
                 by_version[int(it["number"])] = [f.to_dict() for f in report.findings]
-    except (OSError, ValueError, KeyError, TypeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"maceff_agentcad warning: session findings unreadable (viewer built without them): {e}", file=sys.stderr)
     return by_version
 
@@ -332,6 +343,12 @@ def regenerate_from_project_dir(
             f"{'|'.join(export_formats)}) in source/, renders/, or exports/."
         )
 
+    live = of_this_session(project_dir)
+    if live and all_versions - live and all_versions & live:
+        left = ", ".join(f"v{n}" for n in sorted(all_versions - live))
+        print(f"maceff_agentcad viewer: {left} left out: not of the session at hand, but of one before it", file=sys.stderr)
+        all_versions &= live
+
     records = _load_records(project_dir)
     findings_by_version = _load_session_findings(project_dir / "_work" / "session.json", engine)
 
@@ -373,14 +390,14 @@ def regenerate_from_project_dir(
             variant.source_code = src_path.read_text(encoding="utf-8", errors="replace")
 
         # Renders
-        if n in render_versions:
+        if n in render_versions and record.get("image_paths", True):      # none: it made no picture, so these are another's
             for view, path in render_versions[n]["files"].items():
                 view_key = view or "default"
                 variant.renders[view_key] = path
 
         # Mesh for the 3D view (STL is the only format the viewer can show)
         stl_versions = export_versions.get("stl", {})
-        if n in stl_versions and "" in stl_versions[n]["files"]:
+        if n in stl_versions and "" in stl_versions[n]["files"] and record.get("image_paths", True):
             variant.stl_path = stl_versions[n]["files"][""]
 
     # Load print manifest if present
@@ -389,7 +406,10 @@ def regenerate_from_project_dir(
         if manifest_files:
             from maceff_agentcad.manifest import PrintManifest
             try:
-                project._manifest = PrintManifest.load(manifest_files[0])
+                manifest = PrintManifest.load(manifest_files[0])
+                begun = min((str(it["timestamp"]) for it in records.values() if it.get("timestamp")), default="")
+                if not (begun and manifest.created and str(manifest.created) < begun):      # else an earlier session's
+                    project._manifest = manifest
             except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                 print(
                     f"maceff_agentcad warning: print manifest unreadable (viewer built without it): {e}",
@@ -400,10 +420,11 @@ def regenerate_from_project_dir(
     if project.variants and cfg.parts:
         parts = []
         for folder, part_cfg in cfg.part_projects():
-            exports = sorted((folder / "exports").glob("*_v*.stl"),
-                             key=lambda p: int(re.search(r"_v(\d+)", p.stem).group(1)) if re.search(r"_v(\d+)", p.stem) else 0)
-            if exports:
-                parts.append((folder.name, exports[-1], part_cfg.quantity))
+            exports = {n: found["files"][""] for n, found in _scan_versioned_files(folder / "exports", "stl").items()
+                       if "" in found["files"]}
+            now = set(exports) & (of_this_session(folder) or set(exports))
+            if now:
+                parts.append((folder.name, exports[max(now)], part_cfg.quantity))
         if parts:
             project.variants[0].meshes = []
             for name, path, quantity in parts:

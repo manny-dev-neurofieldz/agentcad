@@ -385,7 +385,8 @@ def _second_session(config, *sources):
     first.save_state()
     old = first.project.exports_dir / "widget_v1.stl"
     os.utime(old, (time.time() - 86400,) * 2)
-    DesignSession.archive_previous("widget", config=config)
+    archive = DesignSession.archive_previous("widget", config=config)
+    (archive / "exports" / old.name).rename(old)                # as --no-archive leaves it
     s = DesignSession("widget", BreakableEngine(), config=config)
     for text in sources:
         s.iterate(text)

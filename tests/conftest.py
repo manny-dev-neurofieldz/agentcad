@@ -5,6 +5,7 @@ not installed, so the suite is green on a machine with only one engine and
 still exercises every engine that is present.
 """
 
+import os
 import struct
 from pathlib import Path
 from typing import Dict, Tuple
@@ -13,6 +14,7 @@ import pytest
 
 import maceff_agentcad
 from maceff_agentcad.engines import get_engine, list_engines
+from maceff_agentcad.targets import slicer_run
 
 # The suite tests the code beside it. An editable install made from another checkout (a git
 # worktree's tests importing the main clone's package) would pass or fail for the wrong tree, and
@@ -26,10 +28,12 @@ if (_HERE / "maceff_agentcad").is_dir() and _HERE not in _IMPORTED.parents:
 # (PYTHONPATH=src) does not reach them from a scratch folder, and they then import whatever maceff-agentcad the user site
 # holds, another checkout's. Give them this tree by its absolute path.
 if (_HERE / "maceff_agentcad").is_dir():
-    import os
-
     _paths = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p and Path(p).resolve() != _HERE]
     os.environ["PYTHONPATH"] = os.pathsep.join([str(_HERE)] + _paths)
+
+# PrusaSlicer 2.9.6 on macOS now and then crashes when several threads begin the G-code, and each crash opens a window on
+# somebody's screen. The suite's slices are small: one thread does them, and writes the same.
+slicer_run.FIRST_RUN = slicer_run.ONE_THREAD
 
 # One minimal parametric source per engine. Each takes a `size` parameter so
 # the contract test can prove that `-D size=...` reaches the model.

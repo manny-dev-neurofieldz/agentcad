@@ -398,9 +398,14 @@ def say_near_keys(path: Path, data: Dict[str, Any]) -> None:
     from maceff_agentcad.nearkeys import near
 
     for line in near(data):
-        if (str(path), line) not in _SAID:
-            _SAID.add((str(path), line))
-            print(f"Warning: {path}: {line}", file=sys.stderr)
+        say_once(path, line)
+
+
+def say_once(path: Path, line: str) -> None:
+    """One warning about a file, once in a process: a command reads the same file more than once."""
+    if (str(path), line) not in _SAID:
+        _SAID.add((str(path), line))
+        print(f"Warning: {line if line.startswith(str(path)) else f'{path}: {line}'}", file=sys.stderr)
 
 
 def default_designs_dir() -> Path:
@@ -416,15 +421,28 @@ def default_designs_dir() -> Path:
     from maceff_agentcad.printers import user_config_dir
 
     user_file = user_config_dir() / USER_CONFIG_FILE
-    if user_file.is_file() and tomllib is not None:
+    if user_file.exists() and tomllib is not None:
         try:
-            value = read_toml(user_file).get("designs_dir")
+            data = read_toml(user_file)
         except (OSError, FileError) as e:
-            print(f"Warning: {e}; using the package's designs folder", file=sys.stderr)
-            value = None
-        if value:
-            return Path(str(value)).expanduser()
+            say_once(user_file, f"{e if isinstance(e, FileError) else e.strerror}; using the package's designs folder")
+            data = {}
+        value = data.get("designs_dir")
+        for key in data:
+            if key != "designs_dir":             # the file is maceff-agentcad's own: nothing else in it is meant for others
+                say_once(user_file, f"{key} is not read; the file holds designs_dir, outside any table")
+        if value and not isinstance(value, str):
+            say_once(user_file, f"designs_dir is {value!r}, not a folder in quotes; using the package's designs folder")
+        elif value:
+            return Path(value).expanduser()
     return OutputConfig().designs_dir
+
+
+def require_folder(designs_dir: Path) -> None:
+    """A FileError when the designs folder is set to a file; it need not be there yet."""
+    if designs_dir.exists() and not designs_dir.is_dir():
+        raise FileError(f"the designs folder is set to {designs_dir}, which is a file ({DESIGNS_ENV}, or designs_dir in the user "
+                        f"{USER_CONFIG_FILE}, sets it)")
 
 
 def _find_or_warn(folder: Path) -> Optional[ProjectConfig]:
@@ -443,6 +461,7 @@ def list_projects(designs_dir: Optional[Path] = None) -> List[ProjectConfig]:
         designs_dir = default_designs_dir()
     designs_dir = Path(designs_dir)
     projects = []
+    require_folder(designs_dir)
     if designs_dir.exists():
         for d in sorted(designs_dir.iterdir()):
             if d.is_dir():

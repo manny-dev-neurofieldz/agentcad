@@ -129,7 +129,7 @@ def test_an_iteration_that_renders_and_makes_no_mesh_is_not_finalized_either(wid
     monkeypatch.setattr(BreakableEngine, "export", lambda self, src, out, fmt="stl", defines=None: ExportResult(
         format=fmt, success=False, errors=["not a 3D object"]))
     widget("flat")
-    assert "v1: [OK]" in run(capsys, "session", "status", "widget")[1]
+    assert "v1: [NO PART]" in run(capsys, "session", "status", "widget")[1]
     rc, out, err = run(capsys, "session", "finalize", "widget")
     assert rc == 1 and "v1, the latest iteration, is flat or empty" in err and "not a 3D object" in err
     assert "To go back" not in err and not (widget.dir / "exports" / "widget.print.json").exists()

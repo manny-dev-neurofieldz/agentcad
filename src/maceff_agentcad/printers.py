@@ -16,8 +16,10 @@ the slicer writes into its ``M862.3`` line, such as ``MK4``; a file's model may 
 matches ``MK4``).
 """
 
+import json
 import math
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,33 +132,33 @@ def from_table(name: str, table: Mapping[str, Any], source: str) -> Printer:
                    float(nozzle) if nozzle is not None else None, source, model=str(model) if model else None, **flags)
 
 
-def _say(path: Path, line: str) -> None:
-    """One warning about the user's printer file, once in a process: a command reads it more than once."""
-    from maceff_agentcad.config import _SAID
-    if (str(path), line) not in _SAID:
-        _SAID.add((str(path), line))
-        print(f"Warning: {path}: {line}", file=sys.stderr)
+def _key(name: str) -> str:
+    """A name as TOML takes it between the dots of a table: in quotes unless it is all letters, digits, - and _."""
+    return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name, ensure_ascii=False)
 
 
 def _read_tables(path: Path) -> Dict[str, Dict[str, Any]]:
-    from maceff_agentcad.config import say_near_keys, tomllib
+    from maceff_agentcad.config import say_near_keys, say_once, tomllib
     from maceff_agentcad.textfile import read_toml
     if tomllib is None or not path.exists():
         return {}
     if path.is_dir():
-        _say(path, "is a folder, so no printer is read from it")
+        say_once(path, "is a folder, so no printer is read from it")
         return {}
     data = read_toml(path)
     tables = data.get("printers") or {}
     for name in data:
         if name != "printers":                   # the file is for printers alone, so nothing else in it is meant for others
-            _say(path, f"{name} is not read; a printer is a table [printers.{'NAME' if not isinstance(data[name], dict) else name}]")
+            inner = data[name] if isinstance(data[name], dict) else {}
+            whole = inner and all(isinstance(v, dict) for v in inner.values())      # [printer.my]: the tables' own names
+            named = next(iter(inner)) if whole else name if inner else "NAME"
+            say_once(path, f"{name} is not read; a printer is a table [printers.{_key(named)}]")
     if not isinstance(tables, dict):
-        _say(path, "printers is not read; a printer is a table [printers.NAME]")
+        say_once(path, "printers is not read; a printer is a table [printers.NAME]")
         return {}
     for name, table in tables.items():
         if not isinstance(table, dict):
-            _say(path, f"printers.{name} is not read; a printer is a table [printers.{name}]")
+            say_once(path, f"printers.{name} is not read; a printer is a table [printers.NAME], and {_key(name)} a line in it")
     say_near_keys(path, {"printers": tables})
     return {k: dict(v) for k, v in tables.items() if isinstance(v, dict)}
 

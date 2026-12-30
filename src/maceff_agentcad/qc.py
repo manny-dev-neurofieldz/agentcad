@@ -89,6 +89,8 @@ class QCSettings:
         bad = {k: v for k, v in severity.items() if v not in SEVERITIES}
         if bad:
             raise ValueError(f"[qc] severity: each rule is one of {', '.join(SEVERITIES)}, not {bad}")
+        if table.get("pose") and not {"up", "spin_deg", "matrix"} & set(table["pose"]):
+            raise ValueError(f"[qc] pose states up, spin_deg or matrix, not {', '.join(map(str, table['pose']))}")
         if not isinstance(table.get("gate", False), bool):
             raise ValueError(f"[qc] gate is true or false, without quotes, not {table['gate']!r}")
         for k, v in (table.get("limits") or {}).items():
