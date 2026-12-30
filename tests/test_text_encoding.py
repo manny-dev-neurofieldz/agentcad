@@ -188,7 +188,7 @@ def test_a_project_file_that_may_not_be_read_is_left_out_of_the_list(tmp_path, m
         (tmp_path / name / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\n', encoding="utf-8")
     find = config.find_project
 
-    def refused(folder):                                      # as a file without read permission does; root may read any
+    def refused(folder, **kw):                                      # as a file without read permission does; root may read any
         if folder.name == "theirs":
             raise PermissionError(13, "Permission denied", str(folder / "maceff-agentcad.toml"))
         return find(folder)

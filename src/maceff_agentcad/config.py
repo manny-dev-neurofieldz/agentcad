@@ -223,7 +223,7 @@ class ProjectConfig:
         data = read_toml(path)
 
         if name_slips:
-            _say_near_keys(path, data)
+            say_near_keys(path, data)
 
         # maceff-agentcad section (version)
         if "agentcad" in data and "maceff-agentcad" not in data:
@@ -383,7 +383,8 @@ USER_CONFIG_FILE = "config.toml"
 _SAID: set = set()                # (file, line) pairs said by this process: a command loads a project more than once
 
 
-def _say_near_keys(path: Path, data: Dict[str, Any]) -> None:
+def say_near_keys(path: Path, data: Dict[str, Any]) -> None:
+    """Warn of each key of a file just read that nobody reads and that resembles one somebody does, once."""
     from maceff_agentcad.nearkeys import near
 
     for line in near(data):

@@ -15,7 +15,8 @@ from maceff_agentcad.nearkeys import KNOWN, near
      ["[mates.shaft] windw is not read; is it window?", "[mates.shaft.axis] pont is not read; is it point?"]),
     ({"item": [{"part": "a"}, {"quantiti": 3}]}, ["[[item]] 2 quantiti is not read; is it quantity?"]),
     ({"items": [{"part": "a"}]}, ["items is not read; is it item?"]),
-    ({"Print": {"supports": True}}, ["Print is not read; is it print?"])])
+    ({"Print": {"supports": True}}, ["Print is not read; is it print?"]),
+    ({"print": {"layer_height_mm": 0.1}}, ["[print] layer_height_mm is not read; is it layer_height?"])])
 def test_a_slip_of_the_hand_is_named_with_the_key_it_resembles(data, said):
     assert near(data) == said
 
@@ -26,6 +27,8 @@ def test_a_slip_of_the_hand_is_named_with_the_key_it_resembles(data, said):
     {"print": {"walls": 3, "nozzle_colour": "red"}, "slice": {"brim_width": 5, "prusaslicer": {"x": 1}}},
     {"print": {"supports": True, "support": "tree"}},                        # both are there: the second is its owner's
     {"outcome": {"date_printed": "2026-01-02", "date_printed_source": "photo", "verdict_source": "Dan"}},
+    {"outcome": {"date_printed_note": "x"}, "stage": {"base_config_sha": "x"}, "print": {"first_layer_height": 0.2}},
+    {"item": [{"part": "a", "quality": "good"}], "job": {"update": "x"}},
     {"mates": {"gate": {}, "pose": {}}, "printers": {"print": {}}, "project": "not a table", "item": ["x"]}])
 def test_what_an_owner_adds_is_left_alone(data):
     assert near(data) == []
@@ -57,6 +60,20 @@ def test_a_look_through_many_projects_names_no_slip_of_theirs(tmp_path, capsys, 
     for argv in (("projects",), ("status", "mine"), ("status", "nosuch")):
         assert "gat" not in run_cli(capsys, *argv)[2], argv
     assert "gat is not read" in run_cli(capsys, "status", "other")[2]
+
+
+def test_the_other_commands_that_read_such_a_file_say_it_too(tmp_path, capsys, monkeypatch):
+    from maceff_agentcad import mates
+    from tests.gcode_fixtures import run_cli, write_files
+    job = tmp_path / "j1" / "job.toml"
+    job.parent.mkdir()
+    job.write_text('[job]\ndate = 2026-01-02\n[[item]]\npart = "a"\nquantiti = 3\n[prnt]\nwalls = 3\n[mates.shaft]\nwindw = [0, 0, 0, 1, 1, 1]\n')
+    rc, out, err = run_cli(capsys, "records", "check", job)
+    assert out.count("is not read; is it") == 3 and "[[item]] 1 quantiti: is not read; is it quantity?" in out and err == ""
+    mates.read_table(job)
+    assert "[mates.shaft] windw is not read; is it window?" in capsys.readouterr().err
+    monkeypatch.setattr("maceff_agentcad.config._SAID", set())
+    assert "prnt is not read; is it print?" in run_cli(capsys, "gcode", "check", write_files(tmp_path)["a"], "--intent", job)[2]
 
 
 def test_every_key_the_loader_reads_is_known(tmp_path):

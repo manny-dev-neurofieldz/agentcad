@@ -114,7 +114,7 @@ def parse(name: str, entry: Dict[str, Any]) -> Mate:
 def read_table(where: Path) -> Dict[str, Any]:
     """The raw ``[mates]`` table of a toml file, or of the first maceff-agentcad.toml, job.toml
     or part.toml in a folder; empty, with a note on stderr, when there is none."""
-    from maceff_agentcad.config import tomllib
+    from maceff_agentcad.config import say_near_keys, tomllib
     from maceff_agentcad.textfile import read_toml
     if tomllib is None:
         return {}
@@ -124,7 +124,9 @@ def read_table(where: Path) -> Dict[str, Any]:
     if path is None:
         print(f"maceff_agentcad: no {', '.join(_FILES)} under {given}; no mates read", file=sys.stderr)
         return {}
-    return dict(read_toml(path).get("mates") or {})
+    data = read_toml(path)
+    say_near_keys(path, data)
+    return dict(data.get("mates") or {})
 
 
 def load(where: Path) -> Dict[str, Mate]:
