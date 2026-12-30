@@ -133,8 +133,15 @@ def rules_of(engine) -> Dict[str, Any]:
             "limits_from": {k: engine.setting_layer(k) for k in UNIVERSAL_SETTINGS}}
 
 
+def changed_defines(before: Optional[Mapping[str, Any]], now: Optional[Mapping[str, Any]]) -> List[str]:
+    """The ``-D`` names that one iteration has with another value than the other, or that only one of them has."""
+    before, now = before or {}, now or {}
+    return sorted(k for k in {*before, *now} if str(before.get(k)) != str(now.get(k)))
+
+
 def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                    source_changed: Optional[bool] = None,
+                   defines_changed: Sequence[str] = (),
                    expected_solids: Optional[int] = None,
                    expected_through_holes: Optional[int] = None,
                    short_edge_mm: float = 0.25,
@@ -142,7 +149,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
     """Compare the current iteration's metadata with the previous one's.
 
     ``source_changed`` says whether the source text differs from the previous
-    iteration's (None when unknown); ``expected_solids`` overrides the value
+    iteration's (None when unknown), ``defines_changed`` names the ``-D`` values that do; ``expected_solids`` overrides the value
     echoed in the metadata. ``limits_from`` names the layer that set each limit
     (``expected_solids``, ``short_edge_mm``); a limit it does not name is a default.
     """
@@ -298,6 +305,12 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
                      "source changed but nothing measurable did: volume, bbox, counts and census "
                      "are identical to the previous iteration (a feature that did not build?)",
                      fix="check the feature built: a volume, face census or solid count delta")
+        elif defines_changed and not changed_any:
+            said = ", ".join(f"-D {name}" for name in defines_changed)
+            rep.warn("no_change", "defines", said, "a measurable change",
+                     f"{said} changed but nothing measurable did: volume, bbox, counts and census "
+                     "are identical to the previous iteration (the value it already had, or a parameter the part does not use?)",
+                     fix="look for the parameter in the source: probe knobs says which ones move nothing")
     return rep
 
 
@@ -318,6 +331,7 @@ def rejudge(records: Sequence[Mapping[str, Any]], *, expected_solids: Optional[i
         if prev is not None and prev.get("source_hash") and rec.get("source_hash"):
             changed = prev["source_hash"] != rec["source_hash"]
         reports.append(feature_effect(prev.get("metadata") if prev else None, meta, source_changed=changed,
+                                      defines_changed=changed_defines(prev.get("defines"), rec.get("defines")) if prev else (),
                                       expected_solids=expected_solids, expected_through_holes=expected_through_holes,
                                       short_edge_mm=short_edge_mm,
                                       limits_from=limits_from))

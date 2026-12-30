@@ -10,6 +10,9 @@ def cmd_duties(args):
     from maceff_agentcad import duties as dutymod
     from maceff_agentcad import records as recmod
 
+    if args.declare_on is not None and not args.declare_on.strip():
+        print("Error: --declare-on is empty; name the role", file=sys.stderr)
+        return 2
     if args.apply and not args.declare_on:
         print("Error: --apply declares duties on a role; name the role with --declare-on ROLE", file=sys.stderr)
         return 2

@@ -38,7 +38,7 @@ from maceff_agentcad.config import OutputConfig, ProjectConfig
 from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
-from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
+from maceff_agentcad.report import Report, changed_defines, compared_with, feature_effect, rejudge
 from maceff_agentcad.textfile import FileError, read_utf8
 from maceff_agentcad.viewer import version_rows
 
@@ -328,6 +328,17 @@ class DesignSession:
     def current(self) -> Optional[Iteration]:
         return self.iterations[-1] if self.iterations else None
 
+    def check_takes_another(self) -> None:
+        """RuntimeError when no iteration can be added: the session is finalized, or has all it may hold."""
+        if self._finalized:
+            raise RuntimeError("Session already finalized; `maceff_agentcad session reopen` to continue it")
+        if self.iteration_count >= self.max_iterations:
+            raise RuntimeError(
+                f"the session holds at most {self.max_iterations} iteration(s) and has them all: finalize it "
+                f"(`maceff_agentcad session finalize`), or start again with a higher cap (`maceff_agentcad session start "
+                f"--force --max-iter N`, which archives this record)"
+            )
+
     def iterate(self, source_code: str, defines: Optional[Dict[str, str]] = None,
                 origin: Optional[Path] = None) -> Iteration:
         """Submit new source code, render it, and record the iteration.
@@ -340,18 +351,10 @@ class DesignSession:
         Raises RuntimeError if the session is finalized (``reopen()`` first)
         or max_iterations is exceeded.
         """
-        if self._finalized:
-            raise RuntimeError("Session already finalized; `maceff_agentcad session reopen` to continue it")
+        self.check_takes_another()
         effective = dict(self.defines)
         effective.update(defines or {})
-
         n = self.iteration_count + 1
-        if n > self.max_iterations:
-            raise RuntimeError(
-                f"the session holds at most {self.max_iterations} iteration(s) and has them all: finalize it "
-                f"(`maceff_agentcad session finalize`), or start again with a higher cap (`maceff_agentcad session start "
-                f"--force --max-iter N`, which archives this record)"
-            )
 
         # Read once: what is hashed is what is kept and rendered, whatever happens to the originals meanwhile
         files_of = carried.scad_files_of if self.engine.syntax_language == "openscad" else carried.modules_of
@@ -421,6 +424,7 @@ class DesignSession:
         report = feature_effect(
             previous.metadata if previous else None, metadata,
             source_changed=(digest != previous.source_hash) if previous and previous.source_hash else None,
+            defines_changed=changed_defines(previous.defines, effective) if previous else (),
             **self.rules(),
         )
 
@@ -889,7 +893,7 @@ class DesignSession:
 
     def rejudge(self) -> None:
         """Judge every stored iteration's measurements against the current rules."""
-        records = [{"metadata": it.metadata, "source_hash": it.source_hash} for it in self.iterations]
+        records = [{"metadata": it.metadata, "source_hash": it.source_hash, "defines": it.defines} for it in self.iterations]
         for it, report in zip(self.iterations, rejudge(records, **self.rules())):
             if report is not None:
                 it.report = report

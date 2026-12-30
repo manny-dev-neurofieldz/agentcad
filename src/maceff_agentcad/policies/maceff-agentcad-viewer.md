@@ -63,7 +63,7 @@ A finalized session leaves a viewer: one HTML page per project that shows every 
 
 ### 1.1 Tags and Artifact Hosts
 
-`--tag NAME` rebuilds the page of a frozen tag, `tags/NAME/index.html`, from that tag's own copies; a name with no tag is an error. `--artifact DIR` writes the page as a fragment without a document shell, plus the files it references and a `files.json` map, for a host that supplies the shell and serves the files; `--title` names it (default: the project's name).
+`--tag NAME` rebuilds the page of a frozen tag, `tags/NAME/index.html`, from that tag's own copies; a name with no tag is an error. `--artifact DIR` writes the page as a fragment without a document shell, plus the files it references and a `files.json` map, for a host that supplies the shell and serves the files; `--title` names it (default: the project's name), and is ignored, with a word, without `--artifact`.
 
 ## 2 Checking a Page
 
