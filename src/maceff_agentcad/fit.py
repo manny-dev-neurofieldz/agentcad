@@ -32,6 +32,7 @@ manifests of both parts; ``session finalize`` fits every declared mate.
 
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -1171,18 +1172,50 @@ def _render_pair(a, b, out_dir: Path) -> Dict[str, str]:
     return renders
 
 
-def parameter_snapshot(source: Path, defines=None) -> Dict[str, Any]:
-    """What a fit was measured against: the source file's SHA-256 and, for a program with
-    ``build()``, every parameter's value (its defaults with the defines applied). A later fit
-    record, or a duty that asks whether a mate changed since its last fit, compares these."""
+def _digest_of(measured: Path, users: Path) -> str:
+    """The SHA-256 the user's file has while it still says what was measured: a session's copy has no mark at its
+    start and one kind of line end, so the same text can be other bytes there. Else the measured file's own."""
     import hashlib
+    from maceff_agentcad.textfile import read_utf8
+    kept, theirs = Path(measured).read_bytes(), Path(users).read_bytes()
+    if kept != theirs:
+        try:
+            if read_utf8(measured) == read_utf8(users):
+                kept = theirs
+        except ValueError:
+            pass
+    return hashlib.sha256(kept).hexdigest()
+
+
+def parameter_snapshot(source: Path, defines=None, origins: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """What a fit was measured against: the source file's SHA-256, that of each module it imports from its own
+    folder and, for a program with ``build()``, every parameter's value (its defaults with the defines applied).
+    A later fit record, or a duty that asks whether a mate changed since its last fit, compares these.
+
+    ``origins`` maps a session's copies to the files they were read from. The snapshot names those, when they
+    are there: they are what someone edits next, and the copy never changes."""
     import inspect
+    from maceff_agentcad import carried
+    from maceff_agentcad.textfile import read_utf8
     source = Path(source)
-    snap: Dict[str, Any] = {"source": str(source)}
+    theirs = {os.path.realpath(copy): Path(file) for copy, file in (origins or {}).items()}
+
+    def users(measured: Path) -> Path:
+        file = theirs.get(os.path.realpath(measured), measured)
+        return file if file.is_file() else measured
+
+    snap: Dict[str, Any] = {"source": str(users(source))}
     try:
-        snap["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        snap["sha256"] = _digest_of(source, users(source))
     except OSError as e:
         snap["sha256_error"] = str(e)
+    if source.suffix.lower() == ".py" and source.is_file():
+        try:
+            modules = [Path(f) for f in carried.modules_of(read_utf8(source), source)[1].values()]
+            if modules:
+                snap["modules"] = [{"source": str(users(m)), "sha256": _digest_of(m, users(m))} for m in modules]
+        except (OSError, ValueError) as e:
+            snap["modules_error"] = said(e)
     if source.suffix.lower() == ".py":
         try:
             from maceff_agentcad.engines.build123d_worker import _execute
@@ -1215,9 +1248,11 @@ def overall_verdict(res: Dict[str, Any], allow_mm3: float = 0.0) -> str:
     return "pass" if verdicts else "measured"
 
 
-def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float = 0.0) -> Dict[str, Any]:
+def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float = 0.0,
+               origins: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """The record a fit leaves in each part's manifest: when, what was measured (both sources'
-    parameter snapshots), the pose, the numbers, and the verdict."""
+    parameter snapshots), the pose, the numbers, and the verdict. Its files are named in full;
+    ``record_fit`` names them from the project they are written into. ``origins``: see ``parameter_snapshot``."""
     from datetime import datetime
     keep = ("a", "b", "a_defines", "b_defines", "pose", "interference_mm3", "clearance_mm",
             "windows", "verdicts", "contact_mm", "mesh_sides", "interference_estimated", "interference_spacing_mm",
@@ -1232,20 +1267,68 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     if "contacts" in res:
         record["contacts"] = res["contacts"][:20]
         record["contact_regions"] = len(res["contacts"])
-    record["a_snapshot"] = parameter_snapshot(Path(res["a"]), res.get("a_defines"))
-    record["b_snapshot"] = parameter_snapshot(Path(res["b"]), res.get("b_defines"))
+    for side in ("a", "b"):
+        record[side] = os.path.abspath(res[side])
+        record[f"{side}_snapshot"] = parameter_snapshot(Path(record[side]), res.get(f"{side}_defines"), origins)
     record["verdict"] = overall_verdict(res, allow_mm3)
     return record
 
 
-def _record_key(f: Dict[str, Any]):
-    return (f.get("mate"), f.get("a"), f.get("b"), json.dumps(f.get("a_defines") or {}, sort_keys=True),
-            json.dumps(f.get("b_defines") or {}, sort_keys=True))
+def _record_key(f: Dict[str, Any], project_dir: Path):
+    """What makes two records the same fit: the mate, and each side's file and defines, whichever side was
+    named first and from wherever the files were named."""
+    sides = []
+    for side in ("a", "b"):
+        snap = f.get(f"{side}_snapshot")
+        file = (snap.get("source") if isinstance(snap, dict) else None) or f.get(side) or ""
+        sides.append((os.path.realpath(Path(project_dir) / file),
+                      json.dumps(f.get(f"{side}_defines") or {}, sort_keys=True)))
+    return f.get("mate"), sorted(sides)
+
+
+def _of_a_session(f: Dict[str, Any]) -> bool:
+    """Whether a fit measured a session's copies, as finalize does. A project has one latest iteration, so its
+    next finalize replaces that fit even when the file or the defines are others by then."""
+    return bool(f.get("mate")) and all(Path(str(f.get(side) or "")).parent.name == "_work" for side in ("a", "b"))
+
+
+def _same_fit(f: Dict[str, Any], record: Dict[str, Any], project_dir: Path) -> bool:
+    return (_record_key(f, project_dir) == _record_key(record, project_dir)
+            or (f.get("mate") == record.get("mate") and _of_a_session(f) and _of_a_session(record)))
+
+
+def _from_project(path: str, project_dir: Path) -> str:
+    """``path`` as a record in this project names it: from the project's folder, so that it holds when the whole
+    library is moved or read on another machine; in full when the two have no folder in common."""
+    full, home = os.path.realpath(path), os.path.realpath(project_dir)
+    try:
+        shared = os.path.commonpath([full, home])
+    except ValueError:                                  # two drives
+        return full
+    return full if shared == os.path.dirname(shared) else Path(os.path.relpath(full, home)).as_posix()
+
+
+def _named_from(record: Dict[str, Any], project_dir: Path) -> Dict[str, Any]:
+    """A copy of a record whose files are named from ``project_dir``."""
+    out = dict(record)
+    for side in ("a", "b"):
+        out[side] = _from_project(record[side], project_dir)
+        snap = dict(record[f"{side}_snapshot"])
+        snap["source"] = _from_project(snap["source"], project_dir)
+        if "modules" in snap:
+            snap["modules"] = [dict(m, source=_from_project(m["source"], project_dir)) for m in snap["modules"]]
+        out[f"{side}_snapshot"] = snap
+    declared = {k: _from_project(v, project_dir) for k, v in (record.get("pose") or {}).items()
+                if k in ("a_declared_in", "b_declared_in") and v}
+    if declared:
+        out["pose"] = dict(record["pose"], **declared)
+    return out
 
 
 def record_fit(project_dir: Path, record: Dict[str, Any]) -> Optional[Path]:
-    """Write ``record`` into a project's print manifest fit table, replacing an earlier record of
-    the same mate, parts and defines. None when the project has no manifest yet (finalize it)."""
+    """Write ``record`` into a project's print manifest fit table, its files named from the project's folder,
+    replacing an earlier record of the same mate, parts and defines (after a finalize: of the same mate).
+    None when the project has no manifest yet (finalize it)."""
     from maceff_agentcad.manifest import PrintManifest
     project_dir = Path(project_dir)
     manifests = sorted(project_dir.glob("exports/*.print.json"))
@@ -1254,7 +1337,8 @@ def record_fit(project_dir: Path, record: Dict[str, Any]) -> Optional[Path]:
     if path is None:
         return None
     m = PrintManifest.load(path)
-    m.fit = [f for f in m.fit if _record_key(f) != _record_key(record)] + [record]
+    m.fit = [f for f in m.fit if not (isinstance(f, dict) and _same_fit(f, record, project_dir))]
+    m.fit.append(_named_from(record, project_dir))
     m.save(path)
     return path
 
@@ -1286,7 +1370,8 @@ def _build_takes(source: Path, param: str) -> bool:
 
 
 def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly: bool = False,
-                  contact_mm: Optional[float] = 0.05, out_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+                  contact_mm: Optional[float] = 0.05, out_dir: Optional[Path] = None,
+                  origins: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """Fit every mate a project declares between two parts it can name, and record each fit in
     both parts' manifests and the project's (``session finalize`` runs this).
 
@@ -1345,7 +1430,7 @@ def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly
         res["pose"].update(pose_info)
         if m.window and m.nominal_mm is not None and res.get("windows"):
             res["verdicts"] = judge_windows(res["windows"], {name: (m.nominal_mm, m.tol_mm)})
-        record = fit_record(res, mate=name)
+        record = fit_record(res, mate=name, origins=origins)
         folders = dict.fromkeys(Path(d).resolve() for d in (a_dir, b_dir, project_dir))
         written = [str(w) for w in (record_fit(d, record) for d in folders) if w]
         results.append({"mate": name, "pair": pair, "record": record, "written": written})

@@ -86,9 +86,9 @@ def _refit_owed(records: Records) -> List[Duty]:
     root = Path(records.root)
     groups: Dict[Tuple[Tuple[str, ...], Optional[str]], List[Any]] = {}
     for fit in records.fits:
-        if not fit.counterpart:
-            continue
-        groups.setdefault((tuple(sorted((fit.part, fit.counterpart))), fit.recorded), []).append(fit)
+        parts = tuple(fit.sides) or (tuple(sorted((fit.part, fit.counterpart))) if fit.counterpart else ())
+        if parts:
+            groups.setdefault((parts, fit.recorded), []).append(fit)
     out = []
     for (parts, recorded), fits in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
         snaps: Dict[str, str] = {}

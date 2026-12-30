@@ -23,7 +23,7 @@ def cmd_duties(args):
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
-    if not (found.parts or found.jobs or found.fits):
+    if not (found.parts or found.jobs or found.fits or found.problems):
         print(f"Error: no part, job or fit records under {args.path}", file=sys.stderr)
         return 2
     if found.errors():
@@ -52,7 +52,7 @@ def cmd_duties(args):
                            "declare": [asdict(d) for d in plan.declare], "present": plan.present,
                            "reopened": plan.reopened, "lapsed": plan.lapsed}
         lines = lines + [""] + duty_roles.summary(plan, bool(args.apply))
-    print(json.dumps(report, indent=2) if args.json else "\n".join(lines))
+    print(json.dumps(report, indent=2, default=str) if args.json else "\n".join(lines))
     return 0
 
 

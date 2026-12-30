@@ -22,9 +22,10 @@ def cmd_records_check(args):
         found = recmod.load(args.path)
     except (FileNotFoundError, ValueError) as e:
         return _fail(str(e), 2)
-    if not (found.parts or found.jobs or found.fits):
+    if not (found.parts or found.jobs or found.fits or found.problems):
         return _fail(f"no part, job or fit records under {args.path}", 2)
     found.problems.extend(recmod.stale_jobs(found, args.stale_days, as_of))
+    found.problems.extend(recmod.future_days(found, max(as_of, date.today())))
     if args.json:
         print(found.to_json())
     else:
