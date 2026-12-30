@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from maceff_agentcad import carried
 from maceff_agentcad.config import OutputConfig, ProjectConfig
@@ -121,9 +121,14 @@ class Iteration:
         return None if self.image_paths else self.metadata.get("measure_error")      # a record from before "failed"
 
     @property
-    def unbuilt(self) -> Optional[str]:
-        """``failed``, for an iteration that left no geometry either (a render can fail on a part that was measured)."""
-        return None if "volume" in self.metadata else self.failed
+    def no_part(self) -> Optional[Tuple[str, str]]:
+        """What is wrong and why, for an iteration that left no part: it did not build, or what it made is flat or
+        empty. None for a part, also for one whose pictures failed after it was measured."""
+        volume = self.metadata.get("volume")
+        why = self.failed or self.metadata.get("measure_error")
+        if volume or (volume is None and not why):
+            return None
+        return "did not build" if volume is None and self.failed else "is flat or empty", why or "its volume is 0"
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Iteration":
@@ -550,7 +555,7 @@ class DesignSession:
         Idempotent: a second call rebuilds the variant list from the
         iterations rather than duplicating it, and exports only iterations
         that have no export yet unless ``export_all``. When the latest iteration
-        did not build there is no part to finalize: the viewer is written with a
+        did not build, or is flat or empty, there is no part to finalize: the viewer is written with a
         banner, the manifest is not, and the session stays open (``unbuilt`` says
         why). ``findings_shown`` says
         that the caller prints the QC findings, so an export's warning that is
@@ -562,8 +567,8 @@ class DesignSession:
         self.exports_made_again = 0       # iterations whose export existed and was made again (export_all)
         self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
         self.exports_unwritten = 0        # exports that could not be written (the old file, if any, stays)
-        self.not_built: List[int] = []    # earlier iterations that did not build: nothing to export, not tried again
-        self.unbuilt: Optional[str] = None
+        self.partless: List[int] = []     # earlier iterations that left no part: nothing to export, not tried again
+        self.unbuilt: Optional[Tuple[str, str]] = None        # the latest one's no_part
         if not self.iterations:
             raise RuntimeError(f"{self.name} has no iteration to finalize: `maceff_agentcad session iterate "
                                f"{self.name} SOURCE` first")
@@ -611,6 +616,13 @@ class DesignSession:
             stl_path = self._work_dir / f"{self.name}_v{it.number}.stl"
             existing = self.project.exports_dir / f"{self.name}_v{it.number}.stl"
             src_mtime = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
+            if it.no_part and (it is self.iterations[-1] or not export_all):
+                self._set_aside(existing, src_mtime)
+                if it is self.iterations[-1]:
+                    self.unbuilt = it.no_part
+                else:
+                    self.partless.insert(0, it.number)
+                continue
             if existing.exists() and export_all:
                 self.exports_made_again += 1
             rewrite = False
@@ -624,10 +636,6 @@ class DesignSession:
                 # an export at least as new as its source is the same geometry
                 variant.stl_path = existing
                 self._attach_part_meshes(variant, it)
-                continue
-            if it.unbuilt and it is not self.iterations[-1] and not export_all:
-                self.not_built.insert(0, it.number)
-                self._set_aside(existing, src_mtime)
                 continue
             stl_result = self.engine.export(
                 it.source_path, stl_path, fmt="stl", defines=it.defines or self.defines or None,
@@ -648,9 +656,6 @@ class DesignSession:
                 self._attach_part_meshes(variant, it)
             else:
                 self._set_aside(existing, src_mtime)
-                if it.unbuilt and it is self.iterations[-1]:
-                    self.unbuilt = "; ".join(stl_result.errors) or it.unbuilt
-                    continue                            # said once, by the banner
                 self.exports_unwritten += 1
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",
@@ -663,8 +668,8 @@ class DesignSession:
         for key in ("held_by_qc", "qc_banner"):           # a finalize the gate does not hold clears an earlier hold
             self.project.metadata.pop(key, None)
         if self.unbuilt:
-            self.project.banner = (f"Not finalized: v{self.iterations[-1].number}, the latest iteration, did not build "
-                                   f"({self.unbuilt}), so no print manifest was written.")
+            self.project.banner = (f"Not finalized: v{self.iterations[-1].number}, the latest iteration, {self.unbuilt[0]} "
+                                   f"({self.unbuilt[1]}), so no print manifest was written.")
             return self._held_viewer()
         qs = qcmod.settings(self.config)
         if qs is not None:

@@ -98,9 +98,7 @@ def _harvest(namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[
     if callable(build):
         params = coerce_defines(defines, build)
         model = build(**params)
-        if model is None:
-            raise TypeError("build() returned None, not a VoxelCAD model")
-        return model
+        return _a_model(model, "build() returned")
     if defines and report:
         warnings.append(f"Overrides {sorted(defines)} ignored: source defines no build(**params)")
     model = namespace.get("model")
@@ -109,6 +107,12 @@ def _harvest(namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[
             "Script must define build(**params) returning the model, or assign it to a "
             "variable named 'model'. Example: model = Sphere(r=5) & Cube(size=8, center=True)"
         )
+    return _a_model(model, "'model' is")
+
+
+def _a_model(model, said: str):
+    if not hasattr(model, "grid"):                # what every VoxelCAD model has, and all this worker needs to begin
+        raise TypeError(f"{said} {'None' if model is None else type(model).__name__}, not a VoxelCAD model")
     return model
 
 

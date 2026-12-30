@@ -764,8 +764,8 @@ def cmd_session_finalize(args):
     session.save_state()
     if session.unbuilt:
         n = session.iterations[-1].number
-        good = next((it for it in reversed(session.iterations) if not it.failed), None)
-        print(f"Error: v{n}, the latest iteration, did not build, so there is no part to finalize: {session.unbuilt}", file=sys.stderr)
+        good = next((it for it in reversed(session.iterations) if not it.failed and not it.no_part), None)
+        print(f"Error: v{n}, the latest iteration, {session.unbuilt[0]}, so there is no part to finalize: {session.unbuilt[1]}", file=sys.stderr)
         print("  Iterate again, then finalize." + (f" To go back to v{good.number}: maceff_agentcad session iterate "
               + shlex.join([str(args.project), str(good.source_path)] + [w for k, v in (good.defines or {}).items()
                                                                          for w in ("-D", f"{k}={v}")]) if good else ""),
@@ -792,8 +792,8 @@ def cmd_session_finalize(args):
             print(f"  --export-all: {session.exports_made_again} existing export(s) made again")
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
-    if session.not_built:
-        print(f"  {', '.join(f'v{n}' for n in session.not_built)} did not build: no mesh in the viewer")
+    if session.partless:
+        print(f"  {', '.join(f'v{n}' for n in session.partless)} left no part: no mesh in the viewer")
     if session.exports_unwritten:
         print(f"  {session.exports_unwritten} export(s) could not be written; an old file of the same program stays, "
               "another program's is renamed *.stl.old",

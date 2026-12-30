@@ -229,8 +229,12 @@ class OpenSCADEngine(CADEngine):
 
     @staticmethod
     def _classify_stderr(stderr: str, errors: List[str], warnings: List[str]) -> None:
-        """Sort OpenSCAD's stderr lines into errors and warnings. A file it can't find is an error: the model is
-        built without it."""
+        """Sort OpenSCAD's stderr lines into errors and warnings, each line once: every view says it again. A file it
+        can't find is an error: the model is built without it."""
+        def add(lines: List[str], line: str) -> None:
+            if line not in lines:
+                lines.append(line)
+
         for line in (stderr or "").splitlines():
             stripped = line.strip()
             if not stripped:
@@ -241,15 +245,11 @@ class OpenSCADEngine(CADEngine):
                 continue
             if stripped.startswith("ERROR"):
                 # Shader errors are a headless-GL artefact, not a model error
-                if "shader" in stripped.lower():
-                    warnings.append(stripped)
-                else:
-                    errors.append(stripped)
+                add(warnings if "shader" in stripped.lower() else errors, stripped)
             elif _NO_FILE.match(stripped):
-                if stripped not in errors:          # each view says it again
-                    errors.append(stripped)
+                add(errors, stripped)
             elif "WARNING" in stripped:
-                warnings.append(stripped)
+                add(warnings, stripped)
 
     @staticmethod
     def _declared(runs: List[str], source_path: Path, metadata: Dict[str, Any], errors: List[str],
@@ -292,6 +292,7 @@ class OpenSCADEngine(CADEngine):
         warnings: List[str] = []
         metadata: Dict[str, Any] = {}
         runs: List[str] = []            # each view is a process, and each prints the declarations again
+        failed: Dict[int, List[str]] = {}            # exit status -> the views it was the end of
         t0 = time.monotonic()
 
         for view_name in views:
@@ -314,8 +315,10 @@ class OpenSCADEngine(CADEngine):
             if out_file.exists() and out_file.stat().st_size > 0:
                 images[view_name] = out_file
             elif result.returncode != 0:
-                errors.append(f"{view_name}: render failed (exit {result.returncode})")
+                failed.setdefault(result.returncode, []).append(view_name)
 
+        for status, which in failed.items():
+            errors.append(f"{', '.join(which)}: render failed (exit {status})")
         self._declared(runs, source_path, metadata, errors, warnings)
         return RenderResult(
             images=images,

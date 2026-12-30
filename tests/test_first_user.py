@@ -65,7 +65,7 @@ def test_the_way_back_it_names_works_and_keeps_the_overrides(widget, capsys):
     assert run(capsys, *command[1:])[0] == 0
     rc, out, err = run(capsys, "session", "finalize", "widget")
     assert rc == 0 and "Session finalized." in out
-    assert "v2 did not build: no mesh in the viewer" in out and "could not be written" not in err
+    assert "v2 left no part: no mesh in the viewer" in out and "could not be written" not in err
     manifest = json.loads((widget.dir / "exports" / "widget.print.json").read_text())
     assert (widget.dir / "exports" / manifest["stl_filename"]).is_file()
     assert "Not finalized" not in (widget.dir / "index.html").read_text()
@@ -121,6 +121,35 @@ def test_nothing_is_judged_or_staged_of_an_iteration_that_did_not_build(widget, 
     assert rc == code and "v2" in err and "0 error(s)" not in out and "finalize it first" not in err
 
 
+def test_an_iteration_that_renders_and_makes_no_mesh_is_not_finalized_either(widget, capsys, monkeypatch):
+    """A flat or empty OpenSCAD program: five pictures, no STL."""
+    from maceff_agentcad.engine import ExportResult, RenderResult
+    render = BreakableEngine.render
+    monkeypatch.setattr(BreakableEngine, "render", lambda self, *a, **k: RenderResult(images=render(self, *a, **k).images))
+    monkeypatch.setattr(BreakableEngine, "export", lambda self, src, out, fmt="stl", defines=None: ExportResult(
+        format=fmt, success=False, errors=["not a 3D object"]))
+    widget("flat")
+    assert "v1: [OK]" in run(capsys, "session", "status", "widget")[1]
+    rc, out, err = run(capsys, "session", "finalize", "widget")
+    assert rc == 1 and "v1, the latest iteration, is flat or empty" in err and "not a 3D object" in err
+    assert "To go back" not in err and not (widget.dir / "exports" / "widget.print.json").exists()
+    rc, out, err = run(capsys, "qc", "widget")
+    assert rc == 2 and "is flat or empty" in err and "0 error(s)" not in out
+
+
+def test_an_empty_part_whose_file_can_be_written_is_no_part_either(widget, capsys):
+    """Cuts that took everything away: the engine writes an STL with nothing in it, and QC had no fault to find."""
+    widget("volume = 0")
+    rc, out, err = run(capsys, "session", "finalize", "widget")
+    assert rc == 1 and "is flat or empty" in err and "its volume is 0" in err
+    assert not list((widget.dir / "exports").iterdir())
+    (widget.dir / "exports" / "widget_v1.stl").write_text("solid x\nendsolid x\n")       # as an earlier version wrote it
+    assert run(capsys, "session", "finalize", "widget")[0] == 1
+    for argv in (("qc", "widget"), ("poses", "widget"), ("stage", "widget", "--target", "generic")):
+        rc, out, err = run(capsys, *argv)
+        assert rc == 2 and "is flat or empty" in err and not out, argv
+
+
 # --- a new project ---
 
 @pytest.mark.parametrize("name", ["", ".", "..", "../up", "a/b", "/tmp/x"])
@@ -169,3 +198,26 @@ def test_a_missing_base_configuration_names_the_command_that_makes_one(monkeypat
     monkeypatch.setattr(prusaslicer, "user_base_config", lambda: None)
     with pytest.raises(TargetError, match="maceff_agentcad base-config"):
         prusaslicer.base_config_path({})
+
+
+def test_openscad_says_a_mistake_once_however_many_views(tmp_path, monkeypatch):
+    import subprocess
+    from maceff_agentcad.engines.openscad import OpenSCADEngine
+    engine = OpenSCADEngine()
+    said = "ERROR: Parser error: line 1\nWARNING: Ignoring unknown module 'x'\n"
+    monkeypatch.setattr(engine, "_run", lambda args, **k: subprocess.CompletedProcess(args, 1, "", said))
+    result = engine.render(tmp_path / "p.scad", tmp_path / "r", views=["iso", "top", "front"])
+    assert result.errors == ["ERROR: Parser error: line 1", "iso, top, front: render failed (exit 1)"]
+    assert result.warnings == ["WARNING: Ignoring unknown module 'x'"] and not result.success
+
+
+def test_what_is_not_a_voxelcad_model_is_named_as_that():
+    from types import SimpleNamespace
+    from maceff_agentcad.engines.voxelcad_worker import _harvest
+    for namespace, said in (({"build": lambda: 3}, "build() returned int"), ({"build": lambda: None}, "build() returned None"),
+                            ({"model": [1]}, "'model' is list")):
+        with pytest.raises(TypeError) as e:
+            _harvest(namespace, {}, [], report=True)
+        assert str(e.value) == f"{said}, not a VoxelCAD model"
+    model = SimpleNamespace(grid=None)
+    assert _harvest({"model": model}, {}, [], report=True) is model
