@@ -288,3 +288,15 @@ def test_a_fit_that_finalize_recorded_is_owed_when_the_users_file_changes(tmp_pa
     assert len(owed[0].evidence) == 3                      # one fit, in both parts' manifests and the assembly's
     round_()
     assert not _refits(asm) and len(_fits(asm / "parts", "plate")) == 1
+
+
+def test_a_project_is_found_by_its_name(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path / "designs"))
+    monkeypatch.chdir(tmp_path)
+    shutil.copytree(LIBRARY / "projects/latch", tmp_path / "designs" / "latch")
+    assert _cli(["records", "check", "latch"]) == 0
+    assert "1 fit record(s)" in capsys.readouterr().out
+    assert _cli(["duties", "latch"]) == 0
+    assert f"under {tmp_path / 'designs' / 'latch'}" in capsys.readouterr().out
+    assert _cli(["duties", "latsch"]) == 2
+    assert "latsch does not exist" in capsys.readouterr().err

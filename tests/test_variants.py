@@ -104,3 +104,14 @@ def test_probe_knobs_calls_the_diagonal_knob_live(tmp_path):
     res = knobs.knob_sweep(p, ["diag=1"])
     (k,) = [k for k in res["knobs"] if k["name"] == "diag"] if isinstance(res["knobs"], list) else [res["knobs"]["diag"]]
     assert k["verdict"] != "dead", k
+
+
+def test_a_sweep_that_changes_the_number_of_bodies_says_where(tmp_path, capsys):
+    """A slot as wide as the plate leaves two: "solids: rises" said it as if more were more."""
+    source = tmp_path / "plate.py"
+    source.write_text("from build123d import *\n\ndef build(slot=4.0):\n    return Box(30, 20, 6) - Box(5, slot, 8)\n")
+    rc, out, err = run_cli(capsys, "variants", source, "--sweep", "slot=4,10,22")
+    assert rc == 0, err
+    assert "solids: 1 at 4, 10; 2 at 22: the part is not the same number of bodies at every value" in out
+    rc, out, err = run_cli(capsys, "variants", source, "--sweep", "slot=4,10")
+    assert "solids: does not move" in out

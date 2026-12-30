@@ -1068,9 +1068,12 @@ def _numbers(flag, text):
     out = []
     for word in text.split(","):
         try:
-            out.append(float(word))
+            value = float(word)
         except ValueError:
-            raise ValueError(f"{flag} {text!r}: {word!r} is not a number") from None
+            value = math.nan
+        if not math.isfinite(value):                     # float() reads nan and inf too
+            raise ValueError(f"{flag} {text!r}: {word!r} is not a number")
+        out.append(value)
     return out
 
 
@@ -1572,6 +1575,9 @@ def cmd_gcode_view(args):
     path = Path(args.file)
     out = (Path(args.artifact) / "index.html" if getattr(args, "artifact", None)
            else Path(args.output) if args.output else path.with_suffix(".toolpaths.html"))
+    if out.suffix.lower() in (".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".pdf"):
+        print(f"Error: -o {args.output}: gcode view writes a page (.html), not a picture", file=sys.stderr)
+        sys.exit(2)
     if out.suffix.lower() not in (".html", ".htm"):      # a page is opened by its extension
         out = out.with_name(out.name + ".html")
     m = model.parse(_read_sliced(bgcode.gcode_text, path))

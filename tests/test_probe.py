@@ -287,6 +287,7 @@ def test_probe_fillet_reads_the_corners_of_a_sketch(tmp_path, capsys):
 
 @pytest.mark.parametrize("flags,said", [((), "part.py line 3: b = Box(10, 10, 0))"), (("--at", "rounding"), "--at must be"),
                                         (("--radii", "1,x"), "--radii '1,x': 'x' is not a number"),
+                                        (("--radii", "1,nan"), "--radii '1,nan': 'nan' is not a number"),
                                         (("--radii", "0"), "a size is more than 0")])
 def test_probe_fillet_says_in_one_line_what_it_cannot_do(tmp_path, capsys, flags, said):
     rc, out, err = _fillet(capsys, tmp_path, "from build123d import *\ndef build(r=1.0):\n    b = Box(10, 10, 0)\n"
