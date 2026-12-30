@@ -598,8 +598,14 @@ def cmd_session_iterate(args):
     code = read_utf8(source)
     defines = _parse_defines(args.define) if getattr(args, "define", None) else None
     _check_source(engine, source, args, defines, cfg=cfg)
+    missed = []
     if getattr(args, "all", False):
-        _iterate_parts(cfg, source, code, args)
+        try:
+            session.check_takes_another()                   # before the parts get an iteration this one would lack
+        except RuntimeError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        missed = _iterate_parts(cfg, source, code, args)
     try:
         it = session.iterate(code, defines=defines,
                              origin=source)
@@ -630,36 +636,57 @@ def cmd_session_iterate(args):
         errors = it.render_result.errors if it.render_result else ["no render result"]
         for err in errors:
             print(f"  Render error: {err}", file=sys.stderr)
+    if missed:
+        print(f"iterate: no new iteration of {', '.join(missed)}", file=sys.stderr)
+    if missed or not (it.render_result and it.render_result.success):
         sys.exit(1)
 
 
 def _iterate_parts(cfg, source, code, args):
-    """Run the iteration in every declared part subproject with the same source."""
+    """Run the iteration in every declared part subproject with the same source. Returns the parts that have no
+    sound new iteration."""
     from maceff_agentcad.session import DesignSession
     from maceff_agentcad.report import render_lines
 
     parts = cfg.part_projects()
     if not parts:
         print("Warning: --all given but the project declares no parts ([project] parts = [...])", file=sys.stderr)
-        return
+        return []
+    missed = []
+    defines = _parse_defines(args.define) if getattr(args, "define", None) else None
     for folder, part_cfg in parts:
         engine = _engine_for(None, part_cfg)
+        by_name = "part" in (engine.parameters(source) or ()) and "part" not in (defines or {})
         try:
             part_session = DesignSession.load_state(folder.name, engine=engine, config=part_cfg)
-        except (FileNotFoundError, ValueError) as e:
+        except FileNotFoundError:
+            missed.append(folder.name)
+            start = ["maceff_agentcad", "session", "start", str(folder)] + (["-D", f"part={folder.name}"] if by_name else [])
+            print(f"  part {folder.name}: skipped, it has no session. Start it: {shlex.join(start)}", file=sys.stderr)
+            continue
+        except ValueError as e:
+            missed.append(folder.name)
             print(f"  part {folder.name}: skipped ({e})", file=sys.stderr)
             continue
+        if by_name and "part" not in part_session.defines:
+            print(f"  part {folder.name}: Warning: {source.name} builds one part or another by its parameter `part`, and "
+                  f"this session sets none, so this is what it builds without. Start it again with "
+                  f"-D part={folder.name} (--force) if it should be that part", file=sys.stderr)
         if part_session._finalized:
             # the parent is being iterated, so its parts continue too
             part_session.reopen()
         try:
-            it = part_session.iterate(code, defines=_parse_defines(args.define) if getattr(args, "define", None) else None,
-                                      origin=source)
+            it = part_session.iterate(code, defines=defines, origin=source)
         except RuntimeError as e:
+            missed.append(folder.name)
             print(f"  part {folder.name}: {e}", file=sys.stderr)
             continue
         part_session.save_state()
         ok = it.render_result is not None and it.render_result.success
+        if not ok:
+            missed.append(folder.name)
+            for err in it.render_result.errors if it.render_result else ["no render result"]:
+                print(f"  part {folder.name}: Render error: {err}", file=sys.stderr)
         line = f"  part {folder.name}: v{it.number} {'rendered' if ok else 'FAILED'}"
         if it.report:
             counts = it.metadata.get("counts") or {}
@@ -672,6 +699,7 @@ def _iterate_parts(cfg, source, code, args):
         if it.report:
             for w in it.report.warnings:
                 print(f"    warning: {w}", file=sys.stderr)
+    return missed
 
 
 @_one_at_a_time
@@ -769,7 +797,11 @@ def cmd_session_finalize(args):
                 latest = part_session.project.variants[0] if part_session.project.variants else None
                 if latest is not None and latest.stl_path and latest.stl_path.exists():
                     gathered.append((folder.name, latest.stl_path, part_cfg.quantity))
-            except (FileNotFoundError, ValueError, RuntimeError) as e:
+            except FileNotFoundError:
+                failed.append(folder.name)
+                print(f"  part {folder.name}: it has no session. Start it: "
+                      f"{shlex.join(['maceff_agentcad', 'session', 'start', str(folder)])}, then iterate", file=sys.stderr)
+            except (ValueError, RuntimeError) as e:
                 failed.append(folder.name)
                 print(f"  part {folder.name}: {e}", file=sys.stderr)
         session.part_meshes = gathered
@@ -905,6 +937,8 @@ def cmd_viewer(args):
     from maceff_agentcad.viewer import regenerate_from_project_dir
 
     cfg, project_dir, _ = _resolve_project(args.project)
+    if getattr(args, "title", None) and not getattr(args, "artifact", None):
+        print("maceff_agentcad: --title ignored: it names the page --artifact writes", file=sys.stderr)
     if getattr(args, "tag", None):
         tag_dir = project_dir / "tags" / args.tag
         if not (tag_dir / "TAG.json").exists():
@@ -1851,6 +1885,9 @@ def cmd_fit(args):
         mates_from = _here_or_project(args.mates_from)
         if not mates_from.exists():
             raise BadValue(f"--mates-from {args.mates_from}: no such project or file")
+    for project in args.record or []:
+        if not _here_or_project(project).is_dir():
+            raise BadValue(f"--record {project}: no such project")
     a_defs = _parse_defines(args.a_define) if args.a_define else {}
     b_defs = _parse_defines(args.b_define) if args.b_define else {}
     for flag, part, defs in (("--a-define", args.a, a_defs), ("--b-define", args.b, b_defs)):

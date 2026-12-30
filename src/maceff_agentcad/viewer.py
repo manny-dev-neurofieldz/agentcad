@@ -161,7 +161,7 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
     for tag in _ARTIFACT_STRIP:
         html = html.replace(tag, "", 1)
     if title:
-        html = re.sub(r"<title>[^<]*</title>", f"<title>{title}</title>", html, count=1)
+        html = re.sub(r"<title>[^<]*</title>", lambda _: f"<title>{escape(title)}</title>", html, count=1)
     html = re.sub(r'<link rel="stylesheet" href="https://cdnjs\.cloudflare\.com/ajax/libs/highlight\.js/[^"]+">',
                   _ARTIFACT_CODE_CSS, html, count=1)
     # copy the files the page references and rewrite download links to labels

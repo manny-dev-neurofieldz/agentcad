@@ -73,7 +73,12 @@ def existing(role: str, tool: str = TOOL) -> Tuple[str, List[Dict[str, str]]]:
     documents, is an error and never an empty list: an empty list would declare every duty again."""
     done = _run(["role", "show", role, "--all", "--json"], tool)
     if done.returncode != 0:
-        raise RoleError(f"{tool} role show {role} failed (exit {done.returncode}): {done.stderr.strip()[:300]}")
+        said = done.stderr.strip()
+        try:
+            said = said or str(json.loads(done.stdout)["error"])         # asked for JSON, it answers in JSON
+        except (ValueError, KeyError, TypeError):
+            pass
+        raise RoleError(f"{tool} role show {role} failed (exit {done.returncode}): {said[:300]}")
     try:
         shown = json.loads(done.stdout)
         role_id, duties = str(shown["id"]), shown["duties"]
