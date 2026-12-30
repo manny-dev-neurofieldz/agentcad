@@ -280,3 +280,18 @@ def test_the_folder_a_line_is_in_when_it_iterates(tmp_path, monkeypatch, line, f
 def test_an_iterate_inside_parentheses_runs_where_the_cd_before_it_went(tmp_path):
     calls = plugin_hooks._iterate_calls("(cd d && maceff_agentcad session iterate b p.py)", str(tmp_path))
     assert calls == [("b", str(tmp_path / "d"))]
+
+
+def test_a_part_is_found_by_its_own_name_as_the_command_finds_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path / "designs"))
+    for folder, text in (("aa", "[project\n"), ("asm", '[project]\nname = "asm"\nparts = ["parts/*"]\n'),
+                         ("asm/parts/k", '[project]\nname = "k"\n')):
+        (tmp_path / "designs" / folder).mkdir(parents=True)
+        (tmp_path / "designs" / folder / "maceff-agentcad.toml").write_text(text)
+    part = _session(tmp_path / "designs" / "asm" / "parts" / "k")
+    for project, cwd in (("k", tmp_path), (".", part), ("../k", part)):
+        out = plugin_hooks.run("post-tool-use", _bash(f"maceff_agentcad session iterate {project} part.py", cwd))
+        assert out and f"iteration 3 of {project}" in out["hookSpecificOutput"]["additionalContext"], project
+        (part / "_work" / plugin_hooks.SEEN).unlink()
+    assert capsys.readouterr().err == ""                                        # another design's broken file is the command's to tell
+    assert plugin_hooks.run("post-tool-use", _bash("maceff_agentcad session iterate nosuch part.py", tmp_path)) is None

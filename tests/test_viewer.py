@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -356,3 +357,31 @@ def test_a_rebuilt_page_names_its_folder_without_the_path(tmp_path):
     d = _example_project(tmp_path / "ex", "alpha")
     page = Path(regenerate_from_project_dir(d)).read_text()
     assert "regenerated_from" in page and str(tmp_path) not in page
+
+
+@pytest.mark.parametrize("name", ["a#1", "50%41", "q?x", "two words", "B\u00fcchse"])
+def test_a_name_a_link_would_misread_still_shows_its_files(tmp_path, name):
+    """A browser cuts an unquoted link at # or ?, and reads %41 as A: the picture was missing and the check said clean."""
+    from maceff_agentcad.gallery import build, check
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+    d = _example_project(tmp_path / "ex", name)
+    (d / "exports").mkdir()
+    (d / "exports" / f"{name}_v1.stl").write_bytes(b"\0" * 84)
+    page = regenerate_from_project_dir(d).read_text(encoding="utf-8")
+    assert f'src="renders/{quote(name)}_v1_iso.png"' in page and f'href="exports/{quote(name)}_v1.stl"' in page
+
+    build([d], tmp_path / "site")
+    assert check(tmp_path / "site") == []
+    assert [f.name for f in (tmp_path / "site").glob("*/exports/*")] == [f"{name}_v1.stl"]
+    build([d], tmp_path / "linked", copy=False)
+    assert check(tmp_path / "linked") == []
+
+    regenerate_from_project_dir(d, artifact_dir=tmp_path / "art")
+    assert f": exports/{name}_v1.stl</span>" in (tmp_path / "art" / "index.html").read_text(encoding="utf-8")
+
+
+def test_the_gallery_check_reads_a_link_as_a_browser_does(tmp_path):
+    from maceff_agentcad.gallery import build, check
+    d = _example_project(tmp_path / "ex", "a#1")                                # its page links the raw name, as pages did
+    build([d], tmp_path / "site")
+    assert check(tmp_path / "site") == ["a_1: missing: renders/a"]

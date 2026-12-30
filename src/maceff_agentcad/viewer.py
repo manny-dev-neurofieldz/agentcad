@@ -11,8 +11,10 @@ import json
 import re
 import sys
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterable, List, Optional
+from urllib.parse import quote, unquote
 
 from maceff_agentcad.templating import Page
 
@@ -26,6 +28,11 @@ def _relative(base: Path, target: Path) -> str:
         return str(target.relative_to(base))
     except ValueError:
         return str(target)
+
+
+def _link(base: Path, target: Path) -> str:
+    """The file as a page links it: a browser cuts an unquoted name at ``#`` or ``?`` and reads ``%41`` as A."""
+    return quote(Path(_relative(base, target)).as_posix())
 
 
 def _preview_mesh(path: Path, target_bytes: int) -> Optional[Path]:
@@ -77,7 +84,7 @@ def generate_html(project: "DesignProject", embed_mb: Optional[float] = None, cd
                 vb.param(key, value)
 
         for view_name, img_path in sorted(v.renders.items()):
-            vb.render(view_name, _relative(base, img_path))
+            vb.render(view_name, _link(base, img_path))
 
         if getattr(v, "findings", None) is not None:
             vb.findings(v.findings)
@@ -89,17 +96,17 @@ def generate_html(project: "DesignProject", embed_mb: Optional[float] = None, cd
             vb.mesh_note("older version: mesh not included in the artifact (see the renders)")
         elif meshes and total <= cap:
             for m in meshes:
-                vb.mesh(m.name, _relative(base, m.path), data=m.path.read_bytes(), quantity=m.quantity)
+                vb.mesh(m.name, _link(base, m.path), data=m.path.read_bytes(), quantity=m.quantity)
         elif meshes:
             share = cap // max(len(meshes), 1)
             embedded = 0
             for m in meshes:
                 preview = _preview_mesh(m.path, share)
                 if preview is not None and preview.stat().st_size <= share:
-                    vb.mesh(m.name, _relative(base, m.path), data=preview.read_bytes(), quantity=m.quantity)
+                    vb.mesh(m.name, _link(base, m.path), data=preview.read_bytes(), quantity=m.quantity)
                     embedded += 1
                 else:
-                    vb.mesh(m.name, _relative(base, m.path), data=None, quantity=m.quantity)
+                    vb.mesh(m.name, _link(base, m.path), data=None, quantity=m.quantity)
             mb = total / (1024 * 1024)
             vb.mesh_note(f"meshes total {mb:.1f} MB, over the {cap / (1024 * 1024):.0f} MB embed cap: "
                          + (f"{embedded} shown as decimated previews, " if embedded else "")
@@ -167,7 +174,7 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
                 shutil.copy2(img, dest)
                 files[rel] = str(img)
     html = re.sub(r'<a href="([^"]+)" download class="stl-download">([^<]*)</a>',
-                  r'<span class="stl-download" style="opacity:.6">\2: \1</span>', html)
+                  lambda m: f'<span class="stl-download" style="opacity:.6">{m[2]}: {escape(unquote(m[1]))}</span>', html)
     page = out_dir / "index.html"
     page.write_text(html, encoding="utf-8")
     (out_dir / "files.json").write_text(json.dumps(files, indent=2), encoding="utf-8")
