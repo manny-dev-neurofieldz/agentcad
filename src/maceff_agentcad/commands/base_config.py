@@ -36,19 +36,31 @@ def _context(args):
     return bundle, defaults, names, version, (percent, percent_from)
 
 
+def _say_mismatches(found):
+    """On stderr, what of the three presets does not belong together. The base is built and audited all the same:
+    a print preset borrowed from another printer can be meant."""
+    from maceff_agentcad.targets.prusaslicer_conditions import sentence
+
+    for record in found:
+        print(("note: " if "unread" in record else "Warning: ") + sentence(record), file=sys.stderr)
+
+
 def cmd_base_config(args):
     from maceff_agentcad.targets import TargetError
+    from maceff_agentcad.targets.prusaslicer_conditions import mismatches
     from maceff_agentcad.targets import prusaslicer_presets as presets
 
     try:
         bundle, defaults, names, version, (percent, percent_from) = _context(args)
         base = presets.build(bundle, defaults, names, percent)
+        apart = mismatches(bundle, defaults, names)
         out = Path(args.output)
         stem = out.name[:-len(".ini")] if out.name.endswith(".ini") else out.name
         sidecar = out.with_name(stem + ".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
         out.write_text(presets.format_ini(base, header), encoding="utf-8")
-        sidecar.write_text(json.dumps(presets.provenance(base, bundle, version, percent_from), indent=2, sort_keys=True) + "\n",
+        record = dict(presets.provenance(base, bundle, version, percent_from), mismatches=apart)
+        sidecar.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
                            encoding="utf-8")
     except TargetError as e:
         return _refuse(e)
@@ -61,6 +73,7 @@ def cmd_base_config(args):
         print(f"  {kind}: {names[kind]} (chain: {' <- '.join(reversed(base.presets[kind]['chain']))})")
     if base.dropped:
         print(f"  {len(base.dropped)} preset keys are not settings of this slicer and were not written")
+    _say_mismatches(apart)
     return 0
 
 
@@ -68,18 +81,20 @@ def cmd_base_audit(args):
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets import prusaslicer_config as pconfig
     from maceff_agentcad.targets import prusaslicer_presets as presets
+    from maceff_agentcad.targets.prusaslicer_conditions import mismatches
 
     try:
         bundle, defaults, names, _, (percent, _from) = _context(args)
         settings = pconfig.load(args.file)
         leaks, counts = presets.audit(settings, bundle, defaults, names, percent)
+        apart = mismatches(bundle, defaults, names)
     except TargetError as e:
         return _refuse(e)
     absent = counts["absent"]
     if args.json:
         print(json.dumps({"file": Path(args.file).name, "leaks": [x.to_dict() for x in leaks],
                           "absent": [x.to_dict() for x in absent], "checked": counts["checked"],
-                          "unowned": counts["unowned"]}, indent=2))
+                          "unowned": counts["unowned"], "mismatches": apart}, indent=2))
     else:
         for x in leaks:
             print(f"  leak: {x.key} = {x.found!r} in the file; expected {x.expected!r} "
@@ -88,6 +103,7 @@ def cmd_base_audit(args):
             print(f"  absent: {x.key} (expected {x.expected!r}, from {x.expected_from}); the slicer would use its default")
         print(f"{Path(args.file).name}: {counts['checked']} preset keys checked, {len(leaks)} leak(s), "
               f"{len(absent)} absent; {counts['unowned']} keys no preset owns not judged")
+    _say_mismatches(apart)
     return 1 if leaks or absent else 0
 
 
