@@ -128,7 +128,7 @@ Its warnings each name a defect a render does not show:
 - twisted faces: a free-form face whose nearly straight lines turn the same way by more than 60 degrees in the mean (a twisted loft, or a twist that is the design); a swept tube, a coil and a duct from a rectangle to a circle have none;
 - nine faces in ten or more are BSpline surfaces: the representation hides analytic types, so a census of zero cylinders or cones is not evidence the part has none (`maceff-agentcad-probe-inspect`, section 3.1);
 - a measurement that failed, named by its key;
-- the source changed but nothing measurable did: the edit did not land. The same is said of a `-D` value that changed while the source did not: the part may not use that parameter (`maceff_agentcad probe knobs` tells).
+- the source changed but nothing measurable did: the edit did not land. The same is said of a `-D` value that changed while the source did not: it may be the value the parameter already had (its default), or the part may not use the parameter (`maceff_agentcad probe knobs` tells).
 
 Each warning is also a finding: the rule that judged it, the limit and the layer that set it (an engine default, or the project's setting), and the usual fix. The session record keeps measurements and judgments apart; whenever a session loads, its judgments are recomputed from the stored measurements against the current settings, so changing `expected_solids` re-judges every iteration without rendering again. The viewer shows each iteration's findings above its tabs, or says that the tray had no warnings.
 

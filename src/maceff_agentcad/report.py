@@ -309,7 +309,7 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
             said = ", ".join(f"-D {name}" for name in defines_changed)
             rep.warn("no_change", "defines", said, "a measurable change",
                      f"{said} changed but nothing measurable did: volume, bbox, counts and census "
-                     "are identical to the previous iteration (a parameter the part does not use?)",
+                     "are identical to the previous iteration (the value it already had, or a parameter the part does not use?)",
                      fix="look for the parameter in the source: probe knobs says which ones move nothing")
     return rep
 

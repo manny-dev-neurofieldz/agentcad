@@ -62,7 +62,7 @@ def test_a_define_that_changes_nothing_is_said():
     box = {"volume": 8.0, "area": 24.0, "bbox": {"size": [2, 2, 2]}, "counts": {"solids": 1}}
     assert changed_defines({"a": 1, "b": "2"}, {"a": "1", "c": "3"}) == ["b", "c"] and changed_defines(None, {}) == []
     (said,) = feature_effect(box, box, source_changed=False, defines_changed=["lip"]).warnings
-    assert "-D lip changed but nothing measurable did" in said
+    assert "-D lip changed but nothing measurable did" in said and "the value it already had" in said
     (said,) = feature_effect(box, box, source_changed=True, defines_changed=["lip"]).warnings
     assert said.startswith("source changed")
     assert not feature_effect(box, dict(box, volume=7.0), source_changed=False, defines_changed=["lip"]).warnings
