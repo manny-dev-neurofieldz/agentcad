@@ -383,10 +383,10 @@ def cmd_status(args):
 
 def cmd_open(args):
     """Print project path for shell integration."""
-    from maceff_agentcad.config import default_designs_dir
-
-    designs = default_designs_dir()
-    project_path = designs / args.project
+    project_path = _project_path(args.project)
+    if not project_path.is_dir():               # a path that isn't there would send the shell nowhere
+        print(f"Error: project not found: {args.project} (no folder {project_path})", file=sys.stderr)
+        sys.exit(1)
     print(project_path)
 
 
@@ -412,7 +412,8 @@ def cmd_config_show(args):
     if cfg:
         print(cfg.show())
     else:
-        print("No maceff-agentcad.toml found in current directory or parents.")
+        print("Error: no maceff-agentcad.toml found in the current directory or its parents.", file=sys.stderr)
+        sys.exit(1)
 
 
 def _project_path(project_arg, here="."):
@@ -1140,7 +1141,7 @@ def cmd_gcode_info(args):
 
     if args.no_verify:
         print("warning: CRC checks skipped (--no-verify)", file=sys.stderr)
-    g = bgcode.read(Path(args.file), verify=not args.no_verify)
+    g = _read_sliced(bgcode.read, Path(args.file), verify=not args.no_verify)
     print(f"bgcode version {g.version}, checksums {'CRC32' if g.checksum_type == 1 else 'none'}, {len(g.blocks)} blocks")
     counts = {}
     for b in g.blocks:
@@ -1159,15 +1160,15 @@ def cmd_gcode_thumbnails(args):
     from maceff_agentcad.gcode import bgcode
 
     out = Path(args.output)
-    out.mkdir(parents=True, exist_ok=True)
     stem = Path(args.file).stem
     written = 0
-    for i, t in enumerate(bgcode.read(Path(args.file)).thumbnails()):
+    for i, t in enumerate(_read_sliced(bgcode.read, Path(args.file)).thumbnails()):
+        out.mkdir(parents=True, exist_ok=True)
         f = out / f"{stem}_{t.width}x{t.height}_{i}.{t.format}"
         f.write_bytes(t.data)
         print(f)
         written += 1
-    if not written:                       # an empty folder says nothing; the file carrying none is the finding
+    if not written:                       # the file carrying none is the finding
         print(f"{Path(args.file).name}: no thumbnails in this file (the slicer was set to write none); nothing written")
 
 
@@ -1201,7 +1202,8 @@ def cmd_gcode_summary(args):
     fu = s["filament_used"]
     print(f"{path.name}: {s['layers']} layers to z {s['top_z']}; filament {fu['filament_mm']} mm"
           + (f" ({fu['mass_g']} g)" if "mass_g" in fu else "")
-          + (f"; the file states {stated} mm" if stated else ""))
+          + (f"; the file states {stated} mm" if stated else "")
+          + (f"; printing time {s['estimated_time']['text']}, as the file states it" if s["estimated_time"] else ""))
     if not s["features_known"]:
         print("  features unknown: the file carries no feature comments; totals only")
     for obj, o in s["by_object"].items():
@@ -1568,7 +1570,7 @@ def cmd_gcode_view(args):
            else Path(args.output) if args.output else path.with_suffix(".toolpaths.html"))
     if out.suffix.lower() not in (".html", ".htm"):      # a page is opened by its extension
         out = out.with_name(out.name + ".html")
-    m = model.parse(bgcode.gcode_text(path))
+    m = model.parse(_read_sliced(bgcode.gcode_text, path))
     contacts = []
     if args.placement:
         from maceff_agentcad.gcode import supports

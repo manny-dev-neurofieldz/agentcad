@@ -42,7 +42,8 @@ def test_the_summary_keeps_every_old_field_and_value_and_gains_the_time(files, c
     assert new["estimated_time"] == time
     rc, text, _ = run_cli(capsys, "gcode", "summary", files[name])
     first, rest = GOLDEN["text"][key].split("\n", 1)
-    expected = first + (f"; the file states {states} mm" if states else "") + "\n" + rest
+    expected = (first + (f"; the file states {states} mm" if states else "")
+                + f"; printing time {time['text']}, as the file states it\n" + rest)
     assert text == expected       # the golden text now ends with the layer-time table (an addition: the lines before it are the old text)
 
 

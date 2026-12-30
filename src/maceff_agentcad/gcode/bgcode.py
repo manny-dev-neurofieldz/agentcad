@@ -13,6 +13,7 @@ of heatshrink and MeatPack; it does not translate libbgcode's code.
 """
 
 import hashlib
+import re
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -52,6 +53,13 @@ class BGCodeError(ValueError):
 
 class BadMagic(BGCodeError):
     pass
+
+
+class NotSliced(BGCodeError):
+    """A file of another kind (a mesh, a program, an unsliced project), or an empty one."""
+
+    def __init__(self, message: str):
+        ValueError.__init__(self, message)
 
 
 class UnsupportedVersion(BGCodeError):
@@ -233,7 +241,16 @@ def plain_text(path: Union[str, Path]) -> str:
             data = gzip.decompress(data)
         except (OSError, EOFError) as e:
             raise ValueError(f"{Path(path).name} starts like a gzip file but does not unpack: {e}") from None
-    return data.decode("utf-8", errors="replace")
+    if data[:4] == b"PK\x03\x04":
+        raise NotSliced("not a sliced file: a 3MF or another zip archive holds no moves; slice it and give the G-code")
+    text = data.decode("utf-8", errors="replace")
+    if not _GCODE_LINE.search(text):
+        raise NotSliced("not a sliced file: " + ("it has no line of G-code in it" if data.strip() else "it is empty"))
+    return text
+
+
+#: A line only G-code has: a command, or a comment.
+_GCODE_LINE = re.compile(r"^[ \t]*(?:;|(?:N\d+[ \t]*)?[GMT]\d)", re.MULTILINE)
 
 
 #: The text of the last binary file unpacked, by what the file holds.
