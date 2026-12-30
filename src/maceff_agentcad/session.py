@@ -831,6 +831,16 @@ class DesignSession:
         self.project.metadata["iterations"] = self.iteration_count
         return self.project.generate_viewer()
 
+    def own_export(self, it: Iteration) -> Optional[Path]:
+        """The STL in exports/ that this session's finalize wrote for an iteration, or None. A file of that name may be an
+        earlier session's: ``start --no-archive`` leaves it there. The record says what finalize wrote; one from before it
+        did is judged as finalize judges it, by whether the mesh is as new as the program."""
+        stl = self.project.exports_dir / f"{self.name}_v{it.number}.stl"
+        if not stl.is_file():
+            return None
+        made = it.source_path.stat().st_mtime if it.source_path and Path(it.source_path).exists() else 0.0
+        return stl if "export_facts" in it.metadata or stl.stat().st_mtime >= made else None
+
     @staticmethod
     def _set_aside(existing: Path, src_mtime: float) -> None:
         """Another program's mesh (an earlier session's) under this iteration's name must not pass for its own."""

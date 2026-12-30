@@ -60,13 +60,28 @@ def test_the_viewer_and_the_gallery_show_the_session_at_hand_after_a_new_start(k
     assert rc == 0 and "is not there any more" in err, err
 
 
+def test_an_earlier_sessions_mesh_is_neither_staged_nor_judged_for_the_new_part(k, tmp_path, capsys):
+    source, out = tmp_path / "p.py", tmp_path / "out"
+    assert made(capsys, source, 11)[0] == 0
+    assert run_cli(capsys, "session", "start", "k", "--force", "--no-archive")[0] == 0
+    source.write_text(BOX % 30)
+    assert run_cli(capsys, "session", "iterate", "k", source)[0] == 0
+    rc, _, err = run_cli(capsys, "stage", "k", "--target", "generic", "-o", out)
+    assert rc == 2 and "finalize it first" in err and not out.exists(), err
+    rc, text, _ = run_cli(capsys, "qc", "k", "--json")
+    assert rc == 0 and Path(json.loads(text)["mesh"]).parent != k / "exports" and "30.0 x 10.0 x 10.0" in text
+    assert run_cli(capsys, "session", "finalize", "k")[0] == 0
+    assert run_cli(capsys, "stage", "k", "--target", "generic", "-o", out)[0] == 0
+
+
 def test_an_iteration_that_failed_is_not_shown_with_an_earlier_ones_picture(k, tmp_path, capsys):
     assert made(capsys, tmp_path / "p.py", 11)[0] == 0
     assert run_cli(capsys, "session", "start", "k", "--force", "--no-archive")[0] == 0
     (tmp_path / "p.py").write_text("part = (")
     run_cli(capsys, "session", "iterate", "k", tmp_path / "p.py")
-    assert (k / "renders" / "k_v1_iso.png").is_file()
+    assert (k / "renders" / "k_v1_iso.png").is_file() and (k / "exports" / "k_v1.stl").is_file()
     assert run_cli(capsys, "viewer", "k")[0] == 0 and "k_v1_iso.png" not in (k / "index.html").read_text()
+    assert "k_v1.stl" not in (k / "index.html").read_text()
     assert run_cli(capsys, "gallery", "build", "-o", tmp_path / "site")[0] == 0
     assert "k_v1_iso.png" not in (tmp_path / "site" / "index.html").read_text()
 

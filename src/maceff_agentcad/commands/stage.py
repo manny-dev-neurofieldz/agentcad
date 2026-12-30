@@ -400,11 +400,11 @@ def _cmd_stage(args):
         except (FileNotFoundError, ValueError) as e:
             return _refuse(e)
         it = session.iterations[-1] if session.iterations else None
-        stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl" if it else None
+        stl = session.own_export(it) if it else None
         if it is not None and it.no_part:
             return _refuse(f"v{it.number} of {session.name}, its latest iteration, {it.no_part[0]} ({it.no_part[1]}): iterate "
                            f"again and finalize first")
-        if stl is None or not stl.is_file():
+        if stl is None:
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
         held = _held(session.name, it.number, session.project.metadata)
         if held:

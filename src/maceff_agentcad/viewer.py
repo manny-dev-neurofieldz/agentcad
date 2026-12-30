@@ -397,7 +397,7 @@ def regenerate_from_project_dir(
 
         # Mesh for the 3D view (STL is the only format the viewer can show)
         stl_versions = export_versions.get("stl", {})
-        if n in stl_versions and "" in stl_versions[n]["files"]:
+        if n in stl_versions and "" in stl_versions[n]["files"] and record.get("image_paths", True):
             variant.stl_path = stl_versions[n]["files"][""]
 
     # Load print manifest if present
@@ -406,7 +406,10 @@ def regenerate_from_project_dir(
         if manifest_files:
             from maceff_agentcad.manifest import PrintManifest
             try:
-                project._manifest = PrintManifest.load(manifest_files[0])
+                manifest = PrintManifest.load(manifest_files[0])
+                begun = min((str(it["timestamp"]) for it in records.values() if it.get("timestamp")), default="")
+                if not (begun and manifest.created and str(manifest.created) < begun):      # else an earlier session's
+                    project._manifest = manifest
             except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                 print(
                     f"maceff_agentcad warning: print manifest unreadable (viewer built without it): {e}",

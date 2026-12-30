@@ -44,9 +44,9 @@ def _latest_mesh(session, command):
     from maceff_agentcad import qc as qcmod
 
     it = session.iterations[-1]
-    stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl"
+    stl = session.own_export(it)
     mesh_md = qcmod.judged_facts(it.metadata, session.engine.MESH_FRAME)     # what the export that wrote this mesh said; None when unknown
-    if not stl.is_file() or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
+    if stl is None or mesh_md is None:      # not finalized yet, or an export no record ties to its facts:
         # export the latest iteration for QC alone
         stl = Path(it.source_path).parent / f"{session.name}_v{it.number}_qc.stl"
         result = session.engine.export(it.source_path, stl, fmt="stl", defines=it.defines or session.defines or None)
