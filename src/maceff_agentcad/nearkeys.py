@@ -42,6 +42,13 @@ KNOWN: Dict[str, Any] = {
 }
 
 
+def _adds_a_word(key: str, known: str) -> bool:
+    """Whether ``key`` is a known key and a word more, `base_config_sha`: a fact its owner keeps beside the one that is
+    read. A unit is no such word: `layer_height_mm` was meant to be read."""
+    words, more = set(known.split("_")), set(key.split("_")) - set(known.split("_"))
+    return words < set(key.split("_")) and not more <= {"mm", "um", "deg", "percent"}
+
+
 def near(data: Any, known: Optional[Dict[str, Any]] = None, where: str = "") -> List[str]:
     """One line for each key in ``data`` that is not read and resembles one that is and is not there."""
     known = KNOWN if known is None else known
@@ -55,8 +62,8 @@ def near(data: Any, known: Optional[Dict[str, Any]] = None, where: str = "") -> 
     for key, value in data.items():
         below = known.get(key, known.get(ANY))
         if key not in known and ANY not in known:
-            meant = difflib.get_close_matches(str(key).lower(), [k for k in known if k not in data], n=1, cutoff=0.8)
-            if meant:
+            meant = difflib.get_close_matches(str(key).lower(), [k for k in known if k not in data], n=1, cutoff=0.81)
+            if meant and not _adds_a_word(str(key).lower(), meant[0]):
                 found.append(f"{where + ' ' if where else ''}{key} is not read; is it {meant[0]}?")
         elif below:
             found += near(value, below, f"{where[:-1]}.{key}]" if where.endswith("]") else f"[{key}]")

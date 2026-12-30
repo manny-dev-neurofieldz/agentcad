@@ -25,6 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from maceff_agentcad.nearkeys import near
 from maceff_agentcad.textfile import read_toml
 
 #: A part's ``[status] state``; ``candidate``: known to exist, its files not yet in the library.
@@ -177,10 +178,14 @@ class _Reader:
 
     def load(self, path: Path) -> Optional[Dict[str, Any]]:
         try:
-            return read_toml(path)
+            data = read_toml(path)
         except Exception as e:  # a record that is not TOML says why; the others are still read
             self.problem("error", path, "(file)", str(e).removeprefix(f"{path}: "))
             return None
+        for line in near(data):
+            key, _, meant = line.partition(" is not read; ")
+            self.problem("warning", path, key, f"is not read; {meant}")
+        return data
 
     def table(self, path: Path, data: Dict[str, Any], name: str) -> Dict[str, Any]:
         """A record's ``[name]`` table; empty, with an error, when the record has something else by that name."""
