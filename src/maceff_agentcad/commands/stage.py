@@ -200,6 +200,42 @@ def _job_file(arg):
     return path if path.is_file() and path.suffix == ".toml" and path.name != CONFIG_FILENAME else None
 
 
+def _held(name, number, metadata):
+    """Why the QC gate holds a session's latest iteration back, and what to do, or None when it doesn't."""
+    if not metadata.get("held_by_qc"):
+        return None
+    why = str(metadata.get("qc_banner") or "").strip()
+    return (f"{name}: the QC gate holds v{number} back; nothing was staged. {why}{' ' if why else ''}Change the part, or accept "
+            f"the finding in its program with suppress(RULE, why=...); then finalize again")
+
+
+def _held_mesh(part, stl):
+    """The same for a mesh a job's item names: the project whose exports folder it lies in, or the part's own project
+    when the mesh is byte for byte its latest export. None for a mesh nobody can place, and for a project that can't be
+    read."""
+    import json
+    from maceff_agentcad.cli import _project_path
+    from maceff_agentcad.config import CONFIG_FILENAME
+    stl = Path(stl).resolve()
+    folders = [stl.parent.parent] if stl.parent.name == "exports" else []
+    try:
+        folders += [_project_path(str(part))] if part else []
+    except (Exception, SystemExit):                 # a part of a name no project here has
+        pass
+    for folder in folders:
+        try:
+            if not (folder / CONFIG_FILENAME).is_file():
+                continue
+            record = json.loads((folder / "_work" / "session.json").read_text(encoding="utf-8"))
+            last = record["iterations"][-1]["number"]
+            said = _held(folder.name, last, record.get("project_metadata") or {})
+            if said and any(e.read_bytes() == stl.read_bytes() for e in (folder / "exports").glob(f"*_v{last}.stl")):
+                return said
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            continue
+    return None
+
+
 def _unturned(part, stl):
     """A warning when a job's item gives no pose, its mesh is byte for byte an export of the part's own project, and QC
     judged that export in a pose: the mesh then lies as it was modelled. None when that isn't certain: a mesh of the
@@ -238,7 +274,7 @@ def _unturned(part, stl):
 
 def _job_items(path):
     """What a job record stages: (its settings, [(name, stl, settings of the item)], its [stage] base_config or
-    None, notes, warnings of _unturned). The items' settings are the job's with the item's own quantity and pose. ValueError names the
+    None, notes, warnings of _unturned, each item's part and mesh). The items' settings are the job's with the item's own quantity and pose. ValueError names the
     first thing that keeps the job from being staged as it is written."""
     from dataclasses import replace
     from maceff_agentcad import qc as qcmod
@@ -285,7 +321,8 @@ def _job_items(path):
         notes.append(f"the record's verdict on this job is {outcome['verdict']!r}: read its [outcome] before printing it again")
     if stage.get("overrides"):
         notes.append("[stage] overrides is not read: a setting is stated in [print] or in [slice.<target>]")
-    return cfg, found, stage.get("base_config") or None, notes, unturned
+    return (cfg, found, stage.get("base_config") or None, notes, unturned,
+            [(item.get("part"), path.parent / item["stl"]) for item in items])
 
 
 def cmd_stage(args):
@@ -309,9 +346,13 @@ def _cmd_stage(args):
     record, items, base_config, record_notes, unturned = _job_file(args.project), [], args.base_config, [], []
     if record:
         try:
-            cfg, items, stated, record_notes, unturned = _job_items(record)
+            cfg, items, stated, record_notes, unturned, meshes = _job_items(record)
         except ValueError as e:
             return _refuse(f"{e}; nothing was staged")
+        for item, mesh in meshes:
+            held = _held_mesh(item, mesh)
+            if held:
+                return _refuse(held)
         name = record.resolve().parent.name
     else:
         cfg, _, name = _resolve_project(args.project)
@@ -365,11 +406,9 @@ def _cmd_stage(args):
                            f"again and finalize first")
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
-        if session.project.metadata.get("held_by_qc"):
-            why = (session.project.metadata.get("qc_banner") or "").strip()
-            return _refuse(f"{session.name}: the QC gate holds v{it.number} back; nothing was staged. {why}{' ' if why else ''}"
-                           f"Change the part, or accept the finding in its program with suppress(RULE, why=...); then "
-                           f"finalize again")
+        held = _held(session.name, it.number, session.project.metadata)
+        if held:
+            return _refuse(held)
         finalized.append((session.name, stl, part_cfg))
         declared[session.name] = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
         incomplete += [f"{session.name}: {text}" for text in

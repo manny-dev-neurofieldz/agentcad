@@ -34,12 +34,22 @@ def test_a_part_the_gate_holds_back_is_not_staged_until_a_finalize_passes(k, tmp
     rc, _, err = run_cli(capsys, "stage", "k", "--target", "generic", "-o", out)
     assert rc == 2 and "k: the QC gate holds v1 back; nothing was staged" in err and "mm" in err and "finalize again" in err, err
     assert not out.exists()
+    # nor by a job record that names the mesh where finalize left it, or a copy of it with the part's name
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "copy.stl").write_bytes((k / "exports" / "k_v1.stl").read_bytes())
+    for item in ('stl = "../k/exports/k_v1.stl"', 'part = "k"\nstl = "copy.stl"'):
+        (job / "job.toml").write_text(f"[[item]]\n{item}\n")
+        rc, _, err = run_cli(capsys, "stage", job, "--target", "generic", "-o", out)
+        assert rc == 2 and "k: the QC gate holds v1 back" in err and not out.exists(), err
     source.write_text(SOLID)
     assert run_cli(capsys, "session", "iterate", "k", source)[0] == 0
     assert "finalize it first" in run_cli(capsys, "stage", "k", "--target", "generic", "-o", out)[2]
     assert run_cli(capsys, "session", "finalize", "k")[0] == 0
     rc, text, err = run_cli(capsys, "stage", "k", "--target", "generic", "-o", out)
     assert rc == 0 and "1 part(s)" in text, err
+    (job / "job.toml").write_text('[[item]]\nstl = "../k/exports/k_v2.stl"\n[[item]]\nstl = "copy.stl"\n')      # a mesh nobody can place
+    assert run_cli(capsys, "stage", job, "--target", "generic", "-o", tmp_path / "out2")[0] == 0
 
 
 @pytest.mark.parametrize("text, says", [
@@ -70,11 +80,11 @@ def test_a_value_of_the_wrong_kind_is_named_with_its_file_and_key(tmp_path, text
 
 def test_right_values_and_keys_of_ones_own_are_taken(tmp_path):
     path = tmp_path / "maceff-agentcad.toml"
-    path.write_text('[project]\nparts = "parts/*"\nquantity = 3\nowner = 7\n[output]\ndefault_views = "iso"\nviewer_embed_mb = 0\n'
+    path.write_text('[project]\nparts = "parts/*"\nquantity = 3.0\nowner = 7\n[output]\ndefault_views = "iso"\nviewer_embed_mb = 0\n'
                     '[print]\nlayer_height = 1\ninfill_percent = 12.5\nsupports = true\nbrim = "none"\n')
     cfg = ProjectConfig.load(path)
     assert (cfg.parts, cfg.quantity, cfg.output.default_views) == (["parts/*"], 3, ["iso"])
-    assert cfg.print.supports is True and cfg.print.layer_height == 1
+    assert isinstance(cfg.quantity, int) and cfg.print.supports is True and cfg.print.layer_height == 1
 
 
 @pytest.mark.parametrize("table, says", [

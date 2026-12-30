@@ -21,7 +21,7 @@ def _is_number(v: Any) -> bool:
 
 
 def _is_count(v: Any) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool) and v >= 1
+    return _is_number(v) and v >= 1 and v == int(v)
 
 
 def _is_texts(v: Any) -> bool:
