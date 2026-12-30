@@ -1,0 +1,60 @@
+"""A misspelt key is named; a key its owner added is left alone."""
+
+import pytest
+
+from maceff_agentcad.config import ProjectConfig, generate_config_template
+from maceff_agentcad.nearkeys import KNOWN, near
+
+
+@pytest.mark.parametrize("data, said", [
+    ({"qc": {"gat": True}}, ["[qc] gat is not read; is it gate?"]),
+    ({"prnt": {"layer_height": 0.1}}, ["prnt is not read; is it print?"]),
+    ({"qc": {"limits": {"min_wal_mm": 2}}}, ["[qc.limits] min_wal_mm is not read; is it min_wall_mm?"]),
+    ({"qc": {"severity": {"min_walls": "error"}}}, ["[qc.severity] min_walls is not read; is it min_wall?"]),
+    ({"mates": {"shaft": {"windw": [0] * 6, "axis": {"pont": [0, 0, 0]}}}},
+     ["[mates.shaft] windw is not read; is it window?", "[mates.shaft.axis] pont is not read; is it point?"]),
+    ({"item": [{"part": "a"}, {"quantiti": 3}]}, ["[[item]] 2 quantiti is not read; is it quantity?"]),
+    ({"items": [{"part": "a"}]}, ["items is not read; is it item?"]),
+    ({"Print": {"supports": True}}, ["Print is not read; is it print?"])])
+def test_a_slip_of_the_hand_is_named_with_the_key_it_resembles(data, said):
+    assert near(data) == said
+
+
+@pytest.mark.parametrize("data", [
+    {"slicer": {"scene_file": "a", "layer_um": 50}, "postprocess": {"wash": "5 min"}, "blocking": {"q1": "?"}},
+    {"item": [{"part": "a", "step": "a.step", "variant": "b", "bbox_mm": [1, 2, 3]}], "job": {"planned": True}},
+    {"print": {"walls": 3, "nozzle_colour": "red"}, "slice": {"brim_width": 5, "prusaslicer": {"x": 1}}},
+    {"print": {"supports": True, "support": "tree"}},                        # both are there: the second is its owner's
+    {"outcome": {"date_printed": "2026-01-02", "date_printed_source": "photo", "verdict_source": "Dan"}},
+    {"mates": {"gate": {}, "pose": {}}, "printers": {"print": {}}, "project": "not a table", "item": ["x"]}])
+def test_what_an_owner_adds_is_left_alone(data):
+    assert near(data) == []
+
+
+def test_a_new_project_file_has_nothing_to_say(tmp_path, capsys):
+    path = tmp_path / "maceff-agentcad.toml"
+    path.write_text(generate_config_template("x", "", "openscad"))
+    ProjectConfig.load(path)
+    assert capsys.readouterr().err == ""
+
+
+def test_loading_a_file_says_it_once(tmp_path, capsys):
+    path = tmp_path / "maceff-agentcad.toml"
+    path.write_text('[project]\nname = "x"\n[qc]\ngat = true\n')
+    for _ in range(3):
+        ProjectConfig.load(path)
+    assert capsys.readouterr().err == f"Warning: {path}: [qc] gat is not read; is it gate?\n"
+
+
+def test_every_key_the_loader_reads_is_known(tmp_path):
+    """A key added to a settings class and not here would be warned of when it resembles another."""
+    from dataclasses import fields
+    from maceff_agentcad import printers, qc
+    from maceff_agentcad.config import OutputConfig, PrintConfig
+    from maceff_agentcad.mates import Mate
+    assert {f.name for f in fields(OutputConfig)} <= set(KNOWN["output"])
+    assert {f.name for f in fields(PrintConfig)} <= set(KNOWN["print"])
+    assert {f.name for f in fields(qc.QCSettings)} - {"pose_from"} <= set(KNOWN["qc"])
+    assert {f.name for f in fields(Mate)} - {"name"} <= set(KNOWN["mates"]["*"])
+    assert {f.name for f in fields(printers.Printer)} - {"name", "source", "bed_origin"} <= set(KNOWN["printers"]["*"])
+    assert set(qc.LIMIT_OF.values()) == set(KNOWN["qc"]["limits"])

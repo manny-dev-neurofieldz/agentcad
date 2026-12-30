@@ -222,6 +222,8 @@ class ProjectConfig:
 
         data = read_toml(path)
 
+        _say_near_keys(path, data)
+
         # maceff-agentcad section (version)
         if "agentcad" in data and "maceff-agentcad" not in data:
             print(f"maceff_agentcad warning: the [agentcad] table in {path} is ignored; it is now [maceff-agentcad]",
@@ -374,6 +376,18 @@ def find_project(project_path: Path) -> Optional[ProjectConfig]:
 DESIGNS_ENV = "MACEFF_AGENTCAD_DESIGNS_DIR"
 #: The user config file whose ``designs_dir`` key does the same, below the environment variable.
 USER_CONFIG_FILE = "config.toml"
+
+
+_SAID: set = set()                # (file, line) pairs said by this process: a command loads a project more than once
+
+
+def _say_near_keys(path: Path, data: Dict[str, Any]) -> None:
+    from maceff_agentcad.nearkeys import near
+
+    for line in near(data):
+        if (str(path), line) not in _SAID:
+            _SAID.add((str(path), line))
+            print(f"Warning: {path}: {line}", file=sys.stderr)
 
 
 def default_designs_dir() -> Path:
