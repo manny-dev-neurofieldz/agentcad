@@ -49,13 +49,22 @@ def _parse_defines(define_list):
     return defines
 
 
-def _check_source(engine, source, args, defines=None, flag="-D"):
+def _check_source(engine, source, args, defines=None, flag="-D", cfg=None):
     """Refuse, before anything runs, what this engine cannot do with this source: an --engine that reads another
-    kind of file, and a -D name the source does not have (where the engine can tell)."""
+    kind of file, a source for another engine than the project's (``cfg``, for a session), and a -D name the source does not have (where the engine can tell)."""
     if getattr(args, "engine", None) and source.suffix.lower() != engine.file_extension:
         print(f"Error: --engine {args.engine} reads {engine.file_extension} files; {source.name} is not one",
               file=sys.stderr)
         sys.exit(2)
+    if cfg is not None:                                              # a session keeps to its project's engine
+        from maceff_agentcad.engines import engines_of
+        able = engines_of(source)
+        if cfg.engine not in able and (able or source.suffix.lower() != engine.file_extension):
+            what = f"a source for {' or '.join(able)}" if able else f"a {source.suffix or 'file without an extension'}, which no engine reads"
+            print(f"Error: {source.name} is {what}; this project's engine is {cfg.engine}, which reads "
+                  f"{engine.file_extension} files. Nothing was run."
+                  + (f" Fix: set engine = \"{able[0]}\" under [project] in {cfg.source_file}" if able else ""), file=sys.stderr)
+            sys.exit(2)
     names = engine.parameters(source) if defines else None
     if defines and names is None and source.suffix.lower() == ".py":
         from maceff_agentcad.params import lacks_build
@@ -96,6 +105,42 @@ def _engine_for(engine_name, cfg):
     return get_engine(name, settings=settings)
 
 
+def _pixels(text):
+    """An image size: a usage error for one that a renderer would quietly replace by its own."""
+    try:
+        size = int(text)
+    except ValueError:
+        size = 0
+    if not 16 <= size <= 16384:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a size: one number of pixels from 16 to 16384, for a square image")
+    return size
+
+
+def _engine_for_source(args, cfg, source):
+    """The engine for one source file: ``--engine``, else the project's when the source can be for it, else the one the
+    source is for, by its extension and what it imports. A Python file is never handed to OpenSCAD."""
+    from maceff_agentcad.engines import engines_of
+
+    able = engines_of(source)
+    if args.engine or (cfg and cfg.engine in able):
+        return _engine_for(args.engine, cfg)
+    if not able:
+        from maceff_agentcad.engines import engine_extensions
+        print(f"Error: no engine reads {source.name}; a source is a {' or '.join(sorted(set(engine_extensions().values())))} file",
+              file=sys.stderr)
+        sys.exit(2)
+    if len(able) > 1:
+        from maceff_agentcad.engines import imported_packages
+        what = f"both {' and '.join(able)}" if imported_packages(source) & set(able) else f"neither {' nor '.join(able)}"
+        print(f"Error: {source.name} imports {what}, so its engine can't be told. Fix: name it with "
+              f"--engine", file=sys.stderr)
+        sys.exit(2)
+    if cfg:
+        print(f"maceff_agentcad: {source.name} is a source for {able[0]}, so that engine is used, not the project's "
+              f"{cfg.engine}", file=sys.stderr)
+    return _engine_for(able[0], cfg)
+
+
 def cmd_render(args):
     """Render a CAD source file to PNG images."""
     from maceff_agentcad.config import ProjectConfig
@@ -106,7 +151,7 @@ def cmd_render(args):
         sys.exit(1)
 
     cfg = ProjectConfig.discover(source.parent)
-    engine = _engine_for(args.engine, cfg)
+    engine = _engine_for_source(args, cfg, source)
     if not engine.available():
         print(f"Error: {engine.name} is not available.", file=sys.stderr)
         sys.exit(1)
@@ -170,7 +215,7 @@ def cmd_export(args):
         sys.exit(1)
 
     cfg = ProjectConfig.discover(source.parent)
-    engine = _engine_for(args.engine, cfg)
+    engine = _engine_for_source(args, cfg, source)
     asked = args.format.lower() if args.format else None
     named = CAD_FILE_FORMATS.get(Path(args.output).suffix.lower()) if args.output else None
     if asked and named and asked != named:
@@ -517,7 +562,7 @@ def cmd_session_iterate(args):
 
     code = read_utf8(source)
     defines = _parse_defines(args.define) if getattr(args, "define", None) else None
-    _check_source(engine, source, args, defines)
+    _check_source(engine, source, args, defines, cfg=cfg)
     if getattr(args, "all", False):
         _iterate_parts(cfg, source, code, args)
     try:
@@ -1904,9 +1949,9 @@ def _register_render_export(sub, groups):
     p_render.add_argument("-o", "--output-dir", help="Output directory (default: ./output)")
     p_render.add_argument("-v", "--views", nargs="+", choices=list(STANDARD_PRESETS.keys()),
                           help="Camera presets to render (default: the standard multi-view set)")
-    p_render.add_argument("-s", "--size", type=int, default=1024, help="Image size (default: 1024)")
+    p_render.add_argument("-s", "--size", type=_pixels, default=1024, help="Image size in pixels, each way (default: 1024)")
     p_render.add_argument("-e", "--engine", default=None,
-                          help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
+                          help="CAD engine (default: the project's when it reads the source, else the one the source is for)")
     p_render.add_argument("--report", action="store_true",
                           help="Print the measured report (the tray) instead of raw metadata")
     p_render.add_argument("--exact", action="store_true", help=EXACT_HELP)
@@ -1919,7 +1964,7 @@ def _register_render_export(sub, groups):
     p_export.add_argument("-f", "--format", default=None,
                           help="Export format (default: what the output path's extension names, else stl; see `maceff_agentcad info` for each engine's list)")
     p_export.add_argument("-e", "--engine", default=None,
-                          help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
+                          help="CAD engine (default: the project's when it reads the source, else the one the source is for)")
     p_export.add_argument("--variants", metavar="KNOB=v1,v2,...", default=None,
                           help="Export one file per value of KNOB, the value in each filename (a clearance plate)")
     p_export.add_argument("--exact", action="store_true", help=EXACT_HELP)
@@ -1935,7 +1980,7 @@ def _register_projects(sub, groups):
     p_newproj.add_argument("name", help="Project name")
     p_newproj.add_argument("-b", "--base-dir", help="Override output base directory")
     p_newproj.add_argument("-d", "--description", default="", help="Project description")
-    p_newproj.add_argument("-e", "--engine", default="openscad", help="CAD engine")
+    p_newproj.add_argument("-e", "--engine", default="openscad", help="CAD engine: openscad (default), build123d or voxelcad")
     p_newproj.set_defaults(func=cmd_new_project)
 
     p_projects = sub.add_parser("projects", help="List all maceff-agentcad projects")
