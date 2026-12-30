@@ -764,9 +764,11 @@ def cmd_session_finalize(args):
     session.save_state()
     if session.unbuilt:
         n = session.iterations[-1].number
-        good = next((it for it in reversed(session.iterations) if not it.failed and not it.no_part), None)
+        again = session.unbuilt[0] == "could not be measured"
+        good = next((it for it in reversed(session.iterations) if not (it.failed or it.no_part or it.unmeasured)), None)
         print(f"Error: v{n}, the latest iteration, {session.unbuilt[0]}, so there is no part to finalize: {session.unbuilt[1]}", file=sys.stderr)
-        print("  Iterate again, then finalize." + (f" To go back to v{good.number}: maceff_agentcad session iterate "
+        print(("  Finalize again to try the export once more, or iterate." if again else "  Iterate again, then finalize.")
+              + (f" To go back to v{good.number}: maceff_agentcad session iterate "
               + shlex.join([str(args.project), str(good.source_path)] + [w for k, v in (good.defines or {}).items()
                                                                          for w in ("-D", f"{k}={v}")]) if good else ""),
               file=sys.stderr)

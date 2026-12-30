@@ -148,10 +148,24 @@ def test_a_part_nobody_could_measure_is_not_called_flat_and_gets_another_try(wid
     for argv, code in ((("session", "finalize", "widget"), 1), (("qc", "widget"), 2)):
         rc, out, err = run(capsys, *argv)
         assert rc == code and "could not be measured" in err and why in err and "flat" not in err, argv
+        assert "To go back" not in err, "v1 is the version it just refused"
     assert not (widget.dir / "exports" / "widget.print.json").exists()
     monkeypatch.setattr(BreakableEngine, "export", export)                    # there is time, or room, now
     rc, out, err = run(capsys, "session", "finalize", "widget")
     assert rc == 0 and (widget.dir / "exports" / "widget_v1.stl").is_file(), err
+
+
+def test_the_way_back_leads_past_every_part_nobody_could_measure(widget, capsys, monkeypatch):
+    from maceff_agentcad.engine import ExportResult, RenderResult
+    widget("volume = 10")
+    render = BreakableEngine.render
+    monkeypatch.setattr(BreakableEngine, "render", lambda self, *a, **k: RenderResult(images=render(self, *a, **k).images))
+    monkeypatch.setattr(BreakableEngine, "export", lambda self, src, out, fmt="stl", defines=None: ExportResult(
+        format=fmt, success=False, errors=["stl export timed out"]))
+    widget("volume = 11", "volume = 12")
+    err = run(capsys, "session", "finalize", "widget")[2]
+    assert "v3, the latest iteration, could not be measured" in err and "To go back to v1: " in err
+    assert "Finalize again to try the export once more, or iterate." in err and "Iterate again" not in err
 
 
 def test_an_empty_part_whose_file_can_be_written_is_no_part_either(widget, capsys):
