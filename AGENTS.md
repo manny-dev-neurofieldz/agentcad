@@ -393,6 +393,7 @@ Commands: `maceff_agentcad gcode decode`, `maceff_agentcad gcode info`, `maceff_
 **1 What the Commands Read**
 - Which files do the gcode commands accept?
 - What does verification of a binary file check?
+- What shows that a plain text file has lost its end, and what does each command do then?
 - Which command also accepts a project file, and what does it read from it?
 
 **2 Decoding and Inspecting**

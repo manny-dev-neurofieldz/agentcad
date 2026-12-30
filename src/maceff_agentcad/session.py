@@ -555,7 +555,11 @@ class DesignSession:
                 continue
             page = f.with_suffix(".toolpaths.html")
             try:
-                m = model.parse(bgcode.gcode_text(f))
+                text = bgcode.gcode_text(f)
+                cut = bgcode.cut_short(text)
+                if cut:
+                    print(f"maceff_agentcad warning: {f.name} is cut short: {cut}", file=sys.stderr)
+                m = model.parse(text)
                 view.write_page(m, page, title=f.stem, budget_mb=self.config.output.viewer_embed_mb)
             except Exception as e:   # one unreadable file must not stop the rest of finalize
                 print(f"maceff_agentcad warning: {f.name}: no toolpath page ({type(e).__name__}: {e})", file=sys.stderr)

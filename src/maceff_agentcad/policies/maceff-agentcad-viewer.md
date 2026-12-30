@@ -67,7 +67,7 @@ A finalized session leaves a viewer: one HTML page per project that shows every 
 
 ## 2 Checking a Page
 
-`maceff_agentcad check HTML` (a page, or a project by name or folder for its `index.html`) opens it in a headless Chromium (through Playwright), waits until the network is idle or `-t`/`--timeout` milliseconds have passed (default 10000) and then two seconds more, and reports every console error and page error. It exits 1 when there is any. It needs Playwright and a Chromium build for the machine's architecture; without them it cannot run, and before launching it says in one line which is missing: Playwright itself, the browser build the installed Playwright expects (naming the build and the folder it looked in), or a cached browser built for another architecture than the machine's (judged where the cache holds ELF files, that is Linux; the macOS and Windows cache layouts are found but not judged). Each message names the fix, `python -m playwright install chromium`, and the command exits 1.
+`maceff_agentcad check HTML` (a page, or a project by name or folder for its `index.html`) opens it in a headless Chromium (through Playwright), waits until the network is idle or `-t`/`--timeout` milliseconds have passed (default 10000) and then two seconds more, and reports every console error and page error. It exits 1 when there is any. A page that is empty, or cut short inside a script, is an error as well: a browser reports nothing of either, since a script without an end never runs. It needs Playwright and a Chromium build for the machine's architecture; without them it cannot run, and before launching it says in one line which is missing: Playwright itself, the browser build the installed Playwright expects (naming the build and the folder it looked in), or a cached browser built for another architecture than the machine's (judged where the cache holds ELF files, that is Linux; the macOS and Windows cache layouts are found but not judged). Each message names the fix, `python -m playwright install chromium`, and the command exits 1.
 
 The check sees script errors and nothing else. A page that loads clean can still show the wrong part, an empty 3D view, a missing findings block or a broken image. Open the page and look at it before calling it right; a clean check is a precondition, not a review.
 
@@ -79,7 +79,7 @@ By default each viewer page, its renders and the meshes it offers for download a
 
 ### 3.1 Checking a Gallery
 
-`maceff_agentcad gallery check DIR` verifies a built gallery: on its page and in each copied viewer, every link, image and mesh resolves, no reference is an absolute path, and no page shows a path in your home folder, which would tell every reader your user name (a source or a message can hold one). It prints the problems and exits 1 when there are any. Run it before publishing a gallery anywhere.
+`maceff_agentcad gallery check DIR` verifies a built gallery: on its page and in each copied viewer, the page is whole, every link, image and mesh resolves and holds something, no reference is an absolute path, and no page shows a path in your home folder, which would tell every reader your user name (a source or a message can hold one). It prints the problems and exits 1 when there are any. Run it before publishing a gallery anywhere.
 
 ## 4 Recipes
 

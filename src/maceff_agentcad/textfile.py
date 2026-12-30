@@ -33,6 +33,17 @@ class NotToml(FileError):
     """A TOML file has a mistake in it."""
 
 
+def cut_page(text: str, ends: bool = False) -> str:
+    """What shows that an HTML page is empty or cut short, or "". A browser reports neither: it never runs a script
+    that has no end. ``ends``: the page is one of ours, whose last word is ``</html>``."""
+    if not text.strip():
+        return "the page is empty"
+    low = text.lower()
+    if low.rfind("<script") > low.rfind("</script"):
+        return "the page is cut short: its last script has no end, so it doesn't run"
+    return "the page is cut short: it has no </html>" if ends and not low.rstrip().endswith("</html>") else ""
+
+
 def read_utf8(path) -> str:
     """The text of ``path``, without the mark some editors put before it, or NotUtf8."""
     try:

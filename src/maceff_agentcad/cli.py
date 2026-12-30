@@ -1235,6 +1235,19 @@ def _read_sliced(reader, path, *args, **kw):
         sys.exit(1)
 
 
+def _sliced_text(path) -> str:
+    """The G-code of a sliced file, a warning printed when the end of it is missing."""
+    from maceff_agentcad.gcode import bgcode
+    text = bgcode.gcode_text(path)
+    _warn_cut(path, bgcode.cut_short(text))
+    return text
+
+
+def _warn_cut(path, cut):
+    if cut:
+        print(f"Warning: {path} is cut short: {cut}. What follows is about what is there", file=sys.stderr)
+
+
 def cmd_gcode_summary(args):
     """Layers, filament, and extrusion by object and feature of a sliced file."""
     from maceff_agentcad.gcode import layertime, sliced
@@ -1246,6 +1259,7 @@ def cmd_gcode_summary(args):
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(2)
+    _warn_cut(path, loaded.cut_short)
     stated = loaded.stated.get(sliced.FILAMENT_KEY)
     if args.json:
         print(json.dumps(s, indent=2))
@@ -1343,6 +1357,14 @@ def cmd_gcode_check(args):
     except (OSError, ValueError) as e:
         on_bed = bedcheck.BedCheck(notes=[f"on the bed: not checked: the G-code could not be read ({e})"])
     pc.findings.extend(on_bed.findings)
+    if not is_3mf:
+        from maceff_agentcad.findings import Finding
+        from maceff_agentcad.gcode import bgcode
+        cut = bgcode.cut_short(bgcode.gcode_text(args.file))
+        if cut:
+            pc.findings.insert(0, Finding("whole file", "error", cut, "a file that arrived whole", "", "the file itself",
+                                          rule="whole_file", layer="the file itself",
+                                          message=f"the file is cut short: {cut}.", fix="slice it again, or copy it again."))
     for n in pc.notes + rc_.notes + on_bed.notes:
         print(f"  {n}", file=said)
     for c in conflicts:
@@ -1453,12 +1475,12 @@ def _supports_read(args):
     """(path, contact distance, parsed model, placement) of a support map: every step that reads a file, so a caller
     can tell a file that cannot be read from a failure in the analysis after it. The contact distance, unless given,
     is the sliced file's own setting, and a value that is not a distance is a file that cannot be read."""
-    from maceff_agentcad.gcode import bgcode, model, supports
+    from maceff_agentcad.gcode import model, supports
 
     path = Path(args.file)
     placement = supports.load_placement(Path(args.placement)) if args.placement else {}
     cd = args.contact_distance if args.contact_distance is not None else _file_contact_distance(path)
-    return path, cd, model.parse(bgcode.gcode_text(path)), placement
+    return path, cd, model.parse(_sliced_text(path)), placement
 
 
 def _supports_report(args, read):
@@ -1614,7 +1636,7 @@ def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
 
 def cmd_gcode_view(args):
     """Write a standalone page showing a sliced file's toolpaths."""
-    from maceff_agentcad.gcode import bgcode, model, view
+    from maceff_agentcad.gcode import model, view
 
     path = Path(args.file)
     out = (Path(args.artifact) / "index.html" if getattr(args, "artifact", None)
@@ -1624,7 +1646,7 @@ def cmd_gcode_view(args):
         sys.exit(2)
     if out.suffix.lower() not in (".html", ".htm"):      # a page is opened by its extension
         out = out.with_name(out.name + ".html")
-    m = model.parse(_read_sliced(bgcode.gcode_text, path))
+    m = model.parse(_read_sliced(_sliced_text, path))
     contacts = []
     if args.placement:
         from maceff_agentcad.gcode import supports
@@ -1954,8 +1976,8 @@ def cmd_gallery_build(args):
         sys.exit(1)
     try:
         page = build(folders, Path(args.output), title=args.title, copy=not args.no_copy, max_mb=args.max_mb)
-    except ValueError as e:
-        print(f"Error: {e}", file=sys.stderr)
+    except (OSError, ValueError) as e:
+        print(f"Error: {e.filename}: {e.strerror}" if getattr(e, "strerror", None) else f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"Gallery: {page} ({len(folders)} project(s))")
 

@@ -13,6 +13,7 @@ The sliced file is the last artifact before plastic and the only one that record
 
 - What a sliced file is before it prints (its time, filament, layers, settings): `maceff_agentcad gcode summary`, for binary or plain G-code; `maceff_agentcad gcode info` for the header, blocks and metadata of a binary `.bgcode` only.
 - Whether the slicer used the settings the project asked for: `maceff_agentcad gcode check FILE --project PROJECT` (or `--intent` a TOML file).
+- Whether a plain text file arrived whole: `maceff_agentcad gcode check FILE` (section 1).
 - Whether the printer will accept the file (its nozzle, model, hardened-nozzle and high-flow checks, which Prusa firmware makes from the `M862` lines): `maceff_agentcad gcode check FILE` reads them with no intent at all (section 13); `--printer NAME` picks the registry printer to compare with.
 - Whether the file retracts as its slicer was set to (length, speeds, lift, wipe, restart extra): `maceff_agentcad gcode check FILE` reads the retraction moves back beside the file's own configuration (section 14).
 - Whether everything the slicer lays down is on the bed (a brim or a skirt can leave it, and the slicer does not say so): `maceff_agentcad gcode check FILE` (section 15).
@@ -26,6 +27,7 @@ The sliced file is the last artifact before plastic and the only one that record
 **1 What the Commands Read**
 - Which files do the gcode commands accept?
 - What does verification of a binary file check?
+- What shows that a plain text file has lost its end, and what does each command do then?
 - Which command also accepts a project file, and what does it read from it?
 
 **2 Decoding and Inspecting**
@@ -106,6 +108,8 @@ The sliced file is the last artifact before plastic and the only one that record
 Every gcode command accepts a Prusa binary G-code file (`.bgcode`) or a plain G-code file; a plain file passes through decoding unchanged, so the same command works on either. A file of another kind (a mesh, a program, an empty file) is refused (exit 1). `maceff_agentcad gcode check` also accepts a PrusaSlicer project (a 3MF, told by its first bytes): it checks the configuration the project carries, as it checks a sliced file's. A 3MF written by another tool (or re-exported headless by the slicer) carries none, and the command refuses in one line (exit 1) saying to re-stage it or save it with its settings, after any writer warning below. When the project has a `<name>.stamp.json` from `maceff_agentcad stage` and its md5 no longer matches (another program saved it), the command prints `warning: ... was written by <application> at <time>, not by maceff-agentcad's stage at <time>` before anything else; with `--json` that line goes to stderr, and a project with no stamp is read without comment. The other commands read toolpaths, which a project does not hold.
 
 A binary file is a sequence of blocks (file metadata, printer metadata, thumbnails, print metadata, slicer metadata, G-code), each with a checksum. The checksums are verified on every read; `--no-verify` skips them and says so on stderr. Use it only to inspect a file already known to be damaged. A file that is not what the command reads (a checksum that fails, a plain file given to `info` or `thumbnails`, which read only the binary format) is an error that names the file and the reason, with exit status 1.
+
+Plain text has no checksum, and half a file reads like a lower part. What a slicer writes last shows it: PrusaSlicer's settings begin and never end, or the last progress mark (`M73`) is below 100 %. On such a file `gcode check` gives an error (`the file is cut short: ...`, rule `whole_file`, exit 1); `summary`, `supports`, `view` and `compare` print a warning on stderr and go on with what is there, and the summary's record carries `cut_short`. A command that takes the settings from the file (`base-audit`, a stage's base) refuses half of them. A file with neither mark, from a slicer that writes none, is not judged. Never print a file that is cut short: the lines that lift the nozzle and turn the heaters off are in the part that is missing.
 
 ## 2 Decoding and Inspecting
 
@@ -232,6 +236,7 @@ layers                         70      70        0
 
 ## 9 Constraints to Probe
 
+- A plain file that lost its end is told by its last lines only: `maceff_agentcad gcode check FILE` on the first half of a sliced text file says so and exits 1 (tests/test_cut_short.py probes it at every line); a gap in the middle is not seen.
 - A plain G-code file may be gzipped: `maceff_agentcad gcode summary FILE` unpacks it by its first bytes, and refuses one that starts like gzip and does not unpack.
 - A project saved by another program is named first: `maceff_agentcad gcode check PROJECT.3mf` prints the `written by` warning when the stamp's md5 differs (tests/test_stage_stamp.py), and says nothing for an untouched or unstamped project.
 - Without an intent there is no verdict: `maceff_agentcad gcode check FILE` lists the file's key settings and says no intent was declared; `--project` or `--intent` gives it one, and an intent file that cannot be read is refused by its flag.
