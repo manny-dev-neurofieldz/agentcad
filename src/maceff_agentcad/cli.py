@@ -415,16 +415,16 @@ def cmd_config_show(args):
         print("No maceff-agentcad.toml found in current directory or parents.")
 
 
-def _project_path(project_arg):
+def _project_path(project_arg, here="."):
     """Where a project named on the command line is: under the designs folder, at that path, or a part subproject of
     any design there. A path that doesn't exist when there is none. One that starts with ``.`` or ``..`` is from here,
-    never from the designs folder."""
+    never from the designs folder. ``here`` is the folder the command runs in, when it isn't this process's."""
     from maceff_agentcad.config import CONFIG_FILENAME, _find_or_warn, default_designs_dir
 
     if project_arg.split("/")[0] in (".", ".."):
-        return Path(project_arg).resolve()
+        return Path(here, project_arg).resolve()
     designs = default_designs_dir()
-    for path in (designs / project_arg, Path(project_arg)):
+    for path in (designs / project_arg, Path(here, project_arg)):
         if path.exists():
             return path
     for parent in sorted(designs.iterdir()) if designs.exists() else []:

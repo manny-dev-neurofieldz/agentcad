@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote, unquote
 
 from maceff_agentcad.config import CONFIG_FILENAME
 
@@ -47,11 +48,12 @@ class Card:
 
 
 def _references(page: str) -> List[str]:
-    """The files beside a page that it links, shows or loads, each once: what a script or an embedded mesh holds is
-    not looked at, and neither is anything on the web."""
+    """The files beside a page that it links, shows or loads, each once, named as a browser reads the link: what a
+    script or an embedded mesh holds is not looked at, and neither is anything on the web."""
     tags = re.sub(r"(<script\b[^>]*>).*?</script>", r"\1", page, flags=re.DOTALL)
     refs = [html.unescape(r) for r in re.findall(r'\s(?:href|src|data-src)="([^"]+)"', tags)]
-    return [r for r in dict.fromkeys(refs) if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]+:|#|//", r)]
+    refs = [r for r in refs if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]+:|[#?]|//", r)]
+    return list(dict.fromkeys(unquote(re.split(r"[#?]", r)[0]) for r in refs))
 
 
 #: The folders of a project, or of a part in it, whose files a gallery may show: never its record, source or settings.
@@ -238,7 +240,7 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
                 card.copied = True
                 link_href = f"{slug}/index.html"
                 if card.thumbnail is not None:
-                    thumb_href = f"{slug}/renders/{card.thumbnail.name}"
+                    thumb_href = f"{slug}/renders/{quote(card.thumbnail.name)}"
         elif card.viewer is not None:
             link_href = _relative_href(out_dir, card.viewer)
             if card.thumbnail is not None:
@@ -260,7 +262,7 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
 
 def _relative_href(out_dir: Path, target: Path) -> str:
     import os
-    return os.path.relpath(target.resolve(), out_dir.resolve()).replace(os.sep, "/")
+    return quote(os.path.relpath(target.resolve(), out_dir.resolve()).replace(os.sep, "/"))
 
 
 def check(out_dir: Path) -> List[str]:

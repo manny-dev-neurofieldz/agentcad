@@ -119,12 +119,12 @@ def _iterate_calls(command: str, cwd: Optional[str] = None) -> List[Tuple[str, s
 
 
 def _project_dir(project: str, cwd: Optional[str]) -> Optional[Path]:
-    from maceff_agentcad.config import default_designs_dir
+    """The folder of the project the command itself would find from ``cwd``, when it has a session."""
+    from maceff_agentcad.cli import _project_path
 
-    for candidate in (default_designs_dir() / project, Path(cwd or ".") / project, Path(project)):
-        if (candidate / "_work" / "session.json").is_file():
-            return candidate
-    return None
+    with contextlib.redirect_stderr(io.StringIO()):                 # the command has said what it had to say
+        folder = _project_path(project, cwd or ".")
+    return folder if (folder / "_work" / "session.json").is_file() else None
 
 
 #: Beside the session record: the last iteration this hook told the session about, by its number and the time it
