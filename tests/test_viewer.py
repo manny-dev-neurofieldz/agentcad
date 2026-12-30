@@ -324,3 +324,35 @@ def test_a_version_row_leaves_out_what_no_session_wrote():
     for odd in ({"defines": ["arm=60"]}, {"metadata": [1]}, {"metadata": {"bbox_size": [60, None, 30], "volume": "big"}},
                 {"metadata": {"bbox_size": 60, "volume": [1]}}, {"metadata": {"bbox_size": "60 x 20"}}):
         assert version_rows({"number": 2, **odd}) == {"iteration": 2}
+
+
+def test_a_gallery_publishes_no_file_or_path_that_was_not_meant_for_it(tmp_path, monkeypatch, capsys):
+    from maceff_agentcad.gallery import build, check
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = _example_project(tmp_path / "ex", "alpha")
+    for name in ("exports/k_v1.stl", "parts/p/exports/p_v1.stl", "_work/session.json", ".env"):
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text("{}")
+    (tmp_path / "secret.txt").write_text("secret")
+    (d / "exports" / "latest.stl").symlink_to("k_v1.stl")
+    (d / "exports" / "out.stl").symlink_to(tmp_path / "secret.txt")
+    (d / "renders" / "out.png").symlink_to(tmp_path / "secret.txt")
+    asked = ["exports/latest.stl", "parts/p/exports/p_v1.stl", "exports/out.stl", "_work/session.json", ".env", "x" * 300]
+    (d / "index.html").write_text("".join(f'<a href="{ref}">x</a>' for ref in asked) + f"<p>{d}</p>")
+
+    build([d], tmp_path / "site")
+    site = tmp_path / "site" / "alpha"
+    copied = {str(f.relative_to(site)) for f in site.rglob("*") if f.is_file()}
+    assert {"exports/latest.stl", "parts/p/exports/p_v1.stl"} <= copied
+    assert not copied & {"exports/out.stl", "renders/out.png", "_work/session.json", ".env"}
+    assert capsys.readouterr().err.count("is a link out of the project; not copied") == 2
+    problems = check(tmp_path / "site")
+    assert problems[0] == f"alpha: shows a path on this computer: {d}"
+    assert [p for p in problems if "missing" in p] == [f"alpha: missing: {ref}" for ref in asked[2:]]
+
+
+def test_a_rebuilt_page_names_its_folder_without_the_path(tmp_path):
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+    d = _example_project(tmp_path / "ex", "alpha")
+    page = Path(regenerate_from_project_dir(d)).read_text()
+    assert "regenerated_from" in page and str(tmp_path) not in page

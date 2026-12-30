@@ -75,11 +75,11 @@ The check sees script errors and nothing else. A page that loads clean can still
 
 `maceff_agentcad gallery build` writes a static page of cards, one per project: the latest iso render as the thumbnail, the engine, the description, the iteration count, the last iteration's volume and solid count, the project's tags and, for a part, the assembly it belongs to. Each card links to the project's viewer. The projects are the folders that `--projects` globs match (each with an `maceff-agentcad.toml`), or else the direct subfolders of `--designs-dir` (default: the designs directory); none found is an error. `-o`/`--output` names the gallery folder (default `site`) and `--title` the page title.
 
-By default each viewer page, its renders and the meshes it offers for download are copied under the gallery, so the folder is self-contained and can be served as a static site. `--max-mb` is the budget for copied files (default 200): a project that would exceed it is listed but not copied, on the card and on stderr. `--no-copy` links every viewer in place by relative paths instead, which works only while the gallery and the projects keep their places relative to each other. The gallery never modifies a project; it reads what sessions produced.
+By default each viewer page, its renders and the meshes it offers for download are copied under the gallery, so the folder is self-contained and can be served as a static site. Only files in `renders/` and `exports/` folders are copied, and a symlink that leads out of the project is named on stderr and left out. `--max-mb` is the budget for copied files (default 200): a project that would exceed it is listed but not copied, on the card and on stderr. `--no-copy` links every viewer in place by relative paths instead, which works only while the gallery and the projects keep their places relative to each other. The gallery never modifies a project; it reads what sessions produced.
 
 ### 3.1 Checking a Gallery
 
-`maceff_agentcad gallery check DIR` verifies a built gallery: on its page and in each copied viewer, every link, image and mesh resolves, and no reference is an absolute path. It prints the problems and exits 1 when there are any. Run it before publishing a gallery anywhere.
+`maceff_agentcad gallery check DIR` verifies a built gallery: on its page and in each copied viewer, every link, image and mesh resolves, no reference is an absolute path, and no page shows a path in your home folder, which would tell every reader your user name (a source or a message can hold one). It prints the problems and exits 1 when there are any. Run it before publishing a gallery anywhere.
 
 ## 4 Recipes
 
