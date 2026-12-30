@@ -24,7 +24,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Union, Optional
 from urllib.parse import quote, unquote
 
 from maceff_agentcad.config import CONFIG_FILENAME
@@ -100,11 +100,11 @@ def _read_session(folder: Path) -> Dict[str, Any]:
 
 def collect(folders: List[Path]) -> List[Card]:
     """One card per project folder, in the order given."""
-    from maceff_agentcad.config import find_project
+    from maceff_agentcad.config import _find_or_warn
 
     cards: List[Card] = []
     for folder in folders:
-        cfg = find_project(folder, name_slips=False)
+        cfg = _find_or_warn(folder)
         if cfg is None:
             continue
         renders = folder / "renders"
@@ -199,12 +199,12 @@ def _fmt_headline(card: Card) -> str:
     return " ".join(parts) or "<span>no session record</span>"
 
 
-def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad gallery",
+def build(folders: List[Union[Path, Card]], out_dir: Path, *, title: str = "maceff_agentcad gallery",
           copy: bool = True, max_mb: float = 200.0) -> Path:
-    """Write the gallery to ``out_dir/index.html``; returns that path."""
+    """Write the gallery to ``out_dir/index.html``; returns that path. ``folders``: projects, or cards already collected."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    cards = collect([Path(f) for f in folders])
+    cards = [card for f in folders for card in ([f] if isinstance(f, Card) else collect([Path(f)]))]
     budget = int(max_mb * 1024 * 1024)
     used = 0
     rendered = []

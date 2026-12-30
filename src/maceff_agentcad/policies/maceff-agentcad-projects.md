@@ -109,6 +109,8 @@ An assembly lists its parts in `[project] parts`: globs, relative to its folder,
 
 The template states a `[print]` table with a material, a layer height, an infill, a supports flag and a printer. Once in the file those values are the project's stated intent and reach the print manifest, whether or not anyone chose them: set them to what the part needs, or delete the lines that are not decided yet.
 
+A value of the wrong kind in `[project]`, `[output]` or `[print]` (`quantity = "two"`, `supports = "false"`, a view that is none) is an error for every command on that project, one line with the file and the key. A command that looks through many projects, such as `projects` or `gallery build`, says so and leaves that project out.
+
 ## 5 Recipes
 
 A project made under a base folder you choose, then read back:
