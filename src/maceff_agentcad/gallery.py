@@ -92,8 +92,11 @@ def _read_session(folder: Path) -> Dict[str, Any]:
     if not state.exists():
         return {}
     try:
-        return json.loads(state.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        record = json.loads(state.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or not isinstance(record.get("iterations", []), list):
+            raise ValueError("it holds no session")
+        return record
+    except (OSError, ValueError) as e:
         print(f"maceff_agentcad warning: {state}: unreadable session record ({e}); card built without it", file=sys.stderr)
         return {}
 
@@ -101,6 +104,7 @@ def _read_session(folder: Path) -> Dict[str, Any]:
 def collect(folders: List[Path]) -> List[Card]:
     """One card per project folder, in the order given."""
     from maceff_agentcad.config import _find_or_warn
+    from maceff_agentcad.viewer import of_this_session
 
     cards: List[Card] = []
     for folder in folders:
@@ -109,7 +113,10 @@ def collect(folders: List[Path]) -> List[Card]:
             continue
         renders = folder / "renders"
         # the version is the last _vN of the name: a project may itself be called arm_v2
-        thumbs = sorted(renders.glob("*_iso.png"), key=lambda p: int((re.search(r"_v(\d+)_iso\.png$", p.name) or [0, 0])[1]))
+        version = lambda p: int((re.search(r"_v(\d+)_iso\.png$", p.name) or [0, 0])[1])      # noqa: E731
+        thumbs = sorted(renders.glob("*_iso.png"), key=version)
+        live = of_this_session(folder)
+        thumbs = [p for p in thumbs if not live or version(p) in live] or thumbs
         record = _read_session(folder)
         iterations = record.get("iterations") or []
         last = iterations[-1] if iterations else {}

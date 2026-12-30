@@ -39,7 +39,7 @@ from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
 from maceff_agentcad.findings import Finding
 from maceff_agentcad.report import Report, compared_with, feature_effect, rejudge
-from maceff_agentcad.textfile import read_utf8
+from maceff_agentcad.textfile import FileError, read_utf8
 from maceff_agentcad.viewer import version_rows
 
 NOT_JUDGED = ("not judged: the export that wrote this mesh is unknown (its record is missing and it could not be "
@@ -394,7 +394,10 @@ class DesignSession:
                 render_result.errors.append(note)
 
         metadata = dict(render_result.metadata)
-        if "volume" not in metadata and "stl" in self.engine.supported_export_formats:
+        late = next((e for e in render_result.errors or [] if "timed out after" in e), None)
+        if "volume" not in metadata and late:               # the same program again would take as long again
+            metadata["measure_error"] = late
+        elif "volume" not in metadata and "stl" in self.engine.supported_export_formats:
             # An engine whose render carries no geometry (OpenSCAD renders
             # through its CLI) still measures through the mesh it exports.
             measured = self.engine.export(
@@ -657,6 +660,10 @@ class DesignSession:
 
             # Register renders
             for view, img_path in it.image_paths.items():
+                if not Path(img_path).is_file():
+                    print(f"maceff_agentcad warning: v{it.number}: its picture {img_path} is not there any more; the viewer "
+                          f"goes without it", file=sys.stderr)
+                    continue
                 self.project.register_render(
                     variant, view, img_path,
                     filename=f"{self.name}_v{it.number}_{view}.png",
@@ -838,11 +845,13 @@ class DesignSession:
         lines.append(f"  Engine: {self.engine.name}")
         lines.append(f"  Iterations: {self.iteration_count}/{self.max_iterations}")
         for it in self.iterations:
-            status = "FAILED" if it.failed else "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
+            status = "FAILED" if it.failed else "NO PART" if it.no_part else "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
             notes_count = len(it.notes)
             lines.append(f"  v{it.number}: [{status}] {notes_count} note(s)")
             if it.failed:
                 lines.append(f"    {it.failed.splitlines()[0]}")
+            elif it.no_part:
+                lines.append(f"    {it.no_part[0]}: {it.no_part[1].splitlines()[0]}")
             if it.defines:
                 lines.append("    -D " + " -D ".join(f"{k}={v}" for k, v in sorted(it.defines.items())))
             for note in it.notes:
@@ -919,7 +928,13 @@ class DesignSession:
                 f"No session state at {state_path}. Run `maceff_agentcad session start {project_name}` first."
             )
 
-        data = json.loads(state_path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("iterations", []), list):
+                raise ValueError("it holds no session")
+        except ValueError as e:
+            raise FileError(f"{state_path} is no whole session record ({e}): put back a good copy, or start again with "
+                            f"`maceff_agentcad session start {project_name} --force`, which keeps this one in an archive") from e
 
         # Sanity: engine match
         if data.get("engine_name") and data["engine_name"] != engine.name:

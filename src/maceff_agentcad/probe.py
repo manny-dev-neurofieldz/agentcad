@@ -115,7 +115,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
         return shape
     raise FileError(f"{source}: probes read STEP or build123d programs exactly (probe section and probe rays also read "
-                     f"an STL); other meshes only through compare")
+                     f"an STL); no other kind of file is read: export the part as STEP or STL")
 
 
 def loose_faces(shape) -> int:
@@ -402,6 +402,8 @@ def sample_points(source: Path, tolerance: Optional[float] = None, defines=None,
     if source.suffix.lower() == ".stl":
         from maceff_agentcad.meshmeasure import read_stl
         V, _ = read_stl(source)
+        if not len(V):
+            raise FileError(f"{source}: the mesh holds no triangles, so there is no part to measure")
         pts = np.unique(np.round(V, 6), axis=0)
         return {"source": str(source), "sampler": {"kind": "stl_vertices"}, "points": pts.tolist()}
     shape = load_shape(source, defines) if shape is None else shape

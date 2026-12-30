@@ -97,7 +97,7 @@ flowchart TD
 
 `maceff_agentcad session start PROJECT` begins iteration 1 of a new session for the project (a folder under the designs directory, or a path). `-D`/`--define VAR=VAL` (repeatable) sets parameter overrides applied to every iteration; `--engine` overrides the project's default engine; `--max-iter` caps the iterations.
 
-Starting again over an unfinalized session requires `--force`. The earlier session record and the iteration files it names are moved to `_work/archive_<timestamp>/`, not deleted; `--no-archive` (with `--force`) discards them instead; without `--force` it is ignored, and says so, and a previous record is archived as usual. `--force` on a project with no session says there is nothing to overwrite.
+Starting again over an unfinalized session requires `--force`. The earlier session record and the iteration files it names are moved to `_work/archive_<timestamp>/`, not deleted; `--no-archive` (with `--force`) discards them instead; without `--force` it is ignored, and says so, and a previous record is archived as usual. `--force` on a project with no session says there is nothing to overwrite. Pictures and exports of the earlier session stay in `renders/` and `exports/` until an iteration of the same number replaces them; `viewer` and `gallery build` show only the iterations the present record holds, and `viewer` names the ones it leaves out. A record that is cut short is refused by name, and `--force` archives it like any other.
 
 ### 1.2 Iterating
 

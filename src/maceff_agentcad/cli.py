@@ -518,6 +518,9 @@ def cmd_session_start(args):
         print(f"Error: engine '{engine.name}' is not available.", file=sys.stderr)
         sys.exit(1)
 
+    if args.max_iter < 1:
+        print(f"Error: --max-iter {args.max_iter}: a session holds at least 1 iteration", file=sys.stderr)
+        sys.exit(2)
     session = DesignSession(
         name=project_name,
         engine=engine,
@@ -532,7 +535,9 @@ def cmd_session_start(args):
     if session.state_file.exists():
         try:
             prior = json.loads(session.state_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+            if not isinstance(prior, dict) or not isinstance(prior.get("iterations", []), list):
+                raise ValueError("it holds no session")
+        except (OSError, ValueError) as e:
             print(f"Warning: existing session state unreadable: {e}", file=sys.stderr)
             prior = {}
         active = not prior.get("finalized", False) and prior.get("iterations")
@@ -585,8 +590,9 @@ def cmd_session_iterate(args):
         sys.exit(1)
 
     source = Path(args.source_file)
-    if not source.exists():
-        print(f"Error: source file not found: {source}", file=sys.stderr)
+    if not source.is_file():
+        print(f"Error: {source} is a folder: name the program in it" if source.is_dir() else
+              f"Error: source file not found: {source}", file=sys.stderr)
         sys.exit(1)
 
     code = read_utf8(source)
@@ -796,9 +802,10 @@ def cmd_session_finalize(args):
     else:
         print("Session finalized." + (" (again: variants rebuilt" + ("" if session.exports_rewritten else ", existing exports reused") + ")"
                                      if already else ""))
-    latest = session.project.variants[0] if session.project.variants else None
-    if latest is not None and latest.stl_path and latest.stl_path.exists():
-        print(f"  Export:      {latest.stl_path}")
+    # an assembly's newest variant shows its parts' meshes, and the first of those is no export of the assembly
+    latest = session.project.exports_dir / f"{session.name}_v{session.iterations[-1].number}.stl"
+    if latest.is_file():
+        print(f"  Export:      {latest}")
     print(f"  HTML viewer: {html_path}")
     print(f"  Iterations:  {session.iteration_count}")
     if session.exports_rewritten:
@@ -841,6 +848,8 @@ def _finalize_fits(cfg, session):
     except mates.MateError as e:
         print(f"  Mates: not read ({e})", file=sys.stderr)
         return
+    for name, count in fitmod.forget_fits(project_dir, set(declared), [folder for folder, _ in cfg.part_projects()]).items():
+        print(f"  Mates:       {name} is declared no more: its record is gone from {count} manifest(s)")
     if not declared:
         return
 
