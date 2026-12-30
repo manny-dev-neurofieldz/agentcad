@@ -129,10 +129,11 @@ def intent_for(path: Union[str, Path], target_name: str = READER_TARGET
     ``[slice.<target>]``; ``overridden`` lists the earlier tables whose value for the setting lost. TargetError
     for a ``[print]`` value the target cannot use."""
     from maceff_agentcad import targets
-    from maceff_agentcad.config import split_slice
+    from maceff_agentcad.config import say_near_keys, split_slice
     if tomllib is None:
         raise RuntimeError("reading intent needs tomllib (Python 3.11+) or the tomli package")
     data = read_toml(path)
+    say_near_keys(path, data)
     neutral = dict(data.get("print") or {})
     bare, per_target = split_slice(data.get("slice") or {})
     use_bare = target_name == str(neutral.get("target") or READER_TARGET)

@@ -68,6 +68,8 @@ A command given a PROJECT takes a name or a path. A name is looked up in the des
 
 ### 1.1 Where Outputs Go
 
+A key nobody reads is no mistake: a project file and a job record may hold what their owner wants. One that looks like a key that is read (`gat` for `gate` under `[qc]`, `quantiti` in an `[[item]]`) most likely is, and every command that reads the file for its work warns of it on stderr with the key it resembles (`records check` among its warnings). A look through many projects says nothing of theirs. The value is not used until the key is right.
+
 A session writes into the folder that `[output] base_dir` and `sub_dir` name, joined with the project folder's name. A relative `base_dir` is relative to the `maceff-agentcad.toml` it is written in, so `base_dir = ".."` with `sub_dir = "."` names the project folder itself, wherever it is; projects made by `new-project` and `config-init` are written that way. A project without an `[output]` table (written by hand, or by an older template) uses the package defaults, and its sessions write to the folder of its name in the designs directory rather than to the folder it is in. Give such a project those two lines before its first session.
 
 The same table sets `image_size` (pixels per side of a session's renders, default 1024), `default_views` (the camera presets a session renders) and `viewer_embed_mb` (each variant's meshes are embedded in the viewer up to this size and linked beside the page beyond it, default 8).
