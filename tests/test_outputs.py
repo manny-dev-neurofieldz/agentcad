@@ -68,6 +68,15 @@ def test_a_file_that_may_be_written_is_no_matter_of_its_folder(tmp_path, monkeyp
         outputs.refuse(given(""))
 
 
+def test_a_locked_folder_with_files_that_may_be_written_over_is_left_to_the_command(tmp_path, monkeypatch):
+    args = argparse.Namespace(command="stage", output=str(tmp_path))
+    monkeypatch.setattr(os, "access", lambda path, mode: str(path) != str(tmp_path))
+    with pytest.raises(BadValue, match="can't be written to"):
+        outputs.refuse(args)
+    (tmp_path / "plate.3mf").write_text("")
+    outputs.refuse(args)
+
+
 def test_a_closed_output_is_no_fault(monkeypatch):
     monkeypatch.setattr(cli, "_main", lambda argv: None)
     monkeypatch.setattr(sys, "stdout", None)
