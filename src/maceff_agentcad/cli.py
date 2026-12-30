@@ -364,6 +364,8 @@ def cmd_projects(args):
     print("-" * 70)
     for cfg in projects:
         label = cfg.name or cfg.project_dir.name
+        if label != cfg.project_dir.name:           # a copied or renamed folder; commands take the folder's name
+            label = f"{cfg.project_dir.name} ({label})"
         if cfg.parent_name:
             label = f"  \u2514 {label}"
         print(f"{label:<30} {cfg.engine:<12} "
