@@ -46,6 +46,19 @@ def test_loading_a_file_says_it_once(tmp_path, capsys):
     assert capsys.readouterr().err == f"Warning: {path}: [qc] gat is not read; is it gate?\n"
 
 
+def test_a_look_through_many_projects_names_no_slip_of_theirs(tmp_path, capsys, monkeypatch):
+    from maceff_agentcad.gallery import collect
+    from tests.gcode_fixtures import run_cli
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    for name, more in (("mine", ""), ("other", "[qc]\ngat = true\n")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\n{more}')
+    collect([tmp_path / "mine", tmp_path / "other"])
+    for argv in (("projects",), ("status", "mine"), ("status", "nosuch")):
+        assert "gat" not in run_cli(capsys, *argv)[2], argv
+    assert "gat is not read" in run_cli(capsys, "status", "other")[2]
+
+
 def test_every_key_the_loader_reads_is_known(tmp_path):
     """A key added to a settings class and not here would be warned of when it resembles another."""
     from dataclasses import fields

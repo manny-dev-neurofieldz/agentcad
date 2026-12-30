@@ -104,7 +104,7 @@ def collect(folders: List[Path]) -> List[Card]:
 
     cards: List[Card] = []
     for folder in folders:
-        cfg = find_project(folder)
+        cfg = find_project(folder, name_slips=False)
         if cfg is None:
             continue
         renders = folder / "renders"

@@ -204,8 +204,8 @@ class ProjectConfig:
         return None
 
     @classmethod
-    def load(cls, path: Optional[Path] = None) -> "ProjectConfig":
-        """Load config from maceff-agentcad.toml, falling back to defaults."""
+    def load(cls, path: Optional[Path] = None, name_slips: bool = True) -> "ProjectConfig":
+        """Load config from maceff-agentcad.toml, falling back to defaults. ``name_slips``: warn of misspelt keys."""
         config = cls()
 
         if path is None:
@@ -222,7 +222,8 @@ class ProjectConfig:
 
         data = read_toml(path)
 
-        _say_near_keys(path, data)
+        if name_slips:
+            _say_near_keys(path, data)
 
         # maceff-agentcad section (version)
         if "agentcad" in data and "maceff-agentcad" not in data:
@@ -362,11 +363,12 @@ printer_profile = "Original Prusa MK4"
 '''
 
 
-def find_project(project_path: Path) -> Optional[ProjectConfig]:
-    """Load project config from a project directory."""
+def find_project(project_path: Path, name_slips: bool = True) -> Optional[ProjectConfig]:
+    """Load project config from a project directory. ``name_slips``: False in a look through many projects, whose
+    misspelt keys are not what the command is about."""
     config_file = Path(project_path) / CONFIG_FILENAME
     if config_file.exists():
-        return ProjectConfig.load(config_file)
+        return ProjectConfig.load(config_file, name_slips)
     if (Path(project_path) / OLD_CONFIG_FILENAME).exists():
         _hint_old_file(Path(project_path) / OLD_CONFIG_FILENAME)
     return None
@@ -417,7 +419,7 @@ def default_designs_dir() -> Path:
 def _find_or_warn(folder: Path) -> Optional[ProjectConfig]:
     """The project in ``folder``; None, with a warning, when its file can't be read."""
     try:
-        return find_project(folder)
+        return find_project(folder, name_slips=False)
     except (FileError, OSError) as e:                         # not a project file, or one that may not be read
         print(f"Warning: {e}; left out", file=sys.stderr)
         return None
