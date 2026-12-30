@@ -265,7 +265,7 @@ def test_a_destination_that_cannot_be_written_is_exit_2_and_leaves_nothing(print
     printer()
     (project / "a-file").write_text("not a folder")
     code, out, err = run(["printer", "get", "lid.bgcode", "-o", "a-file/inside.bgcode"], capsys)
-    assert code == 2 and err.startswith("Error: cannot write ") and "a-file" in err
+    assert code == 2 and err == "Error: -o a-file/inside.bgcode: a-file is a file, not a folder\n"
     import maceff_agentcad.commands.printer as command
 
     def failing_replace(src, dst):

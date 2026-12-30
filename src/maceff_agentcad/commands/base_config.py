@@ -60,6 +60,7 @@ def cmd_base_config(args):
         stem = out.name[:-len(".ini")] if out.name.endswith(".ini") else out.name
         sidecar = out.with_name(stem + ".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(presets.format_ini(base, header), encoding="utf-8")
         record = dict(presets.provenance(base, bundle, version, percent_from), mismatches=apart)
         sidecar.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",

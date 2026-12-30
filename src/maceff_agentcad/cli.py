@@ -1,6 +1,7 @@
 """maceff-agentcad command-line interface."""
 
 import argparse
+import errno
 import importlib
 import functools
 import json
@@ -1182,6 +1183,7 @@ def cmd_gcode_decode(args):
         print("warning: CRC checks skipped (--no-verify)", file=sys.stderr)
     text = _read_sliced(bgcode.gcode_text, Path(args.file), verify=not args.no_verify)
     if args.output:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(text, encoding="utf-8")
         print(f"{args.output}: {len(text.splitlines())} lines")
     else:
@@ -1432,12 +1434,22 @@ def _supports_png(out, bands, placement, meshes, stl_root, regions):
         pl.add_points(cells, color=colour, point_size=6, render_points_as_spheres=True)
     pl.add_axes()
     pl.camera_position = "iso"
+    out.parent.mkdir(parents=True, exist_ok=True)
     pl.screenshot(str(out))
+
+
+#: The names a picture may have: what pyvista writes.
+PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
 
 
 def cmd_gcode_supports(args):
     """Where supports touch each object, as contact bands in the bed frame."""
     if args.png:
+        if not Path(args.png).suffix:                    # the picture's writer adds one, and the line said another name
+            args.png += ".png"
+        if Path(args.png).suffix.lower() not in PICTURES:
+            print(f"Error: --png {args.png}: a picture is named {', '.join(PICTURES)}", file=sys.stderr)
+            sys.exit(2)
         # The bands are listed without pyvista (the region check says why it was skipped); the picture is not,
         # so asking for it without pyvista is a usage error, refused before anything is read or printed.
         try:
@@ -2429,6 +2441,22 @@ def _joined(argv):
 
 
 def main(argv=None):
+    try:
+        try:
+            _main(argv)
+        finally:
+            sys.stdout.flush()         # here, and not at the end of Python, where nobody can answer for it
+    except OSError as e:               # what was printed did not all get out
+        if not isinstance(e, BrokenPipeError) and e.errno != errno.ENOSPC:
+            raise
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())      # or Python tries once more at its end
+        if isinstance(e, BrokenPipeError):
+            sys.exit(141)              # the reader has seen enough (`| head`): what a shell reports of a closed pipe
+        print(f"Error: {e.strerror}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _main(argv):
     parser = build_parser()
     args = parser.parse_args(_joined(sys.argv[1:] if argv is None else argv))
     if not args.command:
@@ -2437,6 +2465,7 @@ def main(argv=None):
     if args.command == "session" and not getattr(args, "session_command", None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
+    from maceff_agentcad import outputs
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
     from maceff_agentcad.params import BadValue
     from maceff_agentcad.textfile import FileError
@@ -2444,6 +2473,7 @@ def main(argv=None):
         for name, value in vars(args).items():       # float() reads nan and inf, which no option means
             if isinstance(value, float) and not math.isfinite(value):
                 raise BadValue(f"--{name.replace('_', '-')} {value}: a finite number is needed")
+        outputs.refuse(args)
         rc = args.func(args)
     except BadValue as e:              # an option with a value it does not take
         print(f"Error: {e}", file=sys.stderr)
@@ -2456,6 +2486,12 @@ def main(argv=None):
         sys.exit(1)
     except FileError as e:
         print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as e:               # no room, no permission, or a place the command line names
+        said = outputs.failed(e, args)
+        if said is None:
+            raise
+        print(f"Error: {said}", file=sys.stderr)
         sys.exit(1)
     if isinstance(rc, int) and rc:     # a command may return an exit status (gcode check: 1 on an error)
         sys.exit(rc)

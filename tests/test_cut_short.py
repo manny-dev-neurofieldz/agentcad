@@ -90,7 +90,7 @@ def test_a_gallery_page_that_is_empty_or_cut_is_a_problem(tmp_path, capsys):
 def test_a_gallery_named_like_a_file_is_refused_in_a_line(tmp_path, capsys):
     (tmp_path / "site").write_text("")
     rc, _, err = run_cli(capsys, "gallery", "build", "-o", tmp_path / "site", "--projects", _gallery_project(tmp_path, "alpha"))
-    assert rc == 1 and err == f"Error: {tmp_path / 'site'}: File exists\n"
+    assert rc == 2 and err == f"Error: -o {tmp_path / 'site'}: this is a file; name a folder\n"
 
 
 def test_the_page_check_starts_no_browser_for_a_page_no_script_of_which_runs(tmp_path, monkeypatch):
