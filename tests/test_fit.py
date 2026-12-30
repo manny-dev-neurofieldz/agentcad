@@ -339,7 +339,8 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
         assert [f["mate"] for f in fits] == ["key_in_slot"]
         assert fits[0]["verdict"] == "pass"
         assert fits[0]["windows"]["key_in_slot"]["min_mm"] == pytest.approx(0.1, abs=0.005)
-        assert fits[0]["pose"]["b_declared_in"].endswith("key/maceff-agentcad.toml")
+        # named from the project the record is in
+        assert (folder / fits[0]["pose"]["b_declared_in"]).resolve() == (asm / "parts/key/maceff-agentcad.toml").resolve()
 
 
 def _red_pixels(path):

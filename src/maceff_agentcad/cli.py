@@ -795,8 +795,10 @@ def _finalize_fits(cfg, session):
 
     def latest(sess, folder):
         it = sess.iterations[-1]
+        origins.update(it.origins() or {})
         return (Path(it.source_path), dict(it.defines or sess.defines or {}), Path(folder))
 
+    origins = {}                 # the copies kept in _work -> the files they were read from
     sources = {session.name: latest(session, project_dir)}
     parts = cfg.part_projects()
     for folder, part_cfg in parts:
@@ -807,7 +809,7 @@ def _finalize_fits(cfg, session):
         if part_session.iterations:
             sources[folder.name] = latest(part_session, folder)
     print(f"  Mates:       {len(declared)} declared")
-    for r in fitmod.declared_fits(project_dir, session.name, sources, assembly=bool(parts)):
+    for r in fitmod.declared_fits(project_dir, session.name, sources, assembly=bool(parts), origins=origins):
         if "skipped" in r:
             print(f"    {r['mate']}: not fitted ({r['skipped']})")
             continue

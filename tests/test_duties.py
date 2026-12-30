@@ -163,3 +163,128 @@ def test_duties_refuses_a_bad_date_and_a_path_without_records(tmp_path, capsys):
     assert _cli(["duties", str(tmp_path / "nowhere")]) == 2
     err = capsys.readouterr().err
     assert "not a date" in err and "no part, job or fit records" in err and "does not exist" in err
+
+
+# --- fits that maceff-agentcad records itself ---------------------------------------------------------------
+
+PLATE = "from build123d import *\n\ndef build(hole_d=5.0):\n    return Box(30, 20, 6) - Cylinder(hole_d / 2, 8)\n"
+PEG = "from build123d import *\n\ndef build(peg_d=4.8):\n    return Cylinder(peg_d / 2, 14)\n"
+WINDOW = ["--window", "hole=-3,-3,-3,3,3,3", "--record"]
+
+
+def _project(folder, name, **sources):
+    from maceff_agentcad.manifest import PrintManifest
+    (folder / "source").mkdir(parents=True)
+    (folder / "exports").mkdir()
+    (folder / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\nengine = "build123d"\n')
+    for file, text in sources.items():
+        (folder / "source" / f"{file}.py").write_text(text)
+    PrintManifest(project_name=name).save(folder / "exports" / f"{name}.print.json")
+
+
+def _refits(root):
+    return [d for d in duties.derive(records.load(root)) if d.kind == "refit"]
+
+
+def _fits(root, name):
+    return json.loads((root / name / "exports" / f"{name}.print.json").read_text())["fit"]
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch):
+    pytest.importorskip("build123d")
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    root = tmp_path / "lib"
+    _project(root / "plate", "plate", plate=PLATE)
+    _project(root / "peg", "peg", peg=PEG)
+    return root
+
+
+def test_a_recorded_fit_is_watched_wherever_it_was_run_from(pair, monkeypatch):
+    """The files are named from each project's folder: a fit run from the library's own folder was read as one
+    of files that are not there, and was in no duty at all."""
+    monkeypatch.chdir(pair)
+    assert _cli(["fit", "plate/source/plate.py", "peg/source/peg.py", *WINDOW]) == 0
+    assert (_fits(pair, "plate")[0]["a"], _fits(pair, "plate")[0]["b"]) == ("source/plate.py", "../peg/source/peg.py")
+    assert _fits(pair, "peg")[0]["a_snapshot"]["source"] == "../plate/source/plate.py"
+    assert not _refits(pair) and not records.load(pair).problems
+    _edit(pair / "plate/source/plate.py", "hole_d=5.0", "hole_d=5.2")
+    owed = _refits(pair)
+    assert [(d.subject["parts"], d.subject["changed"]) for d in owed] == [(["peg", "plate"], ["plate/source/plate.py"])]
+    assert len(owed[0].evidence) == 2
+    # fitted again from another folder, and the other part first: the same fit, so the old record is gone
+    monkeypatch.chdir(pair / "plate")
+    assert _cli(["fit", "../peg/source/peg.py", "source/plate.py", *WINDOW]) == 0
+    assert len(_fits(pair, "plate")) == len(_fits(pair, "peg")) == 1 and not _refits(pair)
+    # another value of a parameter is another fit, kept beside it
+    assert _cli(["fit", "../peg/source/peg.py", "source/plate.py", "--b-define", "hole_d=5.4", *WINDOW]) == 0
+    assert len(_fits(pair, "plate")) == 2
+    # and the library can be moved
+    moved = pair.with_name("elsewhere")
+    monkeypatch.chdir(pair.parent)
+    pair.rename(moved)
+    assert not _refits(moved) and not records.load(moved).problems
+
+
+def test_a_record_written_with_full_paths_is_replaced_by_the_next_fit(pair):
+    a, b = pair / "plate/source/plate.py", pair / "peg/source/peg.py"
+    assert _cli(["fit", str(a), str(b), *WINDOW]) == 0
+    for name in ("plate", "peg"):                          # as records were written before
+        path = pair / name / "exports" / f"{name}.print.json"
+        data = json.loads(path.read_text())
+        data["fit"][0].update(a=str(a), b=str(b))
+        data["fit"][0]["a_snapshot"]["source"], data["fit"][0]["b_snapshot"]["source"] = str(a), str(b)
+        path.write_text(json.dumps(data))
+    assert _cli(["fit", str(a), str(b), *WINDOW]) == 0
+    assert [f["a"] for f in _fits(pair, "plate")] == ["source/plate.py"]
+
+
+def test_a_module_a_part_imports_is_one_of_its_sources_and_one_program_can_be_both_parts(tmp_path, monkeypatch):
+    pytest.importorskip("build123d")
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    _project(tmp_path / "pin", "pin", dims="HOLE = 5.0\n", pin=(
+        "from build123d import *\nimport dims\n\ndef build(part='plate'):\n"
+        "    if part == 'plate':\n        return Box(30, 20, 6) - Cylinder(dims.HOLE / 2, 8)\n"
+        "    return Cylinder(dims.HOLE / 2 - 0.1, 14)\n"))
+    source = str(tmp_path / "pin/source/pin.py")
+    assert _cli(["fit", source, source, "--a-define", "part=plate", "--b-define", "part=peg", *WINDOW]) == 0
+    assert not _refits(tmp_path) and not records.load(tmp_path).problems
+    (tmp_path / "pin/source/dims.py").write_text("HOLE = 5.2\n")
+    assert [(d.subject["parts"], d.subject["changed"]) for d in _refits(tmp_path)] == [
+        (["peg", "plate"], ["pin/source/dims.py"])]
+
+
+def test_a_fit_that_finalize_recorded_is_owed_when_the_users_file_changes(tmp_path, monkeypatch, capsys):
+    """Finalize fits the copies a session keeps, which never change: the record names the file they came from."""
+    pytest.importorskip("build123d")
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    root = tmp_path / "designs"
+    out = 'image_size = 64\ndefault_views = ["iso"]\n'
+    asm = root / "asm"
+    for name, text, folder in (("plate", PLATE, asm / "parts/plate"), ("peg", PEG, asm / "parts/peg"), ("asm", PLATE, asm)):
+        folder.mkdir(parents=True, exist_ok=True)
+        parts = 'parts = ["parts/*"]\n' if name == "asm" else ""
+        mates = '[mates.hole]\nparts = ["plate", "peg"]\nwindow = [-3, -3, -3, 3, 3, 3]\n' if name == "asm" else ""
+        (folder / "maceff-agentcad.toml").write_text(
+            f'[project]\nname = "{name}"\nengine = "build123d"\n{parts}[output]\nbase_dir = "{folder.parent}"\n'
+            f'sub_dir = ""\n{out}{mates}')
+        # a mark before the text and Windows line ends: the copy has neither, and is the same source
+        (folder / f"{name}.py").write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode())
+
+    def round_():
+        for folder, name in ((asm / "parts/plate", "plate"), (asm / "parts/peg", "peg"), (asm, "asm")):
+            assert _cli(["session", "start", str(folder)]) == 0
+            assert _cli(["session", "iterate", str(folder), str(folder / f"{name}.py")]) == 0
+        assert _cli(["session", "finalize", str(asm), "--all"]) == 0
+        assert "recorded in 3 manifest(s)" in capsys.readouterr().out
+
+    round_()
+    rec = _fits(asm / "parts", "peg")[0]
+    assert rec["a"] == "../plate/_work/plate_v1.py" and rec["a_snapshot"]["source"] == "../plate/plate.py"
+    assert not _refits(asm)
+    _edit(asm / "parts/plate/plate.py", "hole_d=5.0", "hole_d=5.2")
+    owed = _refits(asm)
+    assert [(d.subject["parts"], d.subject["changed"]) for d in owed] == [(["peg", "plate"], ["parts/plate/plate.py"])]
+    assert len(owed[0].evidence) == 3                      # one fit, in both parts' manifests and the assembly's
+    round_()
+    assert not _refits(asm) and len(_fits(asm / "parts", "plate")) == 1

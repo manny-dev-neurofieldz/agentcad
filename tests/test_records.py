@@ -273,3 +273,103 @@ def test_stale_days_and_as_of_are_refused_by_name_when_they_are_not_usable(libra
     assert _cli(["records", "check", str(library), "--as-of", "soon"]) == 2
     err = capsys.readouterr().err
     assert "Error: --stale-days" in err and "Error: --as-of" in err
+
+
+@pytest.mark.parametrize("file, text, key, says", [
+    ("parts/a/part.toml", 'identity = "a"\n', "[identity]", "is a table"),
+    ("parts/a/part.toml", 'status = "draft"\n[identity]\nslug = "a"\n', "[status]", "'draft'"),
+    ("parts/a/part.toml", 'relations = ["b"]\n[identity]\nslug = "a"\n', "[relations]", "is a table"),
+    ("jobs/j/job.toml", 'job = "x"\n[[item]]\npart = "a"\n', "[job]", "is a table"),
+    ("jobs/j/job.toml", 'outcome = "good"\n[job]\ndate = 2026-03-01\n[[item]]\npart = "a"\n', "[outcome]", "'good'"),
+    ("jobs/j/job.toml", '[job]\ndate = 2026-03-01\n[item]\npart = "a"\n', "[item]", "two brackets"),
+    ("p/exports/p.print.json", "[]", "(file)", "a JSON object"),
+    ("p/exports/p.print.json", '{"fit": {"a": 1}}', "fit", "a list of fit records"),
+    ("catalog.toml", '[part]\nslug = "b"\n', "[[part]]", "two brackets"),
+    ("catalog.toml", "part = 3\n", "[[part]]", "two brackets"),
+])
+def test_a_table_of_another_kind_is_an_error_at_its_place(tmp_path, capsys, file, text, key, says):
+    path = tmp_path / file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    assert _cli(["records", "check", str(tmp_path)]) == 1                    # and never "no records": there is one
+    out = capsys.readouterr().out
+    assert f"{file} {key}: " in out and says in out
+    assert _cli(["duties", str(tmp_path)]) == 0
+    assert "record error(s)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("written, shown", [('"3/2/2026"', "'3/2/2026'"), ("10:00:00", "10:00:00")])
+def test_a_print_day_that_does_not_read_is_one_error_and_is_not_called_empty(tmp_path, written, shown):
+    path = tmp_path / "j" / "job.toml"
+    path.parent.mkdir()
+    path.write_text('[job]\ndate = 2026-03-01\n[[item]]\npart = "a"\nverdict = "success"\n'
+                    f'[outcome]\ndate_printed = {written}\nverdict = "success"\n')
+    assert [p.line() for p in records.load(tmp_path).errors()] == [
+        f"j/job.toml [outcome] date_printed: {shown} is not a date (YYYY-MM-DD)"]
+
+
+def test_a_print_or_a_fit_dated_after_today_is_a_warning(library, capsys):
+    from datetime import date
+    _edit(library / "print_jobs/2026-01-05_mk4_pla_bracket/job.toml", 'date_printed = "2026-01-05"',
+          'date_printed = "2062-01-05"')
+    _edit(library / "parts/bracket/part.toml", "recorded = 2026-01-04T10:00:00", "recorded = 2062-01-04T10:00:00")
+    said = [p.line() for p in records.future_days(records.load(library), date(2026, 12, 30))]
+    assert len(said) == 2 and all("is after today (2026-12-30)" in s for s in said)
+    assert "[outcome] date_printed: 2062-01-05" in said[0] and "[fit.clip] recorded: 2062-01-04T10:00:00" in said[1]
+    assert records.future_days(records.load(library), date(2062, 1, 5)) == []
+    # a day in the past asked about does not make later prints future ones
+    assert _cli(["records", "check", str(LIBRARY), "--as-of", "2026-01-02"]) == 0
+    assert "after today" not in capsys.readouterr().out
+
+
+def test_two_jobs_of_one_name_are_told_apart(tmp_path):
+    for folder in ("x", "y"):
+        (tmp_path / folder / "j").mkdir(parents=True)
+        (tmp_path / folder / "j" / "job.toml").write_text('[job]\ndate = 2026-03-01\n[[item]]\npart = "a"\n')
+    said = [p.line() for p in records.load(tmp_path).warnings() if p.key == "(folder)"]
+    assert len(said) == 1 and said[0].startswith("y/j/job.toml") and "x/j/job.toml is a job of the same name" in said[0]
+
+
+def test_no_value_of_another_kind_in_a_record_ends_in_a_traceback(library, monkeypatch):
+    """Each value of a part record, a job record and a manifest in turn is one of another kind."""
+    import copy
+    from datetime import date, time
+    from maceff_agentcad import duties
+    read, day = records.read_toml, date(2026, 3, 20)
+
+    def places(value, at=()):
+        if at:
+            yield at
+        for key in (value if isinstance(value, dict) else range(len(value)) if isinstance(value, list) else ()):
+            yield from places(value[key], at + (key,))
+
+    def read_all():
+        found = records.load(library)
+        records.summary(found), found.to_json(), records.stale_jobs(found, 14, day), records.future_days(found, day)
+        duties.summary(duties.derive(found, day), found, day)
+
+    def changed(data, at, new):
+        data = copy.deepcopy(data)
+        inner = data
+        for key in at[:-1]:
+            inner = inner[key]
+        inner[at[-1]] = new
+        return data
+
+    other = [3, "x", [1], {"q": 1}]
+    for file in ("parts/bracket/part.toml", "print_jobs/2026-01-05_mk4_pla_bracket/job.toml", "catalog.toml"):
+        data = read(library / file)
+        for at in places(data):
+            for new in other + [time(10, 0)]:
+                now = changed(data, at, new)
+                monkeypatch.setattr(records, "read_toml", lambda p: now if p == library / file else read(p))
+                read_all()
+    monkeypatch.setattr(records, "read_toml", read)
+    path = library / "projects/latch/exports/latch.print.json"
+    data = json.loads(path.read_text())
+    data["fit"][0].update(a_defines={"part": "x"})
+    data["fit"][0]["a_snapshot"]["modules"] = [{"source": "source/latch.py", "sha256": "0" * 64}]
+    for at in places(data):
+        for new in other:
+            path.write_text(json.dumps(changed(data, at, new)))
+            read_all()

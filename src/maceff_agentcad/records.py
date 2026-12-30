@@ -18,6 +18,7 @@ a print past its planned date, a verdict to record) is derived from the model, n
 """
 
 import json
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
@@ -82,6 +83,7 @@ class Fit:
     snapshots: List[Dict[str, Any]]
     path: str                  # the record file
     origin: str                # "part" (a part.toml table) or "manifest" (written by maceff_agentcad fit)
+    sides: List[str] = field(default_factory=list)     # both parts, sorted, as a manifest's record names them
 
 
 @dataclass
@@ -139,7 +141,7 @@ class Records:
                 "references_checked": not self.alone, "problems": [asdict(p) for p in self.problems]}
 
     def to_json(self) -> str:
-        return json.dumps(self.to_dict(), indent=2)
+        return json.dumps(self.to_dict(), indent=2, default=str)        # a snapshot can carry a TOML date
 
 
 def _iso(when: Optional[When]) -> Optional[str]:
@@ -180,10 +182,29 @@ class _Reader:
             self.problem("error", path, "(file)", str(e).removeprefix(f"{path}: "))
             return None
 
+    def table(self, path: Path, data: Dict[str, Any], name: str) -> Dict[str, Any]:
+        """A record's ``[name]`` table; empty, with an error, when the record has something else by that name."""
+        value = data.get(name)
+        if value is None or isinstance(value, dict):
+            return value or {}
+        self.problem("error", path, f"[{name}]", f"is a table, [{name}] on a line of its own with its fields below; "
+                                                 f"the record has {_short(value)!r}")
+        return {}
+
+    def when(self, path: Path, key: str, table: Dict[str, Any], name: str) -> Optional[When]:
+        """The date in an optional field, None when it is empty or (with an error) no date."""
+        value = table.get(name)
+        if value in (None, ""):
+            return None
+        found = parse_when(value)
+        if found is None:
+            self.problem("error", path, key, f"{_said(value)} is not a date (YYYY-MM-DD)")
+        return found
+
     # --- parts --------------------------------------------------------------------------------
 
     def read_part(self, path: Path, data: Dict[str, Any]) -> None:
-        identity = data.get("identity") or {}
+        identity = self.table(path, data, "identity")
         slug = identity.get("slug")
         if not isinstance(slug, str) or not slug.strip():
             self.problem("error", path, "[identity] slug", "a part record names its slug")
@@ -196,11 +217,11 @@ class _Reader:
                          f"{slug!r} is also the slug of {self.rel(self.known[slug])}")
             return
         self.known[slug] = path
-        status = data.get("status") or {}
+        status = self.table(path, data, "status")
         state = status.get("state")
         if state is not None and state not in PART_STATES:
             self.problem("error", path, "[status] state", f"{state!r} is not one of {', '.join(PART_STATES)}")
-        relations = data.get("relations") or {}
+        relations = self.table(path, data, "relations")
         lists = {}
         for key in ("mates_with", "supersedes"):
             value = relations.get(key, [])
@@ -231,7 +252,7 @@ class _Reader:
             self.problem("error", path, f"{key} recorded", "a fit record says when it was measured "
                                                             "(recorded = YYYY-MM-DDTHH:MM)")
         elif recorded is None:
-            self.problem("error", path, f"{key} recorded", f"{table['recorded']!r} is not a date or a date and time")
+            self.problem("error", path, f"{key} recorded", f"{_said(table['recorded'])} is not a date or a date and time")
         counterpart = table.get("counterpart")
         if not isinstance(counterpart, str) or not counterpart.strip():
             self.problem("error", path, f"{key} counterpart", "a fit record names the other part's slug")
@@ -277,8 +298,15 @@ class _Reader:
         except (OSError, ValueError) as e:
             self.problem("error", path, "(file)", f"not readable as JSON: {e}")
             return
-        own = data.get("project_name") or path.parent.parent.name
-        for i, rec in enumerate(data.get("fit") or []):
+        if not isinstance(data, dict):
+            self.problem("error", path, "(file)", "a print manifest is a JSON object")
+            return
+        own = str(data.get("project_name") or path.parent.parent.name)
+        fits = data.get("fit") or []
+        if not isinstance(fits, list):
+            self.problem("error", path, "fit", "is a list of fit records")
+            fits = []
+        for i, rec in enumerate(fits):
             key = f"fit[{i}]"
             if not isinstance(rec, dict):
                 self.problem("error", path, key, "a fit record is an object")
@@ -291,39 +319,70 @@ class _Reader:
                 self.problem("error", path, f"{key} verdict", f"{_short(verdict)!r} is not one of {', '.join(FIT_VERDICTS)}")
             listed = [{"path": snap["source"], "sha256": snap.get("sha256"),
                        **({"params": snap["params"]} if "params" in snap else {})}
-                      for snap in (rec.get(side) for side in ("a_snapshot", "b_snapshot"))
-                      if isinstance(snap, dict) and snap.get("source")]
+                      for snap in _files_measured(rec)]
             snaps = self.snapshots(path, f"{key} snapshots", listed, path.parent.parent)
-            counterpart = _other_side(rec, path.parent.parent)
+            counterpart = self.other_side(rec, path.parent.parent)
             self.out.fits.append(Fit(own, counterpart, str(rec.get("mate") or ""), _iso(recorded),
-                                     verdict if isinstance(verdict, str) else "", snaps, self.rel(path), "manifest"))
+                                     verdict if isinstance(verdict, str) else "", snaps, self.rel(path), "manifest",
+                                     self.sides(rec, path.parent.parent)))
+
+    def name_of(self, source: Path) -> str:
+        """What the part a file belongs to is called: the slug of the part record at or above it, else the name of
+        its project's folder, else the file's own name."""
+        from maceff_agentcad.fit import project_of
+        above = [folder for folder in source.parents]
+        slugs = {os.path.realpath(p.parent): slug for slug, p in self.known.items()}
+        project = project_of(source) if source.exists() else None
+        for folder in above:
+            if str(folder) in slugs:
+                return slugs[str(folder)]
+            if folder == project:
+                return project.name
+        return source.stem
+
+    def other_side(self, rec: Dict[str, Any], project: Path) -> str:
+        """The part a manifest's fit record was measured against: the side whose source is not in this project."""
+        for side in ("a", "b"):
+            source = _side(rec, side, project)
+            if source and project.resolve() not in source.parents:
+                return self.name_of(source)
+        return ""
+
+    def sides(self, rec: Dict[str, Any], project: Path) -> List[str]:
+        """The two parts of a manifest's fit record, whichever project holds it: an assembly's manifest names a
+        fit between two of its parts, and two parts can come from one program by its ``part`` parameter."""
+        sources = [_side(rec, side, project) for side in ("a", "b")]
+        if not all(sources):
+            return []
+        names = [self.name_of(source) for source in sources]
+        if names[0] == names[1]:
+            defines = [rec.get(f"{side}_defines") for side in ("a", "b")]
+            parts = [d.get("part") if isinstance(d, dict) else None for d in defines]
+            names = [str(part or source.stem) for part, source in zip(parts, sources)]
+        return sorted(names)
 
     # --- jobs ---------------------------------------------------------------------------------
 
     def read_job(self, path: Path, data: Dict[str, Any]) -> None:
-        job = data.get("job") or {}
+        job = self.table(path, data, "job")
         staged = parse_when(job.get("date"))
         if "date" not in job:
             self.problem("error", path, "[job] date", "a job record says the day it was staged (date = YYYY-MM-DD)")
         elif staged is None:
-            self.problem("error", path, "[job] date", f"{job['date']!r} is not a date")
-        planned = None
-        if job.get("planned") not in (None, ""):
-            planned = parse_when(job["planned"])
-            if planned is None:
-                self.problem("error", path, "[job] planned", f"{job['planned']!r} is not a date")
-        outcome = data.get("outcome") or {}
-        printed = None
-        if outcome.get("date_printed") not in (None, ""):
-            printed = parse_when(outcome["date_printed"])
-            if printed is None:
-                self.problem("error", path, "[outcome] date_printed", f"{outcome['date_printed']!r} is not a date")
-        verdict = self.verdict(path, "[outcome] verdict", outcome.get("verdict"), printed)
+            self.problem("error", path, "[job] date", f"{_said(job['date'])} is not a date (YYYY-MM-DD)")
+        planned = self.when(path, "[job] planned", job, "planned")
+        outcome = self.table(path, data, "outcome")
+        printed = self.when(path, "[outcome] date_printed", outcome, "date_printed")
+        dated = outcome.get("date_printed") not in (None, "")        # a day is written there, readable or not
+        verdict = self.verdict(path, "[outcome] verdict", outcome.get("verdict"), dated)
         if printed is not None and staged is not None and day_of(printed) < day_of(staged):
             self.problem("warning", path, "[outcome] date_printed",
                          f"{_iso(printed)} is before the day the job was staged ({_iso(staged)})")
         items = data.get("item") or []
-        if not isinstance(items, list) or not items:
+        if isinstance(items, dict):
+            self.problem("error", path, "[item]", "is written with two brackets, [[item]], once for each part it prints")
+            items = [items]
+        elif not isinstance(items, list) or not items:
             self.problem("error", path, "[[item]]", "a job record lists what it prints, one [[item]] per part")
             items = []
         parsed = []
@@ -343,7 +402,7 @@ class _Reader:
             stl = item.get("stl")
             if isinstance(stl, str) and stl and not (path.parent / stl).is_file():
                 self.problem("warning", path, f"{key} stl", f"{stl} is not in the job folder")
-            parsed.append(Item(part, quantity, self.verdict(path, f"{key} verdict", item.get("verdict"), printed)))
+            parsed.append(Item(part, quantity, self.verdict(path, f"{key} verdict", item.get("verdict"), dated)))
         summed = sum_verdicts([i.verdict for i in parsed])
         if verdict and summed and verdict != summed:
             self.problem("warning", path, "[outcome] verdict",
@@ -351,16 +410,16 @@ class _Reader:
         self.out.jobs.append(Job(path.parent.name, self.rel(path), _iso(staged), _iso(planned), _iso(printed),
                                  verdict, parsed))
 
-    def verdict(self, path: Path, key: str, value: Any, printed: Optional[When]) -> Optional[str]:
+    def verdict(self, path: Path, key: str, value: Any, dated: bool) -> Optional[str]:
         if value is None or value == "":          # an empty verdict, as a template leaves it, is no verdict
             return None
         if value not in JOB_VERDICTS:
             self.problem("error", path, key, f"{_short(value)!r} is not one of {', '.join(JOB_VERDICTS)}; "
                                              "a sentence about the print belongs in result")
             return None
-        if value in PRINTED_VERDICTS and printed is None:
+        if value in PRINTED_VERDICTS and not dated:
             self.problem("error", path, key, f"{value!r} says the job printed, but [outcome] date_printed is empty")
-        if value == "cancelled" and printed is not None:
+        if value == "cancelled" and dated:
             self.problem("error", path, key, "'cancelled' says the job never printed, but it has a date_printed")
         return value
 
@@ -389,8 +448,12 @@ class _Reader:
                 self.problem("warning", path, f"[fit.{fit.name}]",
                              f"recorded on this side only: {self.rel(self.known[fit.counterpart])} has no fit "
                              f"record with counterpart {fit.part!r}")
+        first: Dict[str, Job] = {}
         for job in self.out.jobs:
             path = self.root / job.path
+            if first.setdefault(job.slug, job) is not job:
+                self.problem("warning", path, "(folder)", f"{first[job.slug].path} is a job of the same name: what is owed "
+                                                          "is told apart by the job folder's name")
             for i, item in enumerate(job.items):
                 if item.part and item.part not in known:
                     self.problem("warning", path, f"[[item]] {i + 1} part",
@@ -423,28 +486,41 @@ def stale_jobs(records: Records, days: int, as_of: date) -> List[Problem]:
     return found
 
 
+def future_days(records: Records, today: date) -> List[Problem]:
+    """A warning for each day something is said to have happened, a print or a fit, that is after ``today``."""
+    said = [(job.path, "[outcome] date_printed", "printed", job.printed) for job in records.jobs]
+    said += [(fit.path, f"[fit.{fit.name}] recorded" if fit.origin == "part" else f"fit {fit.name or '(no mate)'} recorded",
+              "measured", fit.recorded) for fit in records.fits]
+    return [Problem("warning", path, key, f"{when} is after today ({today.isoformat()}): not {verb} yet, or a slip in the date")
+            for path, key, verb, when in said if when and day_of(parse_when(when)) > today]
+
+
+def _said(value: Any) -> str:
+    """A value as its TOML file has it: a time of day is ``10:00:00`` there."""
+    return repr(_short(value)) if isinstance(value, (str, list, dict)) else str(value)
+
+
+def _files_measured(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The files a manifest's fit record has a digest of: each side's source, then the modules it imports."""
+    sides = [snap for snap in (rec.get("a_snapshot"), rec.get("b_snapshot")) if isinstance(snap, dict)]
+    found: Dict[Any, Dict[str, Any]] = {}
+    modules = [m for s in sides if isinstance(s.get("modules"), list) for m in s["modules"] if isinstance(m, dict)]
+    for snap in sides + modules:
+        if snap.get("source") and isinstance(snap["source"], str):
+            key = snap["source"], json.dumps(snap.get("params"), sort_keys=True, default=str)
+            found.setdefault(key, snap)
+    return list(found.values())
+
+
+def _side(rec: Dict[str, Any], side: str, project: Path) -> Optional[Path]:
+    source = rec.get(side)
+    return (project / source).resolve() if isinstance(source, str) and source else None
+
+
 def _short(value: Any, limit: int = 60) -> Any:
     if isinstance(value, str) and len(value) > limit:
         return value[:limit - 3] + "..."
     return value
-
-
-def _other_side(rec: Dict[str, Any], project: Path) -> str:
-    """The part a manifest's fit record was measured against: the side whose source is not in this
-    project, named by its project folder when it has one, else by the file's name."""
-    from maceff_agentcad.fit import project_of
-    for side in ("a", "b"):
-        source = rec.get(side)
-        if not source:
-            continue
-        p = Path(source)
-        if not p.is_absolute():
-            p = (project / p).resolve()
-        if project.resolve() in p.parents:
-            continue
-        folder = project_of(p) if p.exists() else None
-        return folder.name if folder else p.stem
-    return ""
 
 
 def load(where: Union[str, Path]) -> Records:
@@ -472,7 +548,11 @@ def load(where: Union[str, Path]) -> Records:
             reader.read_part(path, data)
     if catalog is not None and catalog.is_file():
         data = reader.load(catalog) or {}
-        listed = [e.get("slug") for e in data.get("part") or [] if isinstance(e, dict)]
+        entries = data.get("part") or []
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+            reader.problem("error", catalog, "[[part]]", "a catalog lists its parts as [[part]] tables, two brackets, each with a slug")
+            entries = [entries] if isinstance(entries, dict) else []
+        listed = [e.get("slug") for e in entries]
         reader.out.catalog = sorted({s for s in listed if isinstance(s, str) and s and s not in reader.known})
     for path in jobs:
         data = reader.load(path)
