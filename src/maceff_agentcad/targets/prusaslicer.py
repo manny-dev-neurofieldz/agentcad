@@ -484,7 +484,7 @@ def base_config_path(options: Dict[str, Any]) -> Path:
         raise TargetError(
             "no base configuration: pass --base-config PATH (a PrusaSlicer .ini export, a project 3MF, or a "
             f".gcode or .bgcode it sliced), or set base_config under [prusaslicer] in {USER_FILE} in "
-            f"{printers.user_config_dir()}")
+            f"{printers.user_config_dir()}. `maceff_agentcad base-config` makes one from the names of your presets")
     return default
 
 

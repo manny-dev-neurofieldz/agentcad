@@ -109,6 +109,26 @@ def test_presets_are_matched_by_name_by_condition_and_through_what_they_inherit(
     assert _apart(small, "A", "Fine @A", "Odd") == [("filament", "printer", "there is no setting printer_colour")]
 
 
+def test_a_name_the_bundle_does_not_have_is_answered_with_those_that_belong(small, capsys):
+    def said(printer, print_, filament):
+        rc, _, err = run_cli(capsys, "base-config", "--bundle", small / "V.ini", "--defaults", small / "defaults.ini",
+                             "--printer", printer, "--print", print_, "--filament", filament, "-o", small / "o.ini")
+        assert rc == 2 and not (small / "o.ini").exists(), err
+        return err.strip().split("; ", 1)[1]
+    assert said("a", "?", "?") == "presets with that text: A"
+    assert said("A", "fine", "?") == "presets for 'A' with that text: Fine @A"       # not Fine @B
+    assert said("A", "@a FINE", "?") == "presets for 'A' with that text: Fine @A"
+    assert said("A", "rough", "?") == "2 preset(s) for 'A', none with that text: Fine @A, Any"
+    assert said("A", "Fine @A", "pla") == "presets for 'A' with that text: PLA @A"
+    assert said("A", "Any", "x") == "2 preset(s) for 'A', none with that text: PLA @A, Odd"   # Odd isn't judged, so it is named
+
+
+def test_a_template_is_taken_by_name_as_before(small, capsys):
+    rc, _, err = run_cli(capsys, "base-config", "--bundle", small / "V.ini", "--defaults", small / "defaults.ini",
+                         "--printer", "A", "--print", "*all*", "--filament", "PLA @A", "-o", small / "o.ini")
+    assert rc == 0, err
+
+
 def test_base_config_and_the_audit_say_what_does_not_belong_together(small, tmp_path, capsys):
     out = tmp_path / "base.ini"
     args = ["--bundle", small / "V.ini", "--defaults", small / "defaults.ini", "--printer", "A", "--print", "Fine @A"]

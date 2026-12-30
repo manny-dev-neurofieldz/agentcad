@@ -64,6 +64,12 @@ def _latest_mesh(session, command):
     return stl, mesh_md
 
 
+def _no_part(it):
+    """The refusal of an iteration that left no part to measure, or None."""
+    return it.no_part and (f"Error: v{it.number}, the latest iteration, {it.no_part[0]}, so there is nothing to measure "
+                           f"({it.no_part[1]}): iterate again")
+
+
 def cmd_qc(args):
     from maceff_agentcad import qc as qcmod
     from maceff_agentcad.cli import _engine_for, _resolve_project
@@ -80,7 +86,13 @@ def cmd_qc(args):
         print(f"Error: {project_name} has no iteration to judge", file=sys.stderr)
         return 2
     it = session.iterations[-1]
+    if _no_part(it):
+        print(_no_part(it), file=sys.stderr)
+        return 2
     stl, mesh_md = _latest_mesh(session, "qc")
+    if stl is None and it.unmeasured:
+        print(f"Error: v{it.number}, the latest iteration, could not be measured", file=sys.stderr)
+        return 2
     unjudged = mesh_md is None
     if unjudged:
         mesh_md = {}
@@ -139,6 +151,9 @@ def cmd_poses(args):
         print(f"Error: {e.args[0] if isinstance(e, KeyError) else e}", file=sys.stderr)
         return 2
     it = session.iterations[-1]
+    if _no_part(it):
+        print(_no_part(it), file=sys.stderr)
+        return 2
     stl, facts = _latest_mesh(session, "poses")
     mesh = qcmod.in_program_frame(qcmod.load_mesh(stl), qcmod.mesh_facts(facts))
     if mesh is None:

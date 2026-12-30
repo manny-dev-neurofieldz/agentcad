@@ -17,6 +17,7 @@ def _context(args):
     from maceff_agentcad.targets import TargetError, prusaslicer_config as pconfig
     from maceff_agentcad.targets import prusaslicer_presets as presets
     from maceff_agentcad.targets.prusaslicer import slicer_program
+    from maceff_agentcad.targets.prusaslicer_conditions import check_names
 
     if args.target != "prusaslicer":
         raise TargetError(f"--target {args.target}: only prusaslicer builds a configuration from named presets "
@@ -31,6 +32,7 @@ def _context(args):
         raise TargetError("no PrusaSlicer to ask for its default configuration: put prusa-slicer on PATH (or set "
                           "MACEFF_AGENTCAD_PRUSASLICER), or pass --defaults FILE, a configuration it exported")
     names = {"printer": args.printer, "print": args.print, "filament": args.filament}
+    check_names(bundle, defaults, names)
     version = presets.slicer_version(program) if program else ""
     percent, percent_from = presets.percent_keys_for(program)
     return bundle, defaults, names, version, (percent, percent_from)

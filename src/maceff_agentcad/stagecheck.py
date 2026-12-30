@@ -114,6 +114,8 @@ def object_overrides(job, written, notes: Optional[List[str]] = None) -> Dict[st
         if Path(path).suffix != ".3mf":
             continue
         from maceff_agentcad.targets import prusaslicer_3mf
+        if prusaslicer_3mf.is_plain(path):
+            continue                                  # another writer's 3MF: it has no place for such overrides
         try:
             objects = prusaslicer_3mf.read_model_config(path)
         except (OSError, zipfile.BadZipFile, ET.ParseError, TargetError) as e:

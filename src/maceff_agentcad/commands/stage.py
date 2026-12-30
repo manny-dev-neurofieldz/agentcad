@@ -360,6 +360,9 @@ def _cmd_stage(args):
             return _refuse(e)
         it = session.iterations[-1] if session.iterations else None
         stl = session.project.exports_dir / f"{session.name}_v{it.number}.stl" if it else None
+        if it is not None and it.no_part:
+            return _refuse(f"v{it.number} of {session.name}, its latest iteration, {it.no_part[0]} ({it.no_part[1]}): iterate "
+                           f"again and finalize first")
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
         finalized.append((session.name, stl, part_cfg))

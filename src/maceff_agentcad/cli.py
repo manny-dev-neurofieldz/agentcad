@@ -8,6 +8,7 @@ import math
 import os
 import pkgutil
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -304,6 +305,14 @@ def cmd_new_project(args):
     from maceff_agentcad.output import DesignProject
     from maceff_agentcad.config import OutputConfig, default_designs_dir, generate_config_template, CONFIG_FILENAME
 
+    if args.name in ("", ".", "..") or Path(args.name).name != args.name:
+        print(f"Error: {args.name!r} is not a project name: give one folder name, and -b BASE_DIR for another place",
+              file=sys.stderr)
+        return 2
+    from maceff_agentcad.engines import list_engines
+    if args.engine and args.engine not in list_engines():
+        print(f"Error: no engine {args.engine!r}: -e takes {', '.join(sorted(list_engines()))}", file=sys.stderr)
+        return 2
     config = OutputConfig()
     if args.base_dir:
         config.base_dir = args.base_dir
@@ -334,6 +343,9 @@ def cmd_new_project(args):
     print(f"  source/       - {ext or 'engine'} source files")
     print(f"  renders/      - multi-view PNGs")
     print(f"  exports/      - geometry exports (STL, ...)")
+    known_as = shlex.quote(str(path) if args.base_dir else args.name)
+    print(f"Next: write the part in source/, then `maceff_agentcad session start {known_as}` and "
+          f"`maceff_agentcad session iterate {known_as} SOURCE`")
 
 
 def cmd_projects(args):
@@ -353,7 +365,8 @@ def cmd_projects(args):
         label = cfg.name or cfg.project_dir.name
         if cfg.parent_name:
             label = f"  \u2514 {label}"
-        print(f"{label:<30} {cfg.engine:<12} {cfg.description[:40]}")
+        print(f"{label:<30} {cfg.engine:<12} "
+              f"{cfg.description if len(cfg.description) <= 40 else cfg.description[:37].rstrip() + '...'}")
 
 
 def cmd_status(args):
@@ -726,9 +739,11 @@ def cmd_session_finalize(args):
                 part_session = DesignSession.load_state(folder.name, engine=part_engine, config=part_cfg)
                 part_html = part_session.finalize(export_all=getattr(args, "export_all", False))
                 part_session.save_state()
-                if part_session.qc_failed:
+                if part_session.qc_failed or part_session.unbuilt:
                     failed.append(folder.name)
                     print(f"  part {folder.name}: {part_session.project.banner}", file=sys.stderr)
+                if part_session.unbuilt:
+                    continue
                 print(f"  part {folder.name}: finalized ({part_session.iteration_count} iteration(s)) {part_html}")
                 latest = part_session.project.variants[0] if part_session.project.variants else None
                 if latest is not None and latest.stl_path and latest.stl_path.exists():
@@ -741,8 +756,26 @@ def cmd_session_finalize(args):
             print(f"  assembly viewer: {len(gathered)} part mesh(es) gathered")
 
     already = session._finalized
-    html_path = session.finalize(export_all=getattr(args, "export_all", False), findings_shown=True)
+    try:
+        html_path = session.finalize(export_all=getattr(args, "export_all", False), findings_shown=True)
+    except RuntimeError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
     session.save_state()
+    if session.unbuilt:
+        n = session.iterations[-1].number
+        again = session.unbuilt[0] == "could not be measured"
+        good = next((it for it in reversed(session.iterations) if not (it.failed or it.no_part or it.unmeasured)), None)
+        print(f"Error: v{n}, the latest iteration, {session.unbuilt[0]}, so there is no part to finalize: {session.unbuilt[1]}", file=sys.stderr)
+        print(("  Finalize again to try the export once more, or iterate." if again else "  Iterate again, then finalize.")
+              + (f" To go back to v{good.number}: maceff_agentcad session iterate "
+              + shlex.join([str(args.project), str(good.source_path)] + [w for k, v in (good.defines or {}).items()
+                                                                         for w in ("-D", f"{k}={v}")]) if good else ""),
+              file=sys.stderr)
+        print(f"  HTML viewer: {html_path}")
+        if failed:
+            print(f"finalize: held back or failed: {', '.join(failed)}", file=sys.stderr)
+        return 1
     if session.qc_failed:
         print("Session held by the QC gate: viewer written, no print manifest, not marked finalized.")
     else:
@@ -761,6 +794,8 @@ def cmd_session_finalize(args):
             print(f"  --export-all: {session.exports_made_again} existing export(s) made again")
         else:
             print("maceff_agentcad: --export-all ignored: no iteration had an export to reuse", file=sys.stderr)
+    if session.partless:
+        print(f"  {', '.join(f'v{n}' for n in session.partless)} left no part: no mesh in the viewer")
     if session.exports_unwritten:
         print(f"  {session.exports_unwritten} export(s) could not be written; an old file of the same program stays, "
               "another program's is renamed *.stl.old",
