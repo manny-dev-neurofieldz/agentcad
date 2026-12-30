@@ -852,6 +852,32 @@ def _open_edges(live) -> Dict[str, Any]:
 
 #: The parts of its own size a failing call is tried at.
 SHARES = (0.75, 0.5, 0.25, 0.1)
+#: How many pairs of a failing call's edges are tried together: the nearest that don't meet, then those that do.
+PAIRS = 60
+
+
+def _clashes(call: Call, size: float, largest: float) -> Dict[str, Any]:
+    """The pairs of a call's edges (or corners) that run into each other: each takes ``size`` alone, the two together
+    don't, and they do take ``largest``, which the whole selection takes. (A pair that fails there too fails for the
+    bare edges around it, which the whole selection doesn't leave.) Each has the distance between the two and about
+    what they take together, measured: a sharp corner reaches farther than the radius, so the distance can't say it.
+    The pair that takes least, which sets the limit, comes first."""
+    from itertools import combinations
+    pairs = sorted(((float(a.distance_to(b)), i, j) for (i, a), (j, b) in combinations(enumerate(call.objects), 2)),
+                   key=lambda p: (p[0] < 1e-6, p))                              # those that meet are seldom the reason
+    found = []
+    for apart, i, j in pairs[:PAIRS]:
+        both = [call.objects[i], call.objects[j]]
+        if call.attempt(both, size) != "ok" and (not largest or call.attempt(both, largest) == "ok"):
+            found.append({"i": i, "j": j, "apart": apart, "takes": None})
+    for pair in found[:8]:
+        both, low, high = [call.objects[pair["i"]], call.objects[pair["j"]]], largest, size
+        for _ in range(5):
+            middle = (low + high) / 2
+            low, high = (middle, high) if call.attempt(both, middle) == "ok" else (low, middle)
+        pair["takes"] = low or None
+    found.sort(key=lambda p: (p["takes"] is None, p["takes"] or 0.0, p["apart"]))
+    return {"pairs": found, "tried": min(len(pairs), PAIRS), "of": len(pairs)}
 
 
 def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = None,
@@ -880,7 +906,7 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
         "builds": failed is None, "error": failed,
         "calls": [{"op": c.op, "index": numbers[id(c)], "file": c.file, "line": c.line, "size": c.size, "error": c.failure()} for c in calls],
         "n_selected": len(cap.objects), "live_part": None, "chain": [], "steps": [], "whole": {}, "largest": None,
-        "each": [], "watertight": None, "note": None}
+        "each": [], "clashes": None, "watertight": None, "note": None}
     if early and defines:
         out["note"] = f"the module code fails before -D {', '.join(sorted(defines))} is used: this is the program at its defaults"
     if ended is not None and not any(c.failure() for c in calls):
@@ -951,6 +977,8 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
                     row["takes"] = r
                     break
             out["each"].append(row)
+        if own and not radii and len(cap.objects) > 1 and all((row["takes"] or 0) >= size for row in out["each"]):
+            out["clashes"] = _clashes(cap, size, out["largest"] or 0.0)
     if solid:
         out["watertight"] = _open_edges(live)
     return out
@@ -999,6 +1027,17 @@ def render_fillet_probe(res: Dict[str, Any]) -> List[str]:
     alone = [row["takes"] for row in res["each"]]
     if not res["builds"] and len(alone) > 1 and all(t is not None and t >= size for t in alone):
         lines.append(f"  each {what} takes {size:g} alone: together they run into each other")
+        clashes = res["clashes"] or {"pairs": [], "tried": 0, "of": 0}
+        for c in clashes["pairs"][:4]:
+            lines.append(f"    {what}s {c['i']} and {c['j']} fail as a pair: "
+                         + (f"{c['apart']:.3f} mm apart" if c["apart"] > 1e-6 else "they meet")
+                         + (f", together they take about {c['takes']:.3g}" if c["takes"] else ""))
+        if len(clashes["pairs"]) > 4:
+            lines.append(f"    and {len(clashes['pairs']) - 4} more pair(s)")
+        if clashes["tried"] < clashes["of"]:
+            lines.append(f"    tried: the nearest {clashes['tried']} of {clashes['of']} pairs")
+        elif not clashes["pairs"]:
+            lines.append("    no two of them set the limit: it takes more than two")
     elif len(alone) > 1 and alone[0] is not None and len(set(alone)) == 1:
         lines.append(f"  each {what} alone takes {alone[0]:.4g}")
     else:

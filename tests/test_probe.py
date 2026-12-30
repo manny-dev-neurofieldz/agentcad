@@ -199,6 +199,39 @@ def test_probe_fillet_says_when_the_edges_only_run_into_each_other(tmp_path, cap
     assert "takes up to about 2.4" in out or "takes up to about 2.5" in out, out
 
 
+def test_probe_fillet_names_the_pairs_that_fail_together(tmp_path, capsys, monkeypatch):
+    """A slot 4 mm wide takes 3 mm at each corner, but not at both corners of its narrow end."""
+    slot = ("from build123d import *\ndef build(r=3.0):\n    b = Box(40, 30, 10) - Pos(0, 11, 0) * Box(20, 4, 10)\n"
+            "    return fillet(b.edges().filter_by(Axis.Z), r)\n")
+    from maceff_agentcad import probe
+    _, out, _ = _fillet(capsys, tmp_path, slot)
+    res = probe.fillet_probe(tmp_path / "part.py")
+    assert [(c["i"], c["j"], round(c["apart"], 6)) for c in res["clashes"]["pairs"]] == [(4, 5, 4.0), (6, 7, 4.0)]
+    assert "    edges 4 and 5 fail as a pair: 4.000 mm apart, together they take about 1.99" in out.splitlines()
+    assert "tried:" not in out
+
+    monkeypatch.setattr(probe, "PAIRS", 1)                   # a long chain is not tried to the end, and says so
+    _, out, _ = _fillet(capsys, tmp_path, slot)
+    assert "    tried: the nearest 1 of 28 pairs" in out.splitlines()
+
+
+@pytest.mark.parametrize("block, size, pairs, takes", [
+    ("extrude(RegularPolygon(10, 6), 10)", 8.7, {(0, 3), (1, 4), (2, 5)}, 8.66),       # neighbours but one fail for the bare edge between
+    ("Box(30, 20, 10) - Pos(0, 6, 0) * Cylinder(3, 10)", 1.4, 1, 0.5),                 # not the hole and the far side, 16 mm away
+    ("extrude(RegularPolygon(10, 3), 10)", 5.3, set(), None)])                         # any two take it; the three don't
+def test_probe_fillet_names_only_the_pairs_that_set_the_limit(tmp_path, capsys, block, size, pairs, takes):
+    from maceff_agentcad import probe
+    _, out, _ = _fillet(capsys, tmp_path, "from build123d import *\ndef build():\n    b = " + block +
+                        f"\n    return fillet(b.faces().sort_by(Axis.Z)[-1].edges(), {size})\n")
+    found = probe.fillet_probe(tmp_path / "part.py")["clashes"]["pairs"]
+    if pairs == 1:                                                                     # the edges' order is the kernel's
+        assert len(found) == 1 and found[0]["apart"] == pytest.approx(1.0)
+    else:
+        assert {(c["i"], c["j"]) for c in found} == pairs
+    assert all(c["takes"] == pytest.approx(takes, abs=0.05) for c in found)
+    assert ("no two of them set the limit: it takes more than two" in out) == (not found)
+
+
 def test_probe_fillet_names_the_file_a_helpers_line_is_in(tmp_path, capsys):
     (tmp_path / "low_f").mkdir()
     rim = "from build123d import *\ndef {0}(b, r):\n    return fillet(b.edges().filter_by(Axis.Z), r)\n"
