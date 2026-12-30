@@ -279,3 +279,12 @@ def test_check_takes_a_project_for_its_page(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         cli.main(["check", "nosuch"])
     assert "no project of that name" in capsys.readouterr().err
+
+
+def test_a_version_row_leaves_out_what_no_session_wrote():
+    from maceff_agentcad.viewer import version_rows
+    good = {"number": 2, "defines": {"arm": 60}, "metadata": {"bbox_size": [60, 20, 30], "volume": 8307.63}}
+    assert version_rows(good) == {"iteration": 2, "-D arm": 60, "size, mm": "60 x 20 x 30", "volume, mm^3": "8307.63"}
+    for odd in ({"defines": ["arm=60"]}, {"metadata": [1]}, {"metadata": {"bbox_size": [60, None, 30], "volume": "big"}},
+                {"metadata": {"bbox_size": 60, "volume": [1]}}, {"metadata": {"bbox_size": "60 x 20"}}):
+        assert version_rows({"number": 2, **odd}) == {"iteration": 2}
