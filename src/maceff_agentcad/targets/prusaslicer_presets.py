@@ -32,6 +32,7 @@ from typing import Dict, List, Optional, Tuple
 
 from maceff_agentcad.targets import TargetError
 from maceff_agentcad.targets import prusaslicer_config as pconfig
+from maceff_agentcad.targets.slicer_run import ONE_THREAD, run_slicer
 
 PRESET_TYPES = ("printer", "print", "filament")
 PROFILES_ENV = "MACEFF_AGENTCAD_PRUSASLICER_PROFILES"
@@ -229,9 +230,9 @@ def _slice_cube(program: str, data: Path, extra: List[str], tmp: Path) -> Dict[s
     stl, gcode = tmp / "cube.stl", tmp / "cube.gcode"
     stl.write_text(cube_stl(), encoding="ascii")
     try:
-        run = subprocess.run([program, "--datadir", str(data), *extra, "--export-gcode", "--no-binary-gcode",
-                              "-o", str(gcode), str(stl)], capture_output=True, encoding="utf-8",
-                             errors="replace", timeout=300)
+        # a cube is sliced in no time by one thread, and one cannot get in another's way
+        run = run_slicer(program, [*ONE_THREAD, "--datadir", str(data), *extra, "--export-gcode", "--no-binary-gcode",
+                                   "-o", str(gcode), str(stl)], 300)
     except (OSError, subprocess.SubprocessError) as e:
         raise TargetError(f"could not run {program}: {e}") from None
     if not gcode.is_file():

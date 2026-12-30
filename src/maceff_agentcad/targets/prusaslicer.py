@@ -41,6 +41,7 @@ from maceff_agentcad.targets import Job, OutputTarget, Reach, TargetError, Writt
 from maceff_agentcad.targets import prusaslicer_3mf as project
 from maceff_agentcad.targets import prusaslicer_config as pconfig
 from maceff_agentcad.targets import stamp
+from maceff_agentcad.targets.slicer_run import run_slicer
 from maceff_agentcad.textfile import read_toml
 
 USER_FILE = "targets.toml"
@@ -537,8 +538,7 @@ class PrusaSlicerTarget(OutputTarget):
         made = out_dir / f"{project_file.stem}.sliced"
         made.unlink(missing_ok=True)
         try:
-            run = subprocess.run([program, "--export-gcode", "--output", str(made), str(project_file)],
-                                 capture_output=True, encoding="utf-8", errors="replace", timeout=SLICE_TIMEOUT_S)
+            run = run_slicer(program, ["--export-gcode", "--output", str(made), str(project_file)], SLICE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             made.unlink(missing_ok=True)
             raise TargetError(f"PrusaSlicer did not finish slicing {project_file.name} in {SLICE_TIMEOUT_S} s") from None

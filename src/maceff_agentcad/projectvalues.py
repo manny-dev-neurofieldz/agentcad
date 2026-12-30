@@ -35,14 +35,26 @@ COUNT: Rule = ("a whole number of at least 1", _is_count)
 WHOLE: Rule = ("a whole number of at least 0", lambda v: _is_number(v) and v >= 0 and v == int(v))
 OVER_0: Rule = ("a number over 0", lambda v: _is_number(v) and v > 0)
 FROM_0: Rule = ("a number of at least 0", lambda v: _is_number(v) and v >= 0)
+PIXELS: Rule = ("a whole number of pixels from 16 to 16384", lambda v: _is_count(v) and 16 <= v <= 16384)
 PERCENT: Rule = ("a number from 0 to 100", lambda v: _is_number(v) and 0 <= v <= 100)
 
 #: Table by table, the keys the package works with and what each must be. Every other key is its owner's.
 RULES: Dict[str, Dict[str, Rule]] = {
     "project": {"name": TEXT, "engine": TEXT, "description": TEXT, "parts": TEXTS, "quantity": COUNT},
-    "output": {"base_dir": TEXT, "sub_dir": TEXT, "image_size": COUNT, "viewer_embed_mb": FROM_0, "default_views": TEXTS},
+    "output": {"base_dir": TEXT, "sub_dir": TEXT, "image_size": PIXELS, "viewer_embed_mb": FROM_0, "default_views": TEXTS},
     "print": {"material": TEXT, "layer_height": OVER_0, "infill_percent": PERCENT, "supports": YES_NO, "walls": WHOLE,
               "abrasive": YES_NO, "target": TEXT, "printer_profile": TEXT, "filament_profile": TEXT, "print_orientation": TEXT},
+}
+_ANY_ENGINE = {"expected_solids": WHOLE, "expected_through_holes": WHOLE, "short_edge_mm": FROM_0, "color": TEXT, "background": TEXT,
+               "timeout": OVER_0, "export_timeout": OVER_0}
+#: The settings of the engines that come with the package; another engine judges its own.
+ENGINE_RULES: Dict[str, Dict[str, Rule]] = {
+    "openscad": {**_ANY_ENGINE, "fa": OVER_0, "fs": OVER_0, "backend": TEXT, "colorscheme": TEXT, "library_path": TEXT, "binary": TEXT},
+    "build123d": {**_ANY_ENGINE, "tolerance": OVER_0, "angular_tolerance": OVER_0, "edge_color": TEXT,
+                  "shading": ('"smooth" or "flat"', lambda v: isinstance(v, str) and v.lower() in ("smooth", "flat"))},
+    "voxelcad": {**_ANY_ENGINE, "grid": COUNT, "voxel_size": OVER_0, "warn_voxels": WHOLE, "surface_method": TEXT,
+                 "lowpass_cutoff": OVER_0, "lowpass_order": COUNT, "mc_stride": COUNT, "only_largest_component": YES_NO,
+                 "exact": YES_NO},
 }
 #: The tables themselves: `print = 3` is no table.
 TABLES = ("maceff-agentcad", "project", "output", "print", "slice", "qc", "printers", "engine", "mates")
@@ -53,9 +65,10 @@ def mistake(data: Dict[str, Any]) -> Optional[str]:
     for table in TABLES:
         if table in data and not isinstance(data[table], dict):
             return f"{table} is a table, [{table}], not {data[table]!r}"
-    for table, rules in RULES.items():
+    engines = {f"engine.{name}": table for name, table in data.get("engine", {}).items() if isinstance(table, dict)}
+    for table, rules in [*RULES.items(), *((f"engine.{name}", rules) for name, rules in ENGINE_RULES.items())]:
         for key, (needed, fits) in rules.items():
-            value = data.get(table, {}).get(key)
+            value = (engines if table.startswith("engine.") else data).get(table, {}).get(key)
             if value is not None and not fits(value):
                 return f"[{table}] {key} is {needed}, not {value!r}"
     views = data.get("output", {}).get("default_views") or []

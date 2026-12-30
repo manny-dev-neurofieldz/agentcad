@@ -68,6 +68,12 @@ def test_a_part_the_gate_holds_back_is_not_staged_until_a_finalize_passes(k, tmp
     ('[output]\nbase_dir = 5\n', "[output] base_dir is text in quotes, not 5"),
     ('[output]\nviewer_embed_mb = "x"\n', "[output] viewer_embed_mb is a number of at least 0, not 'x'"),
     ('[output]\ndefault_views = ["isoo"]\n', "[output] default_views: 'isoo' is no view; there are iso,"),
+    ('[output]\nimage_size = 5\n', "[output] image_size is a whole number of pixels from 16 to 16384, not 5"),
+    ('[engine.voxelcad]\nexact = "false"\n', "[engine.voxelcad] exact is true or false, without quotes, not 'false'"),
+    ('[engine.voxelcad]\nvoxel_size = "a"\n', "[engine.voxelcad] voxel_size is a number over 0, not 'a'"),
+    ('[engine.build123d]\ntolerance = -1\n', "[engine.build123d] tolerance is a number over 0, not -1"),
+    ('[engine.build123d]\ntimeout = 0\n', "[engine.build123d] timeout is a number over 0, not 0"),
+    ('[engine.build123d]\nshading = "flatt"\n', """[engine.build123d] shading is "smooth" or "flat", not 'flatt'"""),
     ('print = 3\n', "print is a table, [print], not 3"), ('mates = 4\n', "mates is a table, [mates], not 4"),
     ('qc = 5\n', "qc is a table, [qc], not 5"), ('printers = 6\n', "printers is a table, [printers], not 6")])
 def test_a_value_of_the_wrong_kind_is_named_with_its_file_and_key(tmp_path, text, says):
@@ -81,7 +87,7 @@ def test_a_value_of_the_wrong_kind_is_named_with_its_file_and_key(tmp_path, text
 def test_right_values_and_keys_of_ones_own_are_taken(tmp_path):
     path = tmp_path / "maceff-agentcad.toml"
     path.write_text('[project]\nparts = "parts/*"\nquantity = 3.0\nowner = 7\n[output]\ndefault_views = "iso"\nviewer_embed_mb = 0\n'
-                    '[print]\nlayer_height = 1\ninfill_percent = 12.5\nsupports = true\nbrim = "none"\n')
+                    '[print]\nlayer_height = 1\ninfill_percent = 12.5\nsupports = true\nbrim = "none"\n[engine.mine]\ntolerance = "any"\n[engine.build123d]\nshading = "Flat"\n')
     cfg = ProjectConfig.load(path)
     assert (cfg.parts, cfg.quantity, cfg.output.default_views) == (["parts/*"], 3, ["iso"])
     assert isinstance(cfg.quantity, int) and cfg.print.supports is True and cfg.print.layer_height == 1
