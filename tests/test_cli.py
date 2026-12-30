@@ -1,9 +1,11 @@
 """CLI smoke: the commands the contract test mirrors, run through argparse."""
 
+import re
 import sys
 
 import pytest
 
+from maceff_agentcad import cli
 from maceff_agentcad.cli import main
 from maceff_agentcad.engines import get_engine, list_engines
 
@@ -179,6 +181,65 @@ def test_gcode_view_names_its_page_html_and_thumbnails_says_when_there_are_none(
     monkeypatch.setattr(bgcode, "read", lambda path: NoThumbs())
     cli.main(["gcode", "thumbnails", str(golden), "-o", str(tmp_path / "th")])
     assert "no thumbnails in this file" in capsys.readouterr().out
+    assert not (tmp_path / "th").exists()
+
+
+@pytest.mark.parametrize("command", ["summary", "check", "supports", "decode", "view"])
+@pytest.mark.parametrize("name, text, said", [
+    ("part.stl", "solid part\nfacet normal 0 0 1\nendsolid part\n", "no line of G-code"), ("part.py", "T, D = 5.0, 6.0\n", "no line of G-code"),
+    ("empty.gcode", "", "it is empty")])
+def test_a_file_that_is_no_gcode_is_refused_not_read_as_an_empty_print(tmp_path, capsys, command, name, text, said):
+    """gcode check of an STL ended with 0, as a clean file's does, and view wrote a page with nothing on it."""
+    (tmp_path / name).write_text(text)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["gcode", command, str(tmp_path / name), *(["-o", str(tmp_path / "out")] if command in ("decode", "view") else [])])
+    err = capsys.readouterr().err
+    assert stop.value.code == 1 and "not a sliced file" in err and said in err
+    assert sorted(f.name for f in tmp_path.iterdir()) == [name]
+
+
+@pytest.mark.parametrize("data, read", [
+    (b"\0\1mesh\n;\2\n", False), (b"M3 = 3.2\nT0: float = 1\nM3, M4\n", False), (b"T1,T2\n1,2\n", False),
+    ("G28\n".encode("utf-16"), False),
+    (b"G28\n", True), (b"\xef\xbb\xbfG28\n", True), (b"N10 G1X10Y5\n", True), (b"T0\r\n", True), (b"M104 S200 ; hot\n", True),
+    (b"G1 X1 E1\n\0\0\0\0", True)])                         # cut off on a card: it ends in zeros
+def test_what_is_read_as_gcode(tmp_path, data, read):
+    """A binary mesh of ordinary size holds a line that starts with ; by chance, about once in 65 KB."""
+    from maceff_agentcad.gcode import bgcode
+    f = tmp_path / "f"
+    f.write_bytes(data)
+    if read:
+        assert bgcode.plain_text(f)
+    else:
+        with pytest.raises(bgcode.NotSliced):
+            bgcode.plain_text(f)
+
+
+@pytest.mark.parametrize("command", ["info", "view", "summary", "decode"])
+def test_a_folder_given_for_a_sliced_file_is_a_line(tmp_path, capsys, command):
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["gcode", command, str(tmp_path)])
+    assert stop.value.code == 1 and capsys.readouterr().err.startswith("Error: ")
+
+
+def test_gcode_summary_says_how_long_the_print_takes(capsys):
+    from pathlib import Path
+    cli.main(["gcode", "summary", str(Path(__file__).parent / "data" / "golden_pair" / "peg.bgcode")])
+    assert re.search(r"printing time (\d+[hms] ?)+, as the file states it", capsys.readouterr().out.splitlines()[0])
+
+
+def test_open_finds_a_project_as_every_command_does_and_fails_on_none(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path))
+    for folder, text in (("asm", '[project]\nparts = ["parts/*"]\n'), ("asm/parts/k", "[project]\n")):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "maceff-agentcad.toml").write_text(text)
+    for given, folder in (("asm", "asm"), ("k", "asm/parts/k")):
+        cli.main(["open", given])
+        assert capsys.readouterr().out == f"{tmp_path / folder}\n"
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["open", "nosuch"])
+    said = capsys.readouterr()
+    assert stop.value.code == 1 and said.out == "" and "project not found: nosuch" in said.err
 
 
 def test_probe_rays_refuses_a_missing_source_by_name(tmp_path, capsys):

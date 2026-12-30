@@ -88,9 +88,9 @@ An assembly lists its parts in `[project] parts`: globs, relative to its folder,
 
 `maceff_agentcad status PROJECT` prints the project's resolved configuration and counts its files: sources, PNG renders, exports of each format and JSON manifests, and whether a viewer page exists. An `[engine]` table for another engine than the project's is marked: it's used only for a source of that engine. A project that isn't found is an error (exit 1). The state of its session is `maceff_agentcad session status` (`maceff-agentcad-session`).
 
-`maceff_agentcad open NAME` prints the path NAME has in the designs directory, for a shell to change into; it does not check that the folder exists.
+`maceff_agentcad open NAME` prints where the project is, for a shell to change into: a name, a path or a part's own name, looked up as every command does. One that isn't there is an error (exit 1).
 
-`maceff_agentcad config-show` prints the configuration found from the current directory upward, from the nearest `maceff-agentcad.toml` in this folder or a parent. The print lines it shows are typed fields that hold defaults where the file states nothing; what the project actually states is its `[print]` table (`maceff-agentcad-print-intent`).
+`maceff_agentcad config-show` prints the configuration found from the current directory upward, from the nearest `maceff-agentcad.toml` in this folder or a parent; none is an error (exit 1). The print lines it shows are typed fields that hold defaults where the file states nothing; what the project actually states is its `[print]` table (`maceff-agentcad-print-intent`).
 
 ## 4 The maceff-agentcad.toml Tables
 
