@@ -58,6 +58,10 @@ SHAPE_FILE = "shape.brep"
 SESSION_SCHEMA = 3
 
 
+# what OpenSCAD answers when it is asked for the mesh of a drawing, or of nothing
+_NOTHING_SOLID = ("not a 3D object", "top level object is empty")
+
+
 @dataclass
 class Iteration:
     """One iteration of the design loop."""
@@ -123,12 +127,22 @@ class Iteration:
     @property
     def no_part(self) -> Optional[Tuple[str, str]]:
         """What is wrong and why, for an iteration that left no part: it did not build, or what it made is flat or
-        empty. None for a part, also for one whose pictures failed after it was measured."""
+        empty. None for a part, also for one whose pictures failed after it was measured, and for one that rendered and
+        could not be measured (``unmeasured``): an export that ran out of time says nothing of the part."""
         volume = self.metadata.get("volume")
-        why = self.failed or self.metadata.get("measure_error")
-        if volume or (volume is None and not why):
+        if volume:
             return None
-        return "did not build" if volume is None and self.failed else "is flat or empty", why or "its volume is 0"
+        if volume is not None:
+            return "is flat or empty", self.failed or "its volume is 0"
+        if self.failed:
+            return "did not build", self.failed
+        why = self.unmeasured
+        return ("is flat or empty", why) if why and any(says in why for says in _NOTHING_SOLID) else None
+
+    @property
+    def unmeasured(self) -> Optional[str]:
+        """Why an iteration that rendered has no measurements, when it has none."""
+        return None if "volume" in self.metadata else self.metadata.get("measure_error")
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Iteration":
@@ -555,7 +569,7 @@ class DesignSession:
         Idempotent: a second call rebuilds the variant list from the
         iterations rather than duplicating it, and exports only iterations
         that have no export yet unless ``export_all``. When the latest iteration
-        did not build, or is flat or empty, there is no part to finalize: the viewer is written with a
+        did not build, is flat or empty, or has no mesh and was never measured, there is no part to finalize: the viewer is written with a
         banner, the manifest is not, and the session stays open (``unbuilt`` says
         why). ``findings_shown`` says
         that the caller prints the QC findings, so an export's warning that is
@@ -568,7 +582,7 @@ class DesignSession:
         self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
         self.exports_unwritten = 0        # exports that could not be written (the old file, if any, stays)
         self.partless: List[int] = []     # earlier iterations that left no part: nothing to export, not tried again
-        self.unbuilt: Optional[Tuple[str, str]] = None        # the latest one's no_part
+        self.unbuilt: Optional[Tuple[str, str]] = None        # the latest one's no_part, or why it has no mesh
         if not self.iterations:
             raise RuntimeError(f"{self.name} has no iteration to finalize: `maceff_agentcad session iterate "
                                f"{self.name} SOURCE` first")
@@ -656,6 +670,9 @@ class DesignSession:
                 self._attach_part_meshes(variant, it)
             else:
                 self._set_aside(existing, src_mtime)
+                if it is self.iterations[-1] and it.unmeasured and not existing.exists():
+                    self.unbuilt = "could not be measured", "; ".join(stl_result.errors) or it.unmeasured
+                    continue                            # said once, by the banner
                 self.exports_unwritten += 1
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",

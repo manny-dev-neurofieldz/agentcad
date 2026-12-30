@@ -90,6 +90,9 @@ def cmd_qc(args):
         print(_no_part(it), file=sys.stderr)
         return 2
     stl, mesh_md = _latest_mesh(session, "qc")
+    if stl is None and it.unmeasured:
+        print(f"Error: v{it.number}, the latest iteration, could not be measured", file=sys.stderr)
+        return 2
     unjudged = mesh_md is None
     if unjudged:
         mesh_md = {}
