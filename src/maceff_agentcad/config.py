@@ -244,13 +244,14 @@ class ProjectConfig:
             parts = proj["parts"]
             config.parts = [parts] if isinstance(parts, str) else list(parts)
         if "quantity" in proj:
-            config.quantity = proj["quantity"]
+            config.quantity = int(proj["quantity"])
 
         # Output section
         out = data.get("output", {})
         for k in ("base_dir", "sub_dir", "image_size", "viewer_embed_mb"):
             if k in out:
                 setattr(config.output, k, out[k])
+        config.output.image_size = int(config.output.image_size)
         # A relative base_dir is relative to the config file, not to the
         # process's working directory, so a project that keeps its output
         # beside itself (base_dir = "..", sub_dir = ".") works from anywhere.
