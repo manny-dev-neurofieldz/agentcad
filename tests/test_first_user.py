@@ -137,6 +137,23 @@ def test_an_iteration_that_renders_and_makes_no_mesh_is_not_finalized_either(wid
     assert rc == 2 and "is flat or empty" in err and "0 error(s)" not in out
 
 
+@pytest.mark.parametrize("why", ["stl export timed out", "No space left on device"])
+def test_a_part_nobody_could_measure_is_not_called_flat_and_gets_another_try(widget, capsys, monkeypatch, why):
+    from maceff_agentcad.engine import ExportResult, RenderResult
+    render, export = BreakableEngine.render, BreakableEngine.export
+    monkeypatch.setattr(BreakableEngine, "render", lambda self, *a, **k: RenderResult(images=render(self, *a, **k).images))
+    monkeypatch.setattr(BreakableEngine, "export", lambda self, src, out, fmt="stl", defines=None: ExportResult(
+        format=fmt, success=False, errors=[why]))
+    widget("volume = 10")
+    for argv, code in ((("session", "finalize", "widget"), 1), (("qc", "widget"), 2)):
+        rc, out, err = run(capsys, *argv)
+        assert rc == code and "could not be measured" in err and why in err and "flat" not in err, argv
+    assert not (widget.dir / "exports" / "widget.print.json").exists()
+    monkeypatch.setattr(BreakableEngine, "export", export)                    # there is time, or room, now
+    rc, out, err = run(capsys, "session", "finalize", "widget")
+    assert rc == 0 and (widget.dir / "exports" / "widget_v1.stl").is_file(), err
+
+
 def test_an_empty_part_whose_file_can_be_written_is_no_part_either(widget, capsys):
     """Cuts that took everything away: the engine writes an STL with nothing in it, and QC had no fault to find."""
     widget("volume = 0")
