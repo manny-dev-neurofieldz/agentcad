@@ -123,7 +123,10 @@ def _project_dir(project: str, cwd: Optional[str]) -> Optional[Path]:
     from maceff_agentcad.cli import _project_path
 
     with contextlib.redirect_stderr(io.StringIO()):                 # the command has said what it had to say
-        folder = _project_path(project, cwd or ".")
+        try:
+            folder = _project_path(project, cwd or ".")
+        except ValueError:                          # two parts of that name: the command was refused
+            return None
     return folder if (folder / "_work" / "session.json").is_file() else None
 
 

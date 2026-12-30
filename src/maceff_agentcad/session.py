@@ -169,6 +169,38 @@ class Iteration:
         )
 
 
+_IN_PROJECT = re.compile(r"(?P<root>.+)[\\/]_work[\\/].+")
+
+
+def _found_here(data: Dict[str, Any], project_dir: Path) -> None:
+    """Point an iteration's record at the files of the folder it is in. A record names its files by their whole path:
+    after a move they are gone, and in a copy they are the files of the project it was copied from. A file that is not
+    in this folder keeps the path it has."""
+    within = _IN_PROJECT.fullmatch(str(data.get("source_path") or ""))
+    if not within:
+        return
+    root = within["root"]
+
+    def here(path):
+        if not isinstance(path, str) or not path.startswith((root + "/", root + "\\")):
+            return path
+        own = Path(project_dir, *re.split(r"[\\/]", path[len(root) + 1:]))
+        return str(own) if own.exists() else path
+
+    data["source_path"], data["origin"] = here(data["source_path"]), here(data.get("origin"))
+    for table in ("image_paths", "modules"):
+        data[table] = {key: here(path) for key, path in (data.get(table) or {}).items()}
+
+
+def _names(name: Any, folder: Path) -> bool:
+    """Whether ``name`` is this very folder's: as it is written, or in other capitals where those are the same, or by a
+    link. A folder reached so keeps the name its record has; a copy or a renamed one has another."""
+    if not isinstance(name, str) or Path(name).name != name:
+        return False
+    beside = folder.with_name(name)
+    return folder.resolve().name == name or beside.exists() and beside.samefile(folder)
+
+
 _NO_MODULE = re.compile(r"ModuleNotFoundError: No module named '([^'.]+)")
 
 
@@ -874,6 +906,9 @@ class DesignSession:
             project_name: Project folder name (becomes session name).
             engine: Reconstructed engine (caller provides via get_engine()).
             config: Project config (defaults to fresh ProjectConfig()).
+
+        The folder says which project this is, not the name in the record: a copied or renamed folder keeps the
+        record of the project it was, and work in it must not land in that one.
         """
         config = config or ProjectConfig()
         project_dir = config.output.designs_dir / project_name
@@ -893,7 +928,7 @@ class DesignSession:
             )
 
         session = cls(
-            name=data["name"],
+            name=data["name"] if _names(data.get("name"), project_dir) else project_name,
             engine=engine,
             config=config,
             max_iterations=data.get("max_iterations", 10),
@@ -905,6 +940,7 @@ class DesignSession:
         for meta_k, meta_v in (data.get("project_metadata") or {}).items():
             session.project.metadata[meta_k] = meta_v        # the record, not this load, says when it began
         for it_data in data.get("iterations", []):
+            _found_here(it_data, project_dir)
             session.iterations.append(Iteration.from_dict(it_data))
         session.rejudge()          # judgments follow today's rules; the measurements are what was stored
         return session
