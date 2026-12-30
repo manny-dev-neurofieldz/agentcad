@@ -1009,6 +1009,16 @@ def _probe_section_mesh(args, source):
     return status or None
 
 
+def _no_loop(spec, coord, shape) -> str:
+    """Why a plane cuts no loop: a zero from the wrong place, or from a shape with no inside, says nothing of the part."""
+    if not shape.solids():
+        return ": the part has no solid, only surfaces, and a section is of a solid"
+    axis = "xyz".index(spec.strip()[0].lower())
+    box = shape.bounding_box()
+    lo, hi = tuple(box.min)[axis], tuple(box.max)[axis]
+    return "" if lo < coord < hi else f": the plane does not cut the part, which spans {'xyz'[axis]} {lo:.4g} to {hi:.4g}"
+
+
 def cmd_probe_section(args):
     """Section loops of a shape on named planes, as loops.json; --arcs reads the lines and arcs in them, --chain N one loop as a literal.
     An STL's loops (polylines of its tessellation) are read the same way."""
@@ -1037,7 +1047,8 @@ def cmd_probe_section(args):
             if recover:
                 L["arcs"] = curves.recover_loop(L, spec, **tols)
         total = loops[0]["total_on_plane"] if loops else 0
-        print(f"{spec} (at {coord:.4g}): {total} loop(s)" + (f", {len(loops)} kept" if len(loops) != total else ""), file=out)
+        print(f"{spec} (at {coord:.4g}): {total} loop(s)" + (f", {len(loops)} kept" if len(loops) != total else "")
+              + ("" if total else _no_loop(spec, coord, shape)), file=out)
         for i, L in enumerate(loops[: args.show]):
             print(_loop_line(i, L), file=out)
             if want_arcs:
@@ -2005,7 +2016,7 @@ def _register_render_export(sub, groups):
     p_render = sub.add_parser("render", help="Render CAD source to PNG images")
     p_render.add_argument("source_file", help="Path to CAD source file")
     p_render.add_argument("-o", "--output-dir", help="Output directory (default: ./output)")
-    p_render.add_argument("-v", "--views", nargs="+", choices=list(STANDARD_PRESETS.keys()),
+    p_render.add_argument("-v", "--views", nargs="+", action="extend", choices=list(STANDARD_PRESETS.keys()),
                           help="Camera presets to render (default: the standard multi-view set)")
     p_render.add_argument("-s", "--size", type=_pixels, default=1024, help="Image size in pixels, each way (default: 1024)")
     p_render.add_argument("-e", "--engine", default=None,
@@ -2072,7 +2083,7 @@ def _register_probe(sub, groups):
             ("inventory", cmd_probe_inventory, "bbox, volume, census, holes (through or blind, steps), cylinder axes, loops on planes", "STEP file or build123d program")):
         pp = sub_probe.add_parser(name, help=hlp)
         pp.add_argument("source", help=source_help)
-        pp.add_argument("--planes", nargs="*", default=None, help="x=|y=|z= followed by a number or mid")
+        pp.add_argument("--planes", nargs="*", action="extend", default=None, help="x=|y=|z= followed by a number or mid")
         pp.add_argument("--max-loops", type=int, default=None, help="Keep at most N loops per plane (printed when applied; default none)")
         pp.add_argument("--show", type=int, default=12, help="Lines to print per plane or face list (default 12)")
         pp.add_argument("-o", "--output", default=None, help="Write the JSON record here")
@@ -2201,7 +2212,7 @@ def _register_compare_fit(sub, groups):
     p_cmp = sub.add_parser("compare", help="COMPARE: loop counts per plane (a gate), sampled deviation, overlays")
     p_cmp.add_argument("original", help="The reference part: STEP file or build123d program")
     p_cmp.add_argument("candidate", help="The part compared with it: STEP file or build123d program")
-    p_cmp.add_argument("--planes", nargs="*", default=None,
+    p_cmp.add_argument("--planes", nargs="*", action="extend", default=None,
                        help="Section planes for the loop-count gate: x=|y=|z= followed by a number or mid "
                             "(default: none, so no gate)")
     p_cmp.add_argument("--window", action="append", metavar="NAME=x0,y0,x1,y1", help="Per-window distances on the section plane, and with -o a zoomed overlay image of the window (repeatable)")
@@ -2221,7 +2232,7 @@ def _register_compare_fit(sub, groups):
     p_fit.add_argument("--offset", default=None, metavar="X,Y,Z", help="Translation of B in mm (default 0,0,0)")
     p_fit.add_argument("--spin", type=float, default=None, help="Rotation of B in degrees about --spin-axis (default 0)")
     p_fit.add_argument("--spin-axis", default=None, choices=["x", "y", "z"], help="Axis of the --spin rotation (default z)")
-    p_fit.add_argument("--map", nargs="+", metavar="KEY=VALUE", default=None,
+    p_fit.add_argument("--map", nargs="+", action="extend", metavar="KEY=VALUE", default=None,
                        help="Pose B by axis=x|y|z spin=DEG offset=x,y,z: a turn about the axis, then the offset "
                             "(instead of --offset/--spin)")
     p_fit.add_argument("--mate", action="append", metavar="NAME", default=None,
@@ -2244,7 +2255,7 @@ def _register_compare_fit(sub, groups):
                             "(default 0.05; a negative value skips it)")
     p_fit.add_argument("--allow", type=float, default=0.0, help="Interference tolerated before the command fails (mm^3)")
     p_fit.add_argument("-o", "--output-dir", default=None, help="Renders and fit.json go here")
-    p_fit.add_argument("--record", metavar="PROJECT", nargs="*", default=None,
+    p_fit.add_argument("--record", metavar="PROJECT", nargs="*", action="extend", default=None,
                        help="Record the fit (time, both parts' parameters, verdict) in the print manifest of each "
                             "PROJECT; with no PROJECT, in both parts' own projects")
     p_fit.add_argument("--a-define", action="append", metavar="VAR=VAL", help="Override a parameter of part A (repeatable)")
@@ -2263,7 +2274,7 @@ def _register_viewers(sub, groups):
     groups["gallery"] = sub_gallery
     p_gb = sub_gallery.add_parser("build", help="Build the gallery page and copy the viewers under it")
     p_gb.add_argument("-o", "--output", default="site", help="Gallery folder (default: site)")
-    p_gb.add_argument("--projects", nargs="*", default=None, help="Project folder globs (default: every project under designs_dir)")
+    p_gb.add_argument("--projects", nargs="*", action="extend", default=None, help="Project folder globs (default: every project under designs_dir)")
     p_gb.add_argument("--designs-dir", default=None, help="Designs directory to scan when --projects is not given")
     p_gb.add_argument("--title", default="maceff_agentcad gallery", help="Page title (default: maceff_agentcad gallery)")
     p_gb.add_argument("--no-copy", action="store_true", help="Link the viewers in place instead of copying them")

@@ -141,6 +141,7 @@ Each interval has a `kind` (`material` or `void`), an `entry` and an `exit` (dis
 
 - A mesh differs from the exact part by its tessellation. A crossing on a curved wall can sit as far from the true surface as the tessellation's sagitta, and a line at a shallow angle to a surface moves the crossing by the sagitta divided by the sine of that angle. Compare mesh intervals with a tolerance of a few sagittas, not to the last digit, and expect a line that skims a curved wall to differ in kind.
 - A line that only touches a surface (a tangent to a bore) does not open a gap. A line that lies in a face of the part is on its boundary and counts as material, for an exact source and for a mesh alike.
+- A file that is cut short or damaged is refused by name, by every command that reads a part from a STEP file or an STL: the kernel answers such a STEP with an empty shape of volume 0, and the first half of an STL would pass for a whole mesh. A STEP that is whole and holds no shape, and the pointer git-lfs leaves in place of a file, are said to be that.
 - A mesh that is not closed, or whose triangles are not consistently wound, has no inside along a line that crosses the fault. That line's record carries a warning, and its intervals are read from the crossing parity; repair or re-export the mesh before trusting intervals there. A mesh wound inward is read correctly.
 
 ## 3 Inventory and the Census

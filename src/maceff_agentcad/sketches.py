@@ -193,7 +193,7 @@ def apply_part(record: Dict[str, Any], source: Path, tol: float) -> None:
     except ValueError as e:
         raise DumpError(str(e))
     if not shape.solids() and not shape.faces():
-        raise DumpError(f"{source}: no geometry could be read from it")
+        raise DumpError(f"{source}: it has no face to compare a sketch with")
 
     sections: Dict[str, Optional[List[Dict[str, Any]]]] = {}
     for sketch in record["sketches"]:

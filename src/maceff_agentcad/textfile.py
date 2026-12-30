@@ -1,10 +1,11 @@
-"""Reading the text files a person writes: sources, specs, placements, TOML."""
+"""Reading files somebody else wrote: the text a person writes (sources, specs, placements, TOML), and what to say of
+any file that is not what its name promises."""
 from pathlib import Path
 from typing import Any, Dict
 
 
 class FileError(ValueError):
-    """A file that was written by hand can't be read; the message names it and says what to do."""
+    """A file can't be read as what it should be; the message names it and says what to do."""
 
 
 def said(e: BaseException) -> str:
@@ -12,6 +13,16 @@ def said(e: BaseException) -> str:
     if isinstance(e, FileError):
         return str(e)
     return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
+class Damaged(FileError):
+    """A part file (STEP, STL) is cut short, damaged, or something else."""
+
+    def __init__(self, path, kind: str, why: str):
+        with open(path, "rb") as f:
+            pointer = f.read(40).startswith(b"version https://git-lfs")
+        super().__init__(f"{path}: this is the pointer git-lfs leaves in place of the file: run `git lfs pull`" if pointer else
+                         f"{path} can't be read as {kind}: {why}. If it was copied or downloaded, get it again")
 
 
 class NotUtf8(FileError):
