@@ -1362,7 +1362,10 @@ def cmd_gcode_check(args):
     if not is_3mf:
         from maceff_agentcad.findings import Finding
         from maceff_agentcad.gcode import bgcode
-        cut = bgcode.cut_short(bgcode.gcode_text(args.file))
+        try:
+            cut = bgcode.cut_short(bgcode.gcode_text(args.file))
+        except (OSError, ValueError):                       # the notes above say that it can't be read
+            cut = None
         if cut:
             pc.findings.insert(0, Finding("whole file", "error", cut, "a file that arrived whole", "", "the file itself",
                                           rule="whole_file", layer="the file itself",
