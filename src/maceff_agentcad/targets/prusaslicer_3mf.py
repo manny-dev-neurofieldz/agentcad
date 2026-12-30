@@ -127,6 +127,16 @@ def write_project(path: Path, job: Job, instances: Sequence[Dict[str, Any]], mes
     return path
 
 
+def is_plain(path: Path) -> bool:
+    """Whether the file is a sound 3MF that no PrusaSlicer project was written into: a model and none of its settings."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return any(n.lower().endswith(".model") for n in names) and not any("slic3r" in n.lower() for n in names)
+
+
 def read_model_config(path: Path) -> Dict[str, Dict[str, Any]]:
     """The objects of a project's ``Slic3r_PE_model.config`` by object id: ``name``, ``instances`` (the count
     it states), ``settings`` (the object's own keys) and ``volumes`` (first and last triangle, name, type).

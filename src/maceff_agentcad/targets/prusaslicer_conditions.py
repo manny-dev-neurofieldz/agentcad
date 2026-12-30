@@ -14,6 +14,8 @@ judge: Unreadable, never a guess.
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
+from maceff_agentcad.targets import TargetError
+
 _TOKEN = re.compile(r"""\s*(?:
     (?P<regex>(?<=~)\s*/(?:\\.|[^/\\])*/)
   | (?P<text>"(?:\\.|[^"\\])*")
@@ -193,6 +195,38 @@ def _unquoted(text: str) -> str:
     if len(text) > 1 and text[0] == text[-1] == '"' and '"' not in re.sub(r"\\.", "", text[1:-1]):
         return re.sub(r"\\(.)", r"\1", text[1:-1])
     return text
+
+
+def check_names(bundle, defaults: Dict[str, str], names: Dict[str, str]) -> None:
+    """TargetError for the first of three names the bundle has no preset for, with the presets that may be meant: for a
+    print or a filament, those the slicer offers with the presets named before it."""
+    settings, before = dict(defaults), []
+    for kind in ("printer", "print", "filament"):
+        have = bundle.names(kind)
+        if (kind, names[kind]) in bundle.sections:            # a template (*PLA*) too: it is not offered, but it builds
+            settings.update(bundle.resolve(kind, names[kind])[0])
+            before.append(kind)
+            continue
+        offered = [n for n in have if all(_offered(bundle, kind, n, other, names[other], settings) for other in before)]
+        near = [n for n in offered if all(w in n.lower() for w in names[kind].lower().split())]
+        with_it = f" for {names['printer']!r}" if before else ""
+        said = f"{bundle.path.name} has no {kind} preset {names[kind]!r}"
+        if near:
+            said += f"; presets{with_it} with that text: {_some(near)}"
+        elif offered:
+            said += f"; {len(offered)} preset(s){with_it}, none with that text: {_some(offered)}"
+        raise TargetError(said)
+
+
+def _offered(bundle, kind: str, name: str, other: str, other_name: str, settings: Mapping[str, str]) -> bool:
+    try:
+        return fits(bundle, kind, name, other, other_name, settings)
+    except Unreadable:
+        return True                                   # not judged: better named than hidden
+
+
+def _some(names: List[str], most: int = 12) -> str:
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 def mismatches(bundle, defaults: Dict[str, str], names: Dict[str, str]) -> List[Dict[str, Any]]:

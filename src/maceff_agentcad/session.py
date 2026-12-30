@@ -113,6 +113,18 @@ class Iteration:
             "judgments": {"findings": [f.to_dict() for f in self.report.findings]} if self.report else None,
         }
 
+    @property
+    def failed(self) -> Optional[str]:
+        """What the engine said when this iteration failed, or None for one that rendered."""
+        if self.metadata.get("failed") or self.metadata.get("render_error"):
+            return self.metadata.get("failed") or self.metadata["render_error"]
+        return None if self.image_paths else self.metadata.get("measure_error")      # a record from before "failed"
+
+    @property
+    def unbuilt(self) -> Optional[str]:
+        """``failed``, for an iteration that left no geometry either (a render can fail on a part that was measured)."""
+        return None if "volume" in self.metadata else self.failed
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Iteration":
         src = Path(data["source_path"]) if data.get("source_path") else None
@@ -345,6 +357,8 @@ class DesignSession:
         if not render_result.success and "measure_error" not in metadata:
             # measured, then refused by the render: without this the record reads as a sound iteration
             metadata["render_error"] = "; ".join(render_result.errors) or "the render failed"
+        if not render_result.success:
+            metadata["failed"] = "; ".join(render_result.errors) or "the render failed"
 
         if "face_changes" in metadata:
             metadata["face_changes"]["since"] = previous.number
@@ -535,7 +549,10 @@ class DesignSession:
 
         Idempotent: a second call rebuilds the variant list from the
         iterations rather than duplicating it, and exports only iterations
-        that have no export yet unless ``export_all``. ``findings_shown`` says
+        that have no export yet unless ``export_all``. When the latest iteration
+        did not build there is no part to finalize: the viewer is written with a
+        banner, the manifest is not, and the session stays open (``unbuilt`` says
+        why). ``findings_shown`` says
         that the caller prints the QC findings, so an export's warning that is
         one of them is not printed here too. Returns the path to the generated
         index.html.
@@ -545,8 +562,11 @@ class DesignSession:
         self.exports_made_again = 0       # iterations whose export existed and was made again (export_all)
         self.exports_rewritten = 0        # ... and made again for want of a record of the frame it was written in
         self.exports_unwritten = 0        # exports that could not be written (the old file, if any, stays)
+        self.not_built: List[int] = []    # earlier iterations that did not build: nothing to export, not tried again
+        self.unbuilt: Optional[str] = None
         if not self.iterations:
-            raise RuntimeError("No iterations to finalize")
+            raise RuntimeError(f"{self.name} has no iteration to finalize: `maceff_agentcad session iterate "
+                               f"{self.name} SOURCE` first")
 
         self._finalized = True
         self.project.variants.clear()
@@ -605,6 +625,10 @@ class DesignSession:
                 variant.stl_path = existing
                 self._attach_part_meshes(variant, it)
                 continue
+            if it.unbuilt and it is not self.iterations[-1] and not export_all:
+                self.not_built.insert(0, it.number)
+                self._set_aside(existing, src_mtime)
+                continue
             stl_result = self.engine.export(
                 it.source_path, stl_path, fmt="stl", defines=it.defines or self.defines or None,
             )
@@ -623,10 +647,11 @@ class DesignSession:
                 )
                 self._attach_part_meshes(variant, it)
             else:
+                self._set_aside(existing, src_mtime)
+                if it.unbuilt and it is self.iterations[-1]:
+                    self.unbuilt = "; ".join(stl_result.errors) or it.unbuilt
+                    continue                            # said once, by the banner
                 self.exports_unwritten += 1
-                if existing.exists() and existing.stat().st_mtime < src_mtime:
-                    # another program's mesh (an earlier session's): it must not pass for this iteration's
-                    existing.replace(existing.with_name(existing.name + ".old"))
                 for err in stl_result.errors:
                     print(f"maceff_agentcad warning: v{it.number} STL export failed (viewer without mesh): {err}",
                           file=sys.stderr)
@@ -637,6 +662,10 @@ class DesignSession:
         self.project.banner = None
         for key in ("held_by_qc", "qc_banner"):           # a finalize the gate does not hold clears an earlier hold
             self.project.metadata.pop(key, None)
+        if self.unbuilt:
+            self.project.banner = (f"Not finalized: v{self.iterations[-1].number}, the latest iteration, did not build "
+                                   f"({self.unbuilt}), so no print manifest was written.")
+            return self._held_viewer()
         qs = qcmod.settings(self.config)
         if qs is not None:
             qs = qcmod.settings_with_assembly(self.config)
@@ -673,12 +702,8 @@ class DesignSession:
             if not any(sentence in line for sentence in said):
                 print(line, file=sys.stderr)
         if self.qc_failed:
-            # held, not finalized: the viewer shows why; iterate on without reopening
-            self._finalized = False
             self.project.metadata["held_by_qc"] = datetime.now().isoformat()
-            self.project.metadata["qc_banner"] = self.project.banner      # kept, so a viewer rebuilt from disk shows it
-            self.project.metadata["iterations"] = self.iteration_count
-            return self.project.generate_viewer()
+            return self._held_viewer()
 
         # Generate print manifest for final iteration
         from maceff_agentcad.manifest import PrintManifest
@@ -727,6 +752,19 @@ class DesignSession:
         # Generate HTML viewer
         return self.project.generate_viewer()
 
+    def _held_viewer(self) -> Path:
+        """Held, not finalized: the viewer shows why; iterate on without reopening."""
+        self._finalized = False
+        self.project.metadata["qc_banner"] = self.project.banner          # kept, so a viewer rebuilt from disk shows it
+        self.project.metadata["iterations"] = self.iteration_count
+        return self.project.generate_viewer()
+
+    @staticmethod
+    def _set_aside(existing: Path, src_mtime: float) -> None:
+        """Another program's mesh (an earlier session's) under this iteration's name must not pass for its own."""
+        if existing.exists() and existing.stat().st_mtime < src_mtime:
+            existing.replace(existing.with_name(existing.name + ".old"))
+
     def _attach_part_meshes(self, variant, it: Iteration) -> None:
         """On the latest variant, replace the assembly's own mesh with the parts' meshes."""
         if not self.part_meshes or it is not self.iterations[-1]:
@@ -741,9 +779,11 @@ class DesignSession:
         lines.append(f"  Engine: {self.engine.name}")
         lines.append(f"  Iterations: {self.iteration_count}/{self.max_iterations}")
         for it in self.iterations:
-            status = "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
+            status = "FAILED" if it.failed else "OK" if (it.render_result and it.render_result.success) or it.image_paths else "?"
             notes_count = len(it.notes)
             lines.append(f"  v{it.number}: [{status}] {notes_count} note(s)")
+            if it.failed:
+                lines.append(f"    {it.failed.splitlines()[0]}")
             if it.defines:
                 lines.append("    -D " + " -D ".join(f"{k}={v}" for k, v in sorted(it.defines.items())))
             for note in it.notes:

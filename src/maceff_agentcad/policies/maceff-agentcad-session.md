@@ -150,13 +150,15 @@ A render cannot show connectivity (a tangent touch and a small gap look the same
 
 `maceff_agentcad session finalize PROJECT` writes the session's results: an export per iteration (an existing export newer than its source is reused, unless a grid engine's session holds no record of the frame that export was written in, when it is written again and finalize says how many were and how many could not be; a mesh whose export is unknown and cannot be made again is reported as not judged, and with `[qc] gate = true` holds the session like an error (`qc` exits 1); the warnings an export makes are printed; `--export-all` re-exports every one and says how many existing exports it made again, or that it was ignored when none existed), the print manifest `exports/NAME.print.json`, and the HTML viewer `index.html`. `--all` also finalizes every declared part subproject, and says so when the project declares none.
 
+There is no part to finalize when the latest iteration did not build. Finalize says so, writes the viewer with a banner, writes no manifest, leaves the session open and exits 1. Iterate again and finalize then; to go back to the last iteration that built, run the command it prints, which iterates that one's source with its `-D`. An earlier iteration that did not build stays in the record and the viewer without a mesh; it is built again only with `--export-all`.
+
 The print manifest carries what a print job needs: the parts, the print settings, any `[slice]` intent declared in the project, recorded fit results, and the sliced files found among the exports.
 
 Finalize also fits every mate the project declares between two parts it can name, and records each fit in both parts' manifests and the project's; a mate that cannot be fitted is reported and does not stop the finalize (`maceff-agentcad-fit`, section 6).
 
 ## 5 Session Status
 
-`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status with the `-D` it was built with and its notes, the tags with the iteration each one froze, and where the session was finalized if it was. The viewer's Parameters tab shows the same `-D`: the Source tab holds only the defaults they replaced.
+`maceff_agentcad session status PROJECT` prints the session's state: the engine, the iteration count against the maximum, each iteration's status (`OK`, or `FAILED` with what the engine said) with the `-D` it was built with and its notes, the tags with the iteration each one froze, and where the session was finalized if it was. The viewer's Parameters tab shows the same `-D`: the Source tab holds only the defaults they replaced.
 
 ## 6 Recipes
 

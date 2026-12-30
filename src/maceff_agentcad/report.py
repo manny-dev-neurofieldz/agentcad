@@ -245,9 +245,12 @@ def feature_effect(prev: Optional[Dict[str, Any]], cur: Dict[str, Any], *,
     expect = expected_solids if expected_solids is not None else cur.get("expected_solids")
     if solids is not None and expect is not None and int(solids) != int(expect):
         rep.warn("solid_count", "solids", solids, str(expect),
-                 f"solids {solids} != expected {expect}: the part is in pieces (or joined to another)",
-                 why="a part that renders whole can be several bodies", layer=layer_of.get("expected_solids", "default"),
-                 fix="join the bodies (or separate them), or set expected_solids for a multi-body part")
+                 f"solids {solids} != expected {expect}: " + ("the part is in pieces (or joined to another)" if solids else
+                 "nothing solid is there, only a face, a line or an open surface"),
+                 why="a part that renders whole can be several bodies" if solids else "a face renders like a thin part",
+                 layer=layer_of.get("expected_solids", "default"),
+                 fix="join the bodies (or separate them), or set expected_solids for a multi-body part" if solids else
+                 "return a solid: extrude the sketch, or close the surface")
     holes, holes_expected = counts.get("through_holes"), expected_through_holes
     if holes_expected is not None and solids is not None and holes != holes_expected:
         rep.warn("through_hole_count", "through_holes", holes, str(holes_expected),

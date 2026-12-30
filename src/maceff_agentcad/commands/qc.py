@@ -81,6 +81,9 @@ def cmd_qc(args):
         return 2
     it = session.iterations[-1]
     stl, mesh_md = _latest_mesh(session, "qc")
+    if stl is None and it.unbuilt:
+        print(f"Error: v{it.number}, the latest iteration, did not build, so there is nothing to judge: iterate again", file=sys.stderr)
+        return 2
     unjudged = mesh_md is None
     if unjudged:
         mesh_md = {}
