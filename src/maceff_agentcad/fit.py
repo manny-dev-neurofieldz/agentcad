@@ -267,7 +267,8 @@ def _shared(a, b):
             return 0.0, None
         if not all(s.is_valid for s in (common if isinstance(common, list) else [common])):
             return None, None
-        return float(common.volume), common
+        from maceff_agentcad.extent import volume_of
+        return volume_of(common), common
     except Exception as e:  # a failed boolean is reported, never read as zero
         print(f"maceff_agentcad fit: intersection failed ({e}); interference unknown", file=sys.stderr)
         return float("nan"), None
@@ -1084,7 +1085,8 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
     tol = max(diag / 1500.0, 1e-4)
     try:
         common = a & b
-        overlap = common if common is not None and float(common.volume) > 1e-9 else None
+        from maceff_agentcad.extent import volume_of
+        overlap = common if common is not None and volume_of(common) > 1e-9 else None
     except Exception:
         overlap = None
     renders: Dict[str, str] = {}

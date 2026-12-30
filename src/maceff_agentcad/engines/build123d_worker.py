@@ -90,8 +90,29 @@ def _unwrap(b3d, obj):
 HARVEST_NAMES = ("part", "result", "model")
 
 
+def _inside_out(shape) -> None:
+    """Refuse a body with less than no volume. The kernel makes one when a cut goes wrong, calls it valid, and it draws
+    like a part: a block with a hole and a ball cut out of it came back whole, with the volume -14372.8."""
+    from maceff_agentcad.textfile import FileError
+
+    solids = shape.solids()
+    for n, solid in enumerate(solids, 1):
+        if solid.volume < -1e-9:
+            which = f"body {n} of the part" if len(solids) > 1 else "the part"
+            raise FileError(f"{which} has a volume of {solid.volume:.6g} mm^3: it is inside out. A cut or a join went wrong in "
+                            "the kernel, and features may be missing; make the cuts in another order, or move a face that "
+                            "only touches another by a little")
+
+
 def _harvest(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
-    """The shape a source produced: build(**params) first, else a named module-level object."""
+    """The shape a source produced: build(**params) first, else a named module-level object. One that is inside out is
+    refused."""
+    shape = _found(b3d, namespace, defines, warnings)
+    _inside_out(shape)
+    return shape
+
+
+def _found(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
     from maceff_agentcad.params import coerce_defines
 
     build = namespace.get("build")
@@ -142,7 +163,8 @@ def _rank(shape):
     """Bigger, more solid things win when no product name is given."""
     try:
         if shape.solids():
-            return (3, float(shape.volume))
+            from maceff_agentcad.extent import volume_of
+            return (3, volume_of(shape))
         if shape.faces():
             return (2, float(shape.area))
         if shape.edges():
@@ -239,9 +261,10 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
         m["bbox_min"], m["bbox_size"], _ = part_box(shape)
     except Exception as e:  # kernel call on user geometry: anything can come back
         m["bbox_error"] = _last_line(e)
+    from maceff_agentcad.extent import volume_of
     for name in ("volume", "area"):
         try:
-            m[name] = float(getattr(shape, name))
+            m[name] = volume_of(shape) if name == "volume" else float(getattr(shape, name))
         except Exception as e:
             m[f"{name}_error"] = _last_line(e)
     try:

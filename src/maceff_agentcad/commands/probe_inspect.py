@@ -15,7 +15,10 @@ def cmd_probe_rays(args):
     """Intervals of material and void along lines and fans through a solid."""
     from maceff_agentcad import probe, rays
     from maceff_agentcad.cli import _parse_defines
+    from maceff_agentcad.params import BadValue
 
+    if args.length is not None and args.length <= 0:
+        raise BadValue(f"--length {args.length:g}: a length is above 0 mm")
     lines = []
     try:
         for n, spec in enumerate(args.line or [], 1):

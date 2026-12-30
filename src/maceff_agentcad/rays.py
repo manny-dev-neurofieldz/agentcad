@@ -83,6 +83,10 @@ def parse_line(spec: str, label: Optional[str] = None) -> Dict[str, Any]:
     return {"label": label, "origin": origin, "direction": direction, "length": length, "fan": None}
 
 
+#: More lines than this in one fan is a slip in its step: a tenth of a degree all round is 3,600.
+MOST_LINES = 36_000
+
+
 def fan_basis(axis: Sequence[float]) -> Tuple[List[float], List[float]]:
     """(e1, e2): the direction of 0 degrees and of 90 degrees for a fan about ``axis``.
 
@@ -118,6 +122,8 @@ def parse_fan(spec: str, label: Optional[str] = None) -> List[Dict[str, Any]]:
         raise ValueError(f"fan spec {spec!r}: the step must be above 0 and at most 360 degrees")
     if stop < start:
         raise ValueError(f"fan spec {spec!r}: 'to' is below 'from'")
+    if (stop - start) / step > MOST_LINES:
+        raise ValueError(f"fan spec {spec!r}: that is {(stop - start) / step:,.0f} lines; a fan has at most {MOST_LINES:,}")
     angles = [start + k * step for k in range(int(math.floor((stop - start) / step + 1e-9)) + 1)]
     if stop - start >= 360.0 - 1e-9:
         angles = [a for a in angles if a < start + 360.0 - 1e-9]

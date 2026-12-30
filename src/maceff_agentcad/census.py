@@ -258,7 +258,8 @@ def _failed(said: Optional[List[str]], what: str, e: Exception, value):
 
 def _volume(shape, said: Optional[List[str]] = None, what: str = "") -> float:
     try:
-        return float(shape.volume)
+        from maceff_agentcad.extent import volume_of
+        return volume_of(shape)
     except Exception as e:
         return _failed(said, what, e, 0.0)
 

@@ -1,4 +1,4 @@
-"""How far a build123d part reaches.
+"""How far a build123d part reaches, and how much it holds.
 
 The kernel's own bounding box is exact on planes, cylinders and cones, but not always on a free-form face, a
 ball or a torus that was cut: it can then hold a piece that was cut away (a spring ground flat, 36.0 mm long, was
@@ -48,6 +48,13 @@ def _beside(shape, low: List[float], high: List[float]) -> Tuple[List[float], Li
         if (lo, hi) == (low, high) or (turn == TURNS[1] and not any(SLACK * diag < g <= 9 * SLACK * diag for g in gaps)):
             break
     return lo, hi
+
+
+def volume_of(shape) -> float:
+    """The volume of all bodies of a shape. build123d's own counts the bodies of the outermost group alone, so that an
+    assembly made of sub-assemblies has none."""
+    solids = shape.solids()
+    return sum(float(s.volume) for s in solids) if solids else float(shape.volume)
 
 
 def part_box(shape) -> Tuple[List[float], List[float], bool]:
