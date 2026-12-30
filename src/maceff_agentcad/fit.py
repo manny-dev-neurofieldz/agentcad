@@ -1364,9 +1364,11 @@ def forget_fits(project_dir: Path, declared: Set[str], folders: Sequence[Path]) 
     gone: Dict[str, int] = {}
     root = Path(project_dir).resolve()
     known = set(declared)
-    for folder in folders:
+    # an assembly above, or one between this project and a part, may declare the mate of the same two parts
+    near = {place for folder in [root, *(Path(f).resolve() for f in folders)] for place in [folder, *list(folder.parents)[:4]]}
+    for place in near:
         try:
-            known |= set(mates.load_all(Path(folder)))
+            known |= set(mates.load_all(place))
         except mates.MateError:
             return {}                               # what it declares can't be told: nothing is dropped
     for folder in [project_dir, *folders]:

@@ -116,10 +116,12 @@ def collect(folders: List[Path]) -> List[Card]:
         version = lambda p: int((re.search(r"_v(\d+)_iso\.png$", p.name) or [0, 0])[1])      # noqa: E731
         thumbs = sorted(renders.glob("*_iso.png"), key=version)
         live = of_this_session(folder)
-        thumbs = [p for p in thumbs if not live or version(p) in live] or thumbs
         record = _read_session(folder)
         iterations = record.get("iterations") or []
         last = iterations[-1] if iterations else {}
+        if live:                                    # none of an earlier session, and none for an iteration that made none
+            bare = {int(it["number"]) for it in iterations if not it.get("image_paths", True)}
+            thumbs = [p for p in thumbs if version(p) in live - bare]
         md = last.get("metadata") or {}
         headline = {}
         if "volume" in md:

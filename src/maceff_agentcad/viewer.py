@@ -390,7 +390,7 @@ def regenerate_from_project_dir(
             variant.source_code = src_path.read_text(encoding="utf-8", errors="replace")
 
         # Renders
-        if n in render_versions:
+        if n in render_versions and record.get("image_paths", True):      # none: it made no picture, so these are another's
             for view, path in render_versions[n]["files"].items():
                 view_key = view or "default"
                 variant.renders[view_key] = path

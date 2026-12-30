@@ -5,9 +5,15 @@ import sys
 
 import pytest
 
+from maceff_agentcad.targets import slicer_run
 from maceff_agentcad.targets.slicer_run import run_slicer
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="a program dies of a signal")
+
+
+@pytest.fixture(autouse=True)
+def as_installed(monkeypatch):
+    monkeypatch.setattr(slicer_run, "FIRST_RUN", [])            # the suite's own slices have one thread (conftest.py)
 
 
 def slicer(tmp_path, body):

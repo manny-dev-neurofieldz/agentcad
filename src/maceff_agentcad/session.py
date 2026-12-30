@@ -547,7 +547,8 @@ class DesignSession:
         ``session start -f`` used to overwrite session.json and restart
         numbering at v1, clobbering the earlier v1 files. Now the record and
         every ``_work/v*`` folder and ``_work/<name>_v*`` file move to
-        ``_work/archive_<timestamp>/`` with a NOTE naming the reason. Returns
+        ``_work/archive_<timestamp>/`` with a NOTE naming the reason, and so do
+        its pictures and exports: v1 of the new session is another part. Returns
         the archive folder, or None when there was nothing to archive.
         """
         config = config or ProjectConfig()
@@ -568,6 +569,11 @@ class DesignSession:
                 continue
             if (item.is_dir() and item.name.startswith("v")) or item.name.startswith(f"{project_name}_v"):
                 shutil.move(str(item), str(archive / item.name))
+        for kind in ("renders", "exports"):
+            for item in sorted((work.parent / kind).glob(f"{project_name}_v*")):
+                if item.is_file() and re.match(r"_v\d+(?=[._])", item.name[len(project_name):]):
+                    (archive / kind).mkdir(exist_ok=True)
+                    shutil.move(str(item), str(archive / kind / item.name))
         (archive / "NOTE.txt").write_text(
             f"Archived {datetime.now().isoformat()} before a new session start.\n"
             f"Reason: {reason or 'session start --force'}\n", encoding="utf-8"

@@ -13,6 +13,8 @@ from typing import List
 #: The signals a program dies of by its own fault, unlike one that somebody stopped.
 CRASHES = {-getattr(signal, name) for name in ("SIGTRAP", "SIGSEGV", "SIGBUS", "SIGABRT", "SIGILL", "SIGFPE") if hasattr(signal, name)}
 ONE_THREAD = ["--threads", "1"]
+#: What the first run is given besides its options: nothing, so the slicer takes as many threads as it likes.
+FIRST_RUN: List[str] = []
 
 
 def run_slicer(program: str, options: List[str], timeout: float) -> subprocess.CompletedProcess:
@@ -20,7 +22,7 @@ def run_slicer(program: str, options: List[str], timeout: float) -> subprocess.C
     def once(more: List[str]) -> subprocess.CompletedProcess:
         return subprocess.run([program, *more, *options], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
 
-    run = once([])
+    run = once(FIRST_RUN)
     if run.returncode in CRASHES:
         print(f"maceff_agentcad: PrusaSlicer crashed ({signal.Signals(-run.returncode).name}); running it once more, with one "
               f"thread", file=sys.stderr)

@@ -38,6 +38,13 @@ def test_the_viewer_and_the_gallery_show_the_session_at_hand_after_a_new_start(k
     rc, out, _ = made(capsys, tmp_path / "p.py", 11, 12, 13)
     assert rc == 0 and "k_v3.stl" in out
     assert made(capsys, tmp_path / "p.py", 20, start=("--force",))[0] == 0
+    # the earlier session keeps its pictures and exports, which the new v1 would have replaced
+    (archive,) = (k / "_work").glob("archive_*")
+    assert {p.name for p in archive.glob("exports/*.stl")} == {"k_v1.stl", "k_v2.stl", "k_v3.stl"}
+    assert (archive / "renders" / "k_v3_iso.png").is_file() and not (k / "exports" / "k_v3.stl").exists()
+    # where files of one before it are there all the same, they are not shown
+    for name in ("renders/k_v3_iso.png", "exports/k_v2.stl"):
+        (k / name).write_bytes((archive / name).read_bytes())
     rc, _, err = run_cli(capsys, "viewer", "k")
     page = (k / "index.html").read_text()
     assert rc == 0 and "v2, v3 left out" in err and "v1 (latest)" in page and "v3 (latest)" not in page
@@ -51,6 +58,17 @@ def test_the_viewer_and_the_gallery_show_the_session_at_hand_after_a_new_start(k
     assert run_cli(capsys, "session", "reopen", "k")[0] == 0
     rc, _, err = run_cli(capsys, "session", "finalize", "k")
     assert rc == 0 and "is not there any more" in err, err
+
+
+def test_an_iteration_that_failed_is_not_shown_with_an_earlier_ones_picture(k, tmp_path, capsys):
+    assert made(capsys, tmp_path / "p.py", 11)[0] == 0
+    assert run_cli(capsys, "session", "start", "k", "--force", "--no-archive")[0] == 0
+    (tmp_path / "p.py").write_text("part = (")
+    run_cli(capsys, "session", "iterate", "k", tmp_path / "p.py")
+    assert (k / "renders" / "k_v1_iso.png").is_file()
+    assert run_cli(capsys, "viewer", "k")[0] == 0 and "k_v1_iso.png" not in (k / "index.html").read_text()
+    assert run_cli(capsys, "gallery", "build", "-o", tmp_path / "site")[0] == 0
+    assert "k_v1_iso.png" not in (tmp_path / "site" / "index.html").read_text()
 
 
 @pytest.mark.parametrize("text", ["", '{"name": "k", "iter', "[]", '{"iterations": 3}'])
@@ -98,6 +116,10 @@ def test_the_fit_of_a_mate_nobody_declares_any_more_is_dropped_and_no_other(tmp_
     for folder in (asm, peg):
         PrintManifest(part_name=folder.name, project_name=folder.name, stl_filename="x.stl", fit=fits).save(
             folder / "exports" / f"{folder.name}.print.json")
+    # an assembly above that has the same two parts keeps its mate
+    (tmp_path / "maceff-agentcad.toml").write_text("[mates.hol]\nnominal_mm = 0.2\n")
+    assert forget_fits(asm, {"hole"}, [peg]) == {}
+    (tmp_path / "maceff-agentcad.toml").unlink()
     assert forget_fits(asm, {"hole"}, [peg]) == {"hol": 2}
     for folder in (asm, peg):
         assert PrintManifest.load(folder / "exports" / f"{folder.name}.print.json").fit == fits[1:]

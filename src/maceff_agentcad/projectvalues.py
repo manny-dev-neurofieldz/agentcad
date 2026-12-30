@@ -31,6 +31,8 @@ def _is_texts(v: Any) -> bool:
 TEXT: Rule = ("text in quotes", lambda v: isinstance(v, str))
 TEXTS: Rule = ("a list of texts", _is_texts)
 YES_NO: Rule = ("true or false, without quotes", lambda v: isinstance(v, bool))
+COLOR: Rule = ("a colour's name in quotes, or three or four numbers from 0 to 1",
+               lambda v: isinstance(v, str) or isinstance(v, list) and len(v) in (3, 4) and all(_is_number(c) and 0 <= c <= 1 for c in v))
 COUNT: Rule = ("a whole number of at least 1", _is_count)
 WHOLE: Rule = ("a whole number of at least 0", lambda v: _is_number(v) and v >= 0 and v == int(v))
 OVER_0: Rule = ("a number over 0", lambda v: _is_number(v) and v > 0)
@@ -45,12 +47,12 @@ RULES: Dict[str, Dict[str, Rule]] = {
     "print": {"material": TEXT, "layer_height": OVER_0, "infill_percent": PERCENT, "supports": YES_NO, "walls": WHOLE,
               "abrasive": YES_NO, "target": TEXT, "printer_profile": TEXT, "filament_profile": TEXT, "print_orientation": TEXT},
 }
-_ANY_ENGINE = {"expected_solids": WHOLE, "expected_through_holes": WHOLE, "short_edge_mm": FROM_0, "color": TEXT, "background": TEXT,
+_ANY_ENGINE = {"expected_solids": WHOLE, "expected_through_holes": WHOLE, "short_edge_mm": FROM_0, "color": COLOR, "background": COLOR,
                "timeout": OVER_0, "export_timeout": OVER_0}
 #: The settings of the engines that come with the package; another engine judges its own.
 ENGINE_RULES: Dict[str, Dict[str, Rule]] = {
     "openscad": {**_ANY_ENGINE, "fa": OVER_0, "fs": OVER_0, "backend": TEXT, "colorscheme": TEXT, "library_path": TEXT, "binary": TEXT},
-    "build123d": {**_ANY_ENGINE, "tolerance": OVER_0, "angular_tolerance": OVER_0, "edge_color": TEXT,
+    "build123d": {**_ANY_ENGINE, "tolerance": OVER_0, "angular_tolerance": OVER_0, "edge_color": COLOR,
                   "shading": ('"smooth" or "flat"', lambda v: isinstance(v, str) and v.lower() in ("smooth", "flat"))},
     "voxelcad": {**_ANY_ENGINE, "grid": COUNT, "voxel_size": OVER_0, "warn_voxels": WHOLE, "surface_method": TEXT,
                  "lowpass_cutoff": OVER_0, "lowpass_order": COUNT, "mc_stride": COUNT, "only_largest_component": YES_NO,

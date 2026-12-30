@@ -386,7 +386,7 @@ def test_a_base_built_here_survives_a_real_slice_and_audits_clean(tmp_path, caps
     stl = tmp_path / "cube.stl"
     stl.write_text(presets.cube_stl(20))                           # a 20 mm cube: enough to slice
     gcode = tmp_path / "bar.gcode"
-    subprocess.run([program, "--load", str(out), "--export-gcode", "-o", str(gcode), str(stl)],
+    subprocess.run([program, "--threads", "1", "--load", str(out), "--export-gcode", "-o", str(gcode), str(stl)],
                    check=True, capture_output=True, timeout=300)
     for sliced in (out, gcode):
         rc, stdout, _ = run_cli(capsys, "base-audit", sliced, *flags)
