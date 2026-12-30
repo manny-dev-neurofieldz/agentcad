@@ -98,10 +98,20 @@ def loose_faces(shape) -> int:
     return sum(f not in inside for f in shape.faces())
 
 
+#: What a STEP file holds beside its lines of data: a text or a comment may have a # or a = in it.
+_STEP_TEXT = re.compile(rb"'[^']*'|/\*.*?\*/", re.DOTALL)
+
+
 def _import_step(b3d, source: Path):
-    """The shape of a STEP file. The kernel answers a file it cannot read with an empty shape, of volume 0 and valid."""
+    """The shape of a STEP file. The kernel answers a file it cannot read with an empty shape, of volume 0 and valid; one
+    with lines missing in the middle, with the bodies that are left, a volume without sense, or a crash."""
     if not source.is_file():
         raise FileError(f"{source}: no such file")
+    data = _STEP_TEXT.sub(b"", source.read_bytes())
+    defined = set(re.findall(rb"#(\d+)\s*=", data))
+    gone = set(re.findall(rb"#(\d+)", data)) - defined
+    if gone and defined:
+        raise Damaged(source, "STEP", f"it refers to {len(gone)} line(s) that are not in it, #{min(map(int, gone))} for one")
     shape = b3d.import_step(str(source))
     if getattr(shape, "_wrapped", None) is None or not shape.vertices():
         if b"END-ISO-10303-21" in source.read_bytes()[-200:]:

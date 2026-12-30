@@ -34,7 +34,7 @@ def read_stl(path: Path) -> Tuple["Any", "Any"]:
                     pts.append([float(x), float(y), float(z)])
                 except ValueError:
                     raise Damaged(path, "an STL", f"line {n} is not a vertex with three numbers") from None
-        if len(pts) % 3 or b"endsolid" not in data[-4096:]:
+        if len(pts) % 3 or not data.rstrip().rsplit(b"\n", 1)[-1].lstrip().startswith(b"endsolid"):    # of the last solid
             raise Damaged(path, "an STL", f"it stops after {len(pts) // 3} triangles, without its last line")
         V = np.array(pts, dtype=np.float64).reshape(-1, 3)
     else:
