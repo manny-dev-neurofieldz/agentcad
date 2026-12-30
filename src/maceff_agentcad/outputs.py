@@ -52,7 +52,7 @@ def refuse(args) -> None:
         if not at.is_dir():
             raise BadValue(f"{option} {value}: {at} is a file, not a folder")
         # a folder that takes no new file may hold those of an earlier run, which are written over in place
-        again = at == path and any(os.access(file, os.W_OK) for file in at.glob("*") if file.is_file())
+        again = at == path and os.access(at, os.X_OK) and any(os.access(file, os.W_OK) for file in at.glob("*") if file.is_file())
         if not again and not os.access(at, os.W_OK | os.X_OK):
             raise BadValue(f"{option} {value}: {at} can't be written to")
 
