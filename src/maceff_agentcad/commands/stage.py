@@ -365,6 +365,11 @@ def _cmd_stage(args):
                            f"again and finalize first")
         if stl is None or not stl.is_file():
             return _refuse(f"{session.name} has no export of its latest iteration: finalize it first")
+        if session.project.metadata.get("held_by_qc"):
+            why = (session.project.metadata.get("qc_banner") or "").strip()
+            return _refuse(f"{session.name}: the QC gate holds v{it.number} back; nothing was staged. {why}{' ' if why else ''}"
+                           f"Change the part, or accept the finding in its program with suppress(RULE, why=...); then "
+                           f"finalize again")
         finalized.append((session.name, stl, part_cfg))
         declared[session.name] = qcmod.Annotated.from_records(it.metadata.get("qc_annotations"), it.origins())
         incomplete += [f"{session.name}: {text}" for text in

@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from maceff_agentcad import carried
+from maceff_agentcad.camera import STANDARD_PRESETS
 from maceff_agentcad.config import OutputConfig, ProjectConfig
 from maceff_agentcad.engine import CADEngine, RenderResult
 from maceff_agentcad.output import DesignProject
@@ -932,7 +933,8 @@ class DesignSession:
             engine=engine,
             config=config,
             max_iterations=data.get("max_iterations", 10),
-            views=data.get("views"),
+            # a view that never was one, kept from a project file since put right, would stop every render
+            views=[v for v in data.get("views") or [] if v in STANDARD_PRESETS] or None,
             params=data.get("params") or {},
             defines=data.get("defines") or {},
         )
