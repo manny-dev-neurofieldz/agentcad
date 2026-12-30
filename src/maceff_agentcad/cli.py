@@ -1068,9 +1068,12 @@ def _numbers(flag, text):
     out = []
     for word in text.split(","):
         try:
-            out.append(float(word))
+            value = float(word)
         except ValueError:
-            raise ValueError(f"{flag} {text!r}: {word!r} is not a number") from None
+            value = math.nan
+        if not math.isfinite(value):                     # float() reads nan and inf too
+            raise ValueError(f"{flag} {text!r}: {word!r} is not a number")
+        out.append(value)
     return out
 
 
