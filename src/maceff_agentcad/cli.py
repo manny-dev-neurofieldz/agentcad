@@ -1011,6 +1011,17 @@ def cmd_probe_inventory(args):
         print(f"inventory.json: {probe.write_json(inv, Path(args.output))}")
 
 
+def _numbers(flag, text):
+    """The numbers of a comma-separated flag; ValueError names the flag and the word that isn't one."""
+    out = []
+    for word in text.split(","):
+        try:
+            out.append(float(word))
+        except ValueError:
+            raise ValueError(f"{flag} {text!r}: {word!r} is not a number") from None
+    return out
+
+
 def cmd_probe_draft(args):
     """Will the part leave its mold: draft per face against a pull direction, with an optional gate."""
     from maceff_agentcad import probe
@@ -1020,8 +1031,12 @@ def cmd_probe_draft(args):
     except ValueError as e:            # an STL, for one: draft is judged on exact faces
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
-    pull = [float(v) for v in args.pull.split(",")] if args.pull else [0.0, 0.0, 1.0]
-    res = probe.draft_analysis(shape, pull=pull, samples=args.samples)
+    try:
+        pull = _numbers("--pull", args.pull) if args.pull else [0.0, 0.0, 1.0]
+        res = probe.draft_analysis(shape, pull=pull, samples=args.samples)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
     print("\n".join(probe.render_draft(res, args.min_draft, show=12 if args.show is None else args.show)))
     if args.output:
         print(f"draft.json: {probe.write_json(res, Path(args.output))}")
@@ -1037,12 +1052,21 @@ def cmd_probe_fillet(args):
         print(f"Error: probe fillet re-runs a build123d program up to its fillet or chamfer call; {args.source} is not "
               f"a program", file=sys.stderr)
         sys.exit(2)
-    radii = [float(v) for v in args.radii.split(",")] if args.radii else (1.0, 0.6, 0.4, 0.25)
+    try:
+        radii = _numbers("--radii", args.radii) if args.radii else None
+        if radii and min(radii) <= 0:
+            raise ValueError(f"--radii {args.radii}: a size is more than 0")
+        if args.at not in (None, "fillet", "chamfer"):
+            raise ValueError(f"--at must be fillet or chamfer, not {args.at!r}")
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
     try:
         res = probe.fillet_probe(Path(args.source), at=args.at, index=args.index, radii=radii, short_mm=args.short,
                                  defines=_parse_defines(args.define) if args.define else None)
     except LookupError as e:                    # fewer calls than --index: a refusal with the count, not a crash
-        print(f"Error: {e} (--index counts from 0; --at chooses fillet or chamfer)", file=sys.stderr)
+        hint = " (--index counts from 0; --at chooses fillet or chamfer)" if "number" in str(e) else ""
+        print(f"Error: {e}{hint}", file=sys.stderr)
         sys.exit(2)
     print("\n".join(probe.render_fillet_probe(res)))
     if args.output:
@@ -1978,11 +2002,11 @@ def _register_probe(sub, groups):
     _requires(ps, "--min-len", "--chain")
     _requires(sub_probe.choices["inventory"], "--max-loops", "--planes")
 
-    pf = sub_probe.add_parser("fillet", help="Why a fillet fails: the selected chain on the LIVE part at the call, steps under 0.2 mm, sizes each edge takes")
+    pf = sub_probe.add_parser("fillet", help="Why a fillet or chamfer fails: the call that failed, its edges on the LIVE part, steps under 0.2 mm, the largest size that builds")
     pf.add_argument("source", help="build123d program")
-    pf.add_argument("--at", default="fillet", help="fillet or chamfer (default fillet)")
-    pf.add_argument("--index", type=int, default=0, help="Which call of --at to stop at, counting from 0")
-    pf.add_argument("--radii", default=None, help="Comma-separated sizes to try (default 1.0,0.6,0.4,0.25)")
+    pf.add_argument("--at", default=None, help="fillet or chamfer (default: the call that fails)")
+    pf.add_argument("--index", type=int, default=None, help="Which call of --at, counting from 0 (default: the first that fails, else 0)")
+    pf.add_argument("--radii", default=None, help="Comma-separated sizes to try (default: parts of the size a failing call asks for)")
     pf.add_argument("--short", type=float, default=0.2, help="Edges and steps shorter than this are flagged (mm)")
     pf.add_argument("-o", "--output", default=None, help="Write the JSON record here")
     pf.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help=DEFINE_HELP)
