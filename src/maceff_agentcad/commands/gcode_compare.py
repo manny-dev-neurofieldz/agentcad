@@ -22,6 +22,8 @@ def cmd_gcode_compare(args):
     if len(loaded) < 2:
         return 1
     for label, s in zip("AB", loaded):
+        if s.cut_short:
+            print(f"Warning: {label} ({s.path}) is cut short: {s.cut_short}", file=sys.stderr)
         if not s.model.paths:
             print(f"Warning: {label} ({s.path}) has no extrusion in it; is it a sliced file?", file=sys.stderr)
     rec = compare.compare(loaded[0], loaded[1], min_area=args.min_area, band_mm=args.band_mm,

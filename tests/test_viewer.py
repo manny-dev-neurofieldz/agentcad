@@ -292,7 +292,7 @@ def test_a_copied_viewer_brings_the_meshes_its_buttons_download(tmp_path):
     (d / "index.html").write_text(
         '<a href="exports/a&amp;b_v1.stl" download>x</a> <a href="#top">y</a> <a href="https://example.com/z">z</a>'
         '<script class="mesh-data" data-src="exports/large_v1.stl"></script>'
-        """<script>el.innerHTML = '<img src="made/later.png">';</script>""")
+        """<script>el.innerHTML = '<img src="made/later.png">';</script></html>""")
     build([d], tmp_path / "site")
     copied = {f.name for f in (tmp_path / "site" / "alpha" / "exports").iterdir()}
     assert copied == {"a&b_v1.stl", "large_v1.stl"} and check(tmp_path / "site") == []
@@ -339,7 +339,7 @@ def test_a_gallery_publishes_no_file_or_path_that_was_not_meant_for_it(tmp_path,
     (d / "exports" / "out.stl").symlink_to(tmp_path / "secret.txt")
     (d / "renders" / "out.png").symlink_to(tmp_path / "secret.txt")
     asked = ["exports/latest.stl", "parts/p/exports/p_v1.stl", "exports/out.stl", "_work/session.json", ".env", "x" * 300]
-    (d / "index.html").write_text("".join(f'<a href="{ref}">x</a>' for ref in asked) + f"<p>{d}</p>")
+    (d / "index.html").write_text("".join(f'<a href="{ref}">x</a>' for ref in asked) + f"<p>{d}</p></html>")
 
     build([d], tmp_path / "site")
     site = tmp_path / "site" / "alpha"

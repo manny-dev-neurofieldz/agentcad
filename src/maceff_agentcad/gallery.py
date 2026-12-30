@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote, unquote
 
 from maceff_agentcad.config import CONFIG_FILENAME
+from maceff_agentcad.textfile import cut_page
 
 
 @dataclass
@@ -73,7 +74,7 @@ def _files_of(card: Card) -> List[Path]:
     followed: what it leads to was never meant for the gallery."""
     home = card.folder.resolve()
     asked = [p.relative_to(card.folder) for p in (card.folder / "renders").rglob("*")]
-    asked += [Path(ref) for ref in _references(card.viewer.read_text(encoding="utf-8"))]
+    asked += [Path(ref) for ref in _references(card.viewer.read_text(encoding="utf-8", errors="replace"))]
     files = []
     for path in dict.fromkeys(asked):
         if (path.is_absolute() or ".." in path.parts or not SHOWN & set(path.parts[:-1])
@@ -219,6 +220,10 @@ def build(folders: List[Path], out_dir: Path, *, title: str = "maceff_agentcad g
         target = out_dir / slug
         link_href = None
         thumb_href = None
+        cut = card.viewer and cut_page(card.viewer.read_text(encoding="utf-8", errors="replace"), ends=True)
+        if cut:
+            print(f"maceff_agentcad gallery: {card.name}: {card.viewer}: {cut}; `maceff_agentcad viewer` writes it again",
+                  file=sys.stderr)
         if copy and card.viewer is not None:
             files = _files_of(card)
             size = card.viewer.stat().st_size + sum((card.folder / f).stat().st_size for f in files)
@@ -266,18 +271,21 @@ def _relative_href(out_dir: Path, target: Path) -> str:
 
 
 def check(out_dir: Path) -> List[str]:
-    """Problems with a built gallery: files its page or a copied viewer refers to that are not there, absolute
-    references, and a path in the home folder of whoever runs this, which names them to every reader."""
+    """Problems with a built gallery: a page that is empty or cut short, files a page refers to that are not there or
+    hold nothing, absolute references, and a path in the home folder of whoever runs this, which names them to every reader."""
     out_dir = Path(out_dir)
     page = out_dir / "index.html"
     problems: List[str] = []
     if not page.exists():
         return [f"no index.html in {out_dir}"]
-    if not _references(page.read_text(encoding="utf-8")):
+    if not _references(page.read_text(encoding="utf-8", errors="replace")):
         problems.append("the page references nothing")
     for viewer in [page, *sorted(out_dir.glob("*/index.html"))]:
         where = "" if viewer == page else f"{viewer.parent.name}: "
-        text = viewer.read_text(encoding="utf-8")
+        text = viewer.read_text(encoding="utf-8", errors="replace")     # a cut can fall inside a letter
+        cut = cut_page(text, ends=True)
+        if cut:
+            problems.append(f"{where}{cut}")
         local = re.search(re.escape(html.escape(str(Path.home()))) + r"/[^\s\"'<>&]*", text) if Path.home().name else None
         if local:
             problems.append(f"{where}shows a path on this computer: {local[0]}")
@@ -286,4 +294,6 @@ def check(out_dir: Path) -> List[str]:
                 problems.append(f"{where}absolute reference: {ref}")
             elif not _is_file(viewer.parent / ref):
                 problems.append(f"{where}missing: {ref}")
+            elif not ref.endswith(".html") and not (viewer.parent / ref).stat().st_size:   # a page is read below
+                problems.append(f"{where}empty: {ref}")
     return problems

@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from maceff_agentcad.textfile import cut_page
+
 INSTALL_FIX = "python -m playwright install chromium"
 # ELF e_machine values of the architectures a Chromium build comes in
 _ELF_MACHINES = {3: "i386", 40: "arm", 62: "x86_64", 183: "aarch64"}
@@ -203,5 +205,10 @@ async def _check_async(html_path: Path, timeout_ms: int = 10000) -> CheckResult:
 
 
 def check_html(html_path: str | Path, timeout_ms: int = 10000) -> CheckResult:
-    """Check an HTML file for JS console errors. Synchronous wrapper."""
+    """Check an HTML file for JS console errors. Synchronous wrapper. An empty or cut page is an error too, and no
+    browser is started for it."""
+    path = Path(html_path)
+    cut = cut_page(path.read_text(encoding="utf-8", errors="replace")) if path.is_file() else ""
+    if cut:
+        return CheckResult(path=path, page_error=cut, success=False)
     return asyncio.run(_check_async(Path(html_path), timeout_ms))

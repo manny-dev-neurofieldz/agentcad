@@ -89,6 +89,9 @@ def load(path: Union[str, Path]) -> Dict[str, str]:
         else:
             text = path.read_text(encoding="utf-8", errors="replace")
             block = check.config_block(text)
+            cut = bgcode.cut_short(text)
+            if block is not None and cut:
+                raise ValueError(f"the file is cut short: {cut}. Slice it again, or copy it again")
             config = block if block is not None else (parse_ini(text) or check.config_from_text(text))
     except OSError as e:
         raise TargetError(f"cannot read {path}: {e.strerror or e}") from None

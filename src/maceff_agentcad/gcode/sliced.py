@@ -39,6 +39,7 @@ class Sliced:
     config: Dict[str, str]                      # the embedded slicer configuration as written (credentials included)
     metadata: Dict[str, Dict[str, str]]         # a .bgcode's metadata blocks by name; empty for plain G-code
     stated: Dict[str, str]                      # the statistics the file states about itself, by name
+    cut_short: Optional[str] = None             # how plain text shows that its end is missing; a .bgcode so cut is not read
 
 
 def is_setting_key(key: str) -> bool:
@@ -63,7 +64,7 @@ def load(path: Union[str, Path]) -> Sliced:
     # statistics are read from the whole file: a slicer writes them before its configuration block, but a file
     # that writes them after it states them just as much
     stated = {k: v for k, v in check.config_from_text(text, whole=True).items() if not is_setting_key(k)}
-    return Sliced(path, "gcode", gm.parse(text), config, {}, stated)
+    return Sliced(path, "gcode", gm.parse(text), config, {}, stated, bgcode.cut_short(text))
 
 
 def settings_and_statistics(path: Union[str, Path]) -> Tuple[Dict[str, str], Dict[str, str]]:
@@ -140,7 +141,7 @@ def summary_record(s: Sliced, time_source: str = "auto", band_mm: Optional[float
     its statistics, read the same way from a .bgcode (its slicer and print metadata) and from a plain file (its
     configuration block and the statistics written before it), so one slice summarizes the same in either
     format. ``estimated_time``: the time the file states, or null. ``layer_time``: layer time by height band
-    (``maceff_agentcad.gcode.layertime``), its source named."""
+    (``maceff_agentcad.gcode.layertime``), its source named. ``cut_short``: how the file shows that its end is missing; only on such a file."""
     density = _first_number(s.config.get("filament_density", ""), 0.0) or None
     diameter = _first_number(s.config.get("filament_diameter", ""), DEFAULT_FILAMENT_DIAMETER)
     rec = gm.summary(s.model, diameter, density)
@@ -149,4 +150,6 @@ def summary_record(s: Sliced, time_source: str = "auto", band_mm: Optional[float
         rec["filament_used_stated_mm"] = stated
     rec["estimated_time"] = stated_time(s.stated)
     rec["layer_time"] = layertime.table(s.model, time_source, band_mm)
+    if s.cut_short:
+        rec["cut_short"] = s.cut_short
     return rec
