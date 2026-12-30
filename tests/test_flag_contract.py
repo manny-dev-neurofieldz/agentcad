@@ -822,7 +822,7 @@ COMMANDS = (
         Cell("--engine", ("--engine", "openscad"), {"build123d": REFUSES, "openscad": Same("the engine the project names"),
                                         "voxelcad": REFUSES}),
     )),
-    Command(("export",), {"build123d": ("{D}/rx/build123d/box.py",), "openscad": ("{D}/rx/openscad/box.scad",), "voxelcad": ("{D}/rx/voxelcad/box.py",)}, engine_kinds=True, base=("-o", "{D}/out/part.stl"), cells=(
+    Command(("export",), {"build123d": ("{D}/rx/build123d/box.py",), "openscad": ("{D}/rx/openscad/box.scad",), "voxelcad": ("{D}/rx/voxelcad/box.py",)}, engine_kinds=True, base=("-o", "{D}/out/part"), cells=(
         Cell("--output", ("--output", "{D}/elsewhere/part.stl"), CHANGES),
         Cell("--exact", ("--exact",), EXACT_FACES),
         Cell("--format", ("--format", "step"), {"build123d": CHANGES, "openscad": REFUSES, "voxelcad": REFUSES}),

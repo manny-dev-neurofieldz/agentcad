@@ -634,7 +634,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         run(job, out)
     except Exception as e:  # the worker's whole job is to turn any failure into a result record
-        out["errors"].append(_last_line(e))
+        from maceff_agentcad.engines.subprocess_worker import place_in_source
+        out["errors"].append(_last_line(e) + place_in_source(e, job.get("source_path")))
         out["traceback"] = traceback.format_exc()
     with open(job["result_path"], "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, default=str)

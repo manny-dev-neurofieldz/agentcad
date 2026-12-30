@@ -95,7 +95,7 @@ def test_a_program_that_is_wrong_at_every_voxel_size_reports_its_own_error(engin
     src = tmp_path / "wrong.py"
     src.write_text("def build():\n    raise ValueError('voxel_size: no such thing here')\n")
     result = engine.export(src, tmp_path / "wrong.stl")
-    assert not result.success and result.errors == ["ValueError: voxel_size: no such thing here"]
+    assert not result.success and result.errors == ["ValueError: voxel_size: no such thing here (wrong.py line 2)"]
 
 
 def test_explicit_voxel_size_is_applied_and_an_oversize_grid_warns(cube_source, tmp_path):

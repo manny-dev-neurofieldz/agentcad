@@ -185,3 +185,71 @@ def test_probe_rays_refuses_a_missing_source_by_name(tmp_path, capsys):
     from tests.gcode_fixtures import run_cli
     rc, out, err = run_cli(capsys, "probe", "rays", tmp_path / "none.py", "--line", "0,0,0:1,0,0")
     assert rc == 2 and "no such file" in err
+
+
+PLAIN = "from build123d import *\nW = 40\nresult = Box(W, 20, 4)\n"
+
+
+@pytest.fixture
+def plain(tmp_path):
+    if not get_engine("build123d").available():
+        pytest.skip("build123d not available")
+    (tmp_path / "plain.py").write_text(PLAIN)
+    return tmp_path / "plain.py"
+
+
+@pytest.mark.parametrize("flags, made", [
+    (["-o", "x.step"], "x.step"), (["-o", "x.STP"], "x.STP"), (["-o", "x.3mf"], "x.3mf"), (["-o", "x.v2"], "x.v2.stl"),
+    (["-o", "x"], "x.stl"), (["-o", "x", "-f", "step"], "x.step"), (["-o", "x.stp", "-f", "step"], "x.stp"),
+    (["-o", "folder"], "folder/plain.stl"), (["-o", "new/"], "new/plain.stl"), ([], "plain.stl"),
+])
+def test_export_writes_the_format_the_output_names(monkeypatch, capsys, plain, flags, made):
+    monkeypatch.chdir(plain.parent)
+    (plain.parent / "folder").mkdir()
+    _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
+    head = (plain.parent / made).read_bytes()[:16]
+    assert head.startswith({"p": b"ISO-10303-21", "f": b"PK", "l": head[:1]}[made.lower()[-1]])
+    files = sorted(str(p.relative_to(plain.parent)) for p in plain.parent.rglob("*.*") if p.is_file())
+    assert files == sorted(["plain.py", made])
+
+
+@pytest.mark.parametrize("flags, said", [
+    (["-o", "x.obj"], "-o x.obj: build123d exports stl, step"),
+    (["-o", "x.step", "-f", "stl"], "--format stl, but -o x.step names a step file"),
+    (["-D", "W=60"], "-D W: plain.py has no build(), so it has no parameters. Fix: make the part in def build(W=...)"),
+    (["--variants", "W=50,60"], "--variants W: plain.py has no build()"),
+])
+def test_export_refuses_what_it_would_not_do(monkeypatch, capsys, plain, flags, said):
+    monkeypatch.chdir(plain.parent)
+    with pytest.raises(SystemExit) as e:
+        _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
+    assert e.value.code == 2 and said in capsys.readouterr().err
+    assert [p.name for p in plain.parent.iterdir()] == ["plain.py"]
+
+
+def test_an_export_in_pieces_says_so_and_an_error_names_its_line(monkeypatch, capsys, plain):
+    monkeypatch.chdir(plain.parent)
+    (plain.parent / "dims.py").write_text("def rib(b3d, t):\n    return b3d.Cylinder(-t, 10)\n")
+    plain.write_text("import build123d as b3d\nimport dims\n\ndef build(W=40, hole=5.0, t=0.0):\n"
+                     "    p = b3d.Box(W, 20, 4) - b3d.Cylinder(hole / 2, 10)\n    q = p + dims.rib(b3d, t) if t else p\n"
+                     "    return q if W else b3d.Boxx(1)\n")
+    _run(monkeypatch, ["export", "plain.py", "-e", "build123d"])
+    assert "separate solids" not in capsys.readouterr().out
+    _run(monkeypatch, ["export", "plain.py", "-e", "build123d", "--variants", "hole=5,24"])
+    one, cut = capsys.readouterr().out.splitlines()
+    assert "separate" not in one and cut.endswith(", 2 separate solids)")          # a 24 mm hole in a plate 20 wide
+    for flags, where in ((["-D", "W=0"], "(plain.py line "), (["-D", "t=2"], "(dims.py line 2: return b3d.Cylinder(-t, 10))")):
+        with pytest.raises(SystemExit) as e:
+            _run(monkeypatch, ["export", "plain.py", "-e", "build123d", *flags])
+        assert e.value.code == 1 and where in capsys.readouterr().err
+
+
+def test_a_probe_prints_no_rounding_noise(monkeypatch, capsys, plain):
+    monkeypatch.chdir(plain.parent)
+    plain.write_text("from build123d import *\nresult = Pos(2.5, 15, 20) * Box(5, 30, 40) - Pos(0, 15, 25) * Rotation(0, 90, 0) * Cylinder(6, 20)\n")
+    _run(monkeypatch, ["probe", "inventory", "plain.py"])
+    out = capsys.readouterr().out
+    assert out.startswith("bbox_min [0.0, 0.0, 0.0]  bbox_size [5.0, 30.0, 40.0]\n"), out
+    _run(monkeypatch, ["probe", "rays", "plain.py", "--line=-10,3,25:1,0,0"])
+    out = capsys.readouterr().out
+    assert "-0.000" not in out and "(0.000, 3.000, 25.000) -> (5.000, 3.000, 25.000)" in out

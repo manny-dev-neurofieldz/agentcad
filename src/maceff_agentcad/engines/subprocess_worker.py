@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -31,6 +32,34 @@ def failed(message: str) -> Dict[str, Any]:
     """An empty result record carrying one error."""
     return {"errors": [message], "warnings": [], "images": {}, "output_path": None,
             "facet_count": 0, "metadata": {}}
+
+
+def place_in_source(exc: BaseException, source: Optional[str]) -> str:
+    """Where in the user's program an exception came from, as " (part.py line 7: p = fillet(p.edges(), 3))"; "" when
+    it was not raised from there. A kernel's own words ("Standard_ConstructionError") name no operation, and a
+    program has many. The last line reached counts, in the program or in a module kept beside or below it; a syntax
+    error is at the line it names itself, which was never reached."""
+    if not source:
+        return ""
+    folder = os.path.dirname(os.path.abspath(source))
+    places = [(f.filename, f.lineno, f.line) for f in traceback.extract_tb(exc.__traceback__)]
+    if isinstance(exc, SyntaxError) and exc.filename and exc.lineno:
+        places.append((exc.filename, exc.lineno, exc.text))
+    # not the user's, though they may lie below the program's folder: an environment's packages, a checkout's
+    known = [os.path.dirname(os.path.abspath(sys.modules[name].__file__)) for name in ("maceff_agentcad", "build123d", "voxelcad")
+             if getattr(sys.modules.get(name), "__file__", None)]
+    for name, number, text in reversed(places):
+        path = os.path.abspath(name)
+        if not path.startswith(os.path.join(folder, "")):
+            continue
+        below = os.path.relpath(path, folder)
+        if (os.path.isfile(path) and "site-packages" not in below.split(os.sep)
+                and not any(path.startswith(k + os.sep) for k in known)):
+            line = " ".join((text or "").split())
+            line = "" if line.startswith("raise ") else line            # the message is already in the error
+            line = line if len(line) <= 100 else line[:97] + "..."
+            return f" ({below} line {number}" + (f": {line})" if line else ")")
+    return ""
 
 
 def _ending(code: int) -> str:

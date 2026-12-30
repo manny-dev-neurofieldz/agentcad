@@ -4,6 +4,7 @@ import argparse
 import importlib
 import functools
 import json
+import os
 import pkgutil
 import re
 import sys
@@ -56,6 +57,13 @@ def _check_source(engine, source, args, defines=None, flag="-D"):
               file=sys.stderr)
         sys.exit(2)
     names = engine.parameters(source) if defines else None
+    if defines and names is None and source.suffix.lower() == ".py":
+        from maceff_agentcad.params import lacks_build
+        if lacks_build(source.read_text(errors="replace", encoding="utf-8")):
+            print(f"Error: {flag} {', '.join(sorted(defines))}: {source.name} has no build(), so it has no parameters. "
+                  f"Fix: make the part in def build({', '.join(f'{n}=...' for n in sorted(defines))}) and return it",
+                  file=sys.stderr)
+            sys.exit(2)
     unknown = sorted(set(defines or ()) - set(names)) if names is not None else []
     unknown = [n for n in unknown if not n.startswith("$")]          # OpenSCAD's special variables are always there
     if unknown:
@@ -139,6 +147,19 @@ def cmd_render(args):
         sys.exit(1)
 
 
+def _apart(metadata) -> str:
+    """", 6 separate solids" for a part that is not in one piece: a hole wider than its plate cuts it, and nothing
+    else of an export shows that."""
+    solids = (metadata.get("counts") or {}).get("solids")
+    return f", {solids} separate solids" if solids and solids > 1 else ""
+
+
+#: What a file's extension says it holds, for the kinds an engine may write and those a CAD tool may ask for.
+CAD_FILE_FORMATS = {".stl": "stl", ".step": "step", ".stp": "step", ".3mf": "3mf", ".off": "off", ".amf": "amf", ".svg": "svg",
+                    ".obj": "obj", ".ply": "ply", ".iges": "iges", ".igs": "iges", ".brep": "brep", ".glb": "glb",
+                    ".gltf": "gltf", ".dxf": "dxf"}
+
+
 def cmd_export(args):
     """Export a CAD source file to a geometry file (STL by default)."""
     from maceff_agentcad.config import ProjectConfig
@@ -150,14 +171,23 @@ def cmd_export(args):
 
     cfg = ProjectConfig.discover(source.parent)
     engine = _engine_for(args.engine, cfg)
-    fmt = args.format.lower()
+    asked = args.format.lower() if args.format else None
+    named = CAD_FILE_FORMATS.get(Path(args.output).suffix.lower()) if args.output else None
+    if asked and named and asked != named:
+        print(f"Error: --format {asked}, but -o {args.output} names a {named} file; nothing was written. Fix: leave out "
+              f"one of the two", file=sys.stderr)
+        sys.exit(2)
+    fmt = asked or named or "stl"
     output = Path(args.output) if args.output else source.with_suffix(f".{fmt}")
-    if output.suffix.lower() != f".{fmt}":     # `-o plate` or `-o plate.v2` names the file; the format names its extension
+    if output.is_dir() or (args.output or "").endswith(("/", os.sep)):
+        output = output / f"{source.stem}.{fmt}"
+    elif not named and output.suffix.lower() != f".{fmt}":     # `-o plate` or `-o plate.v2` names the file
         output = output.with_name(output.name + f".{fmt}")
 
     defines = _parse_defines(args.define) if args.define else {}
     if fmt not in engine.supported_export_formats:
-        print(f"Error: --format {fmt}: {engine.name} exports {', '.join(engine.supported_export_formats)}",
+        given = f"--format {fmt}" if asked else f"-o {args.output}"
+        print(f"Error: {given}: {engine.name} exports {', '.join(engine.supported_export_formats)}",
               file=sys.stderr)
         sys.exit(2)
     _check_source(engine, source, args, defines)
@@ -182,7 +212,8 @@ def cmd_export(args):
                 print(f"Warning: {warn}", file=sys.stderr)
             if result.success:
                 vol = result.metadata.get("volume")
-                print(f"Exported: {result.output_path} ({knob}={value}" + (f", volume {vol:.4g}" if vol else "") + ")")
+                print(f"Exported: {result.output_path} ({knob}={value}" + (f", volume {vol:.4g}" if vol else "")
+                      + _apart(result.metadata) + ")")
             else:
                 failed = True
                 for err in result.errors:
@@ -197,6 +228,7 @@ def cmd_export(args):
         facets = f", {result.facet_count} facets" if result.facet_count else ""
         if (result.metadata.get("surface") or {}).get("exact"):
             facets += ", exact faces"
+        facets += _apart(result.metadata)
         print(f"Exported: {result.output_path} ({fmt}{facets}, {result.render_time_ms:.0f}ms)")
     else:
         for err in result.errors:
@@ -942,7 +974,9 @@ def cmd_probe_inventory(args):
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     inv = probe.inventory(shape, planes=args.planes or [], max_loops=args.max_loops)
-    print(f"bbox_min {inv.get('bbox_min')}  bbox_size {inv.get('bbox_size')}")
+    def mm(values):                                    # the kernel's noise (-1e-15) is not a place
+        return [round(v, 6) + 0.0 for v in values] if values else values
+    print(f"bbox_min {mm(inv.get('bbox_min'))}  bbox_size {mm(inv.get('bbox_size'))}")
     print(f"volume {inv.get('volume')}  area {inv.get('area')}  counts {inv.get('counts')}  valid {inv.get('is_valid')}")
     print(f"census {inv.get('face_census')}")
     notes = inv.get("census_notes") or []
@@ -1857,9 +1891,9 @@ def _register_render_export(sub, groups):
 
     p_export = sub.add_parser("export", help="Export CAD source to STL or another format")
     p_export.add_argument("source_file", help="Path to CAD source file")
-    p_export.add_argument("-o", "--output", help="Output path (default: source name with the format's extension)")
-    p_export.add_argument("-f", "--format", default="stl",
-                          help="Export format (default: stl; see `maceff_agentcad info` for each engine's list)")
+    p_export.add_argument("-o", "--output", help="Output file, or a folder for it (default: source name with the format's extension)")
+    p_export.add_argument("-f", "--format", default=None,
+                          help="Export format (default: what the output path's extension names, else stl; see `maceff_agentcad info` for each engine's list)")
     p_export.add_argument("-e", "--engine", default=None,
                           help="CAD engine (default: the project's maceff-agentcad.toml, else openscad)")
     p_export.add_argument("--variants", metavar="KNOB=v1,v2,...", default=None,

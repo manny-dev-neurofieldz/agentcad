@@ -514,7 +514,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         run(job, out)
     except Exception as e:  # the worker's whole job is to turn any failure into a result record
         hint = f" {_SIZE_HINT}" if isinstance(e, MemoryError) and "voxel_size" in str(e) else ""
-        out["errors"].append(_last_line(e) + hint)
+        from maceff_agentcad.engines.subprocess_worker import place_in_source
+        out["errors"].append(_last_line(e) + place_in_source(e, job.get("source_path")) + hint)
         out["traceback"] = traceback.format_exc()
     with open(job["result_path"], "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, default=str)
