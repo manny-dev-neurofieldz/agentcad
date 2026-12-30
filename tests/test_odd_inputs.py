@@ -108,12 +108,32 @@ def test_a_right_printers_file_says_nothing_and_a_folder_of_its_name_does(settin
 
 
 @pytest.mark.parametrize("text, says", [
-    ('[prusa]\nbase_config = "a.ini"\n', "prusa is not read"), ('base_config = "a.ini"\n', "base_config is not read"),
+    ('base_config = "a.ini"\n', "base_config is not read"),
     ('[prusaslicer]\nbase_config = "a.ini"\n', "which is not there"), ('[prusaslicer]\nbase_config = "."\n', "which is a folder")])
 def test_a_slip_in_the_targets_file_is_named(settings, text, says):
     (settings / "targets.toml").write_text(text)
     with pytest.raises(TargetError, match=says):
         user_base_config()
+
+
+def test_a_table_for_a_target_that_is_not_here_is_said_and_stops_nothing(settings, capsys):
+    (settings / "a.ini").write_text("x = 1\n")
+    (settings / "targets.toml").write_text('[prusaslicer]\nbase_config = "a.ini"\n[formlabs]\nprofile = "b"\n')
+    assert user_base_config() == user_base_config() == settings / "a.ini"
+    assert capsys.readouterr().err.count("[formlabs] is not read") == 1
+
+
+@needs_kernel
+def test_fit_finds_a_project_by_its_name(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("MACEFF_AGENTCAD_DESIGNS_DIR", str(tmp_path / "designs"))
+    project = tmp_path / "designs" / "mm"
+    (project / "exports").mkdir(parents=True)
+    (project / "maceff-agentcad.toml").write_text('[project]\nname = "mm"\n[mates.bore]\nwindow = [-4, -4, -4, 4, 4, 4]\n')
+    (tmp_path / "a.py").write_text(HOLED)
+    (tmp_path / "pin.py").write_text("from build123d import *\npart = Cylinder(2.9, 20)\n")
+    rc, out, err = run_cli(capsys, "fit", tmp_path / "a.py", tmp_path / "pin.py", "--mates-from", "mm", "--record", "mm")
+    assert rc == 0 and "window bore: min 0.09997 mm" in out, out + err
+    assert str(project) in out + err                    # recorded there, or said that nothing is there to record into
 
 
 def test_a_right_targets_file_gives_its_base_and_a_folder_of_its_name_is_refused(settings):

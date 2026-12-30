@@ -460,10 +460,13 @@ def user_base_config() -> Optional[Path]:
     except ValueError as e:
         raise TargetError(str(e)) from None
     from maceff_agentcad.targets import list_targets
-    strange = [name for name in data if name not in list_targets()]
-    if strange:
-        raise TargetError(f"{path}: {', '.join(strange)} is not read: a setting stands in the table of its target, "
-                          f"and the targets are {', '.join(list_targets())}")
+    loose = [name for name in data if not isinstance(data[name], dict) and name not in list_targets()]
+    if loose:
+        raise TargetError(f"{path}: {', '.join(loose)} is not read: a setting stands in the table of its target, "
+                          f"as [prusaslicer]")
+    for name in data:                            # it may be for a target of a newer version, or of the user's own
+        if name not in list_targets():
+            printers._say(path, f"[{name}] is not read: the targets here are {', '.join(list_targets())}")
     table = data.get("prusaslicer", {})
     if not isinstance(table, dict):
         raise TargetError(f"{path}: [prusaslicer] must be a table")
