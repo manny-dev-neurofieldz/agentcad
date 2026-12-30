@@ -112,6 +112,7 @@ The volume rises with the peg, by 13 then 14 mm^3: a little more each step, as t
 
 ## 4 Constraints to Probe
 
+- Where a command may write is looked at before it works: `maceff_agentcad export SOURCE -o PLACE`, and every other command with `-o`, `--png` or `--artifact`, refuses a place it can't write to, a file where it needs a folder and a folder where it needs a file (exit 2, `tests/test_outputs.py` probes each command). A missing folder is made. A disk that fills up later is one line, exit 1.
 - A `-D` or `--variants` name must be a parameter the source has: `maceff_agentcad render SOURCE -D name=value` refuses a misspelt name with exit 2 before anything runs and lists the names it has.
 - A format is written only by the engines that list it: `maceff_agentcad info` lists each engine's formats, and `maceff_agentcad export SOURCE -f FORMAT` refuses another with that list.
 - An OpenSCAD render measures only its facets: `maceff_agentcad render SOURCE --report` prints `n/a` for its box and volume; `maceff_agentcad export SOURCE` writes the mesh, and a session measures it.
