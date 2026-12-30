@@ -163,7 +163,8 @@ def _rank(shape):
     """Bigger, more solid things win when no product name is given."""
     try:
         if shape.solids():
-            return (3, float(shape.volume))
+            from maceff_agentcad.extent import volume_of
+            return (3, volume_of(shape))
         if shape.faces():
             return (2, float(shape.area))
         if shape.edges():
@@ -260,9 +261,10 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
         m["bbox_min"], m["bbox_size"], _ = part_box(shape)
     except Exception as e:  # kernel call on user geometry: anything can come back
         m["bbox_error"] = _last_line(e)
+    from maceff_agentcad.extent import volume_of
     for name in ("volume", "area"):
         try:
-            m[name] = float(getattr(shape, name))
+            m[name] = volume_of(shape) if name == "volume" else float(getattr(shape, name))
         except Exception as e:
             m[f"{name}_error"] = _last_line(e)
     try:

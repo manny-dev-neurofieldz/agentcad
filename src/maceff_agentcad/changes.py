@@ -615,7 +615,8 @@ def face_changes(original, candidate) -> Dict[str, Any]:
     old, new = read_faces(original), read_faces(candidate)
     if max(len(old), len(new)) > MAX_FACES:
         return {"note": f"{max(len(old), len(new))} faces: not set beside each other one by one"}
-    was, now = float(original.volume), float(candidate.volume)
+    from maceff_agentcad.extent import volume_of
+    was, now = volume_of(original), volume_of(candidate)
     # a hollow and a body of its shape have the same faces: the number of bodies tells them apart. The kernel's volume
     # of one free-form part, turned, differs by as much as a small hollow, so it is asked roughly
     alike = len(original.solids()) == len(candidate.solids()) and abs(now - was) <= 1e-2 * max(abs(was), abs(now)) + 1e-3
@@ -676,9 +677,9 @@ def facts(part) -> Dict[str, Any]:
         md = measure_stl(part)
         return {k: md[k] for k in ("volume", "bbox_min", "bbox_size", "counts") if k in md}
     from maceff_agentcad.engines.build123d_worker import _through_holes
-    from maceff_agentcad.extent import part_box
+    from maceff_agentcad.extent import part_box, volume_of
     low, size, _ = part_box(part)
-    return {"volume": float(part.volume), "bbox_min": list(low), "bbox_size": list(size),
+    return {"volume": volume_of(part), "bbox_min": list(low), "bbox_size": list(size),
             "counts": {"solids": len(part.solids()), "faces": len(part.faces()), "through_holes": _through_holes(part)}}
 
 

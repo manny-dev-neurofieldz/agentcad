@@ -17,6 +17,8 @@ material is as deep as its own radius, to its middle.
 import math
 from typing import Any, Dict, List, Mapping, Sequence
 
+from maceff_agentcad.extent import volume_of
+
 DEPTHS = 6           # places whose depth is measured, the largest first; the rest have volume and box
 _LOOKS = 1500        # points of the common body asked for their distance
 _COLUMNS = 900       # lines through it, for the points between its surfaces
@@ -144,7 +146,7 @@ def overlaps(a, b, common) -> List[Dict[str, Any]]:
 def swallowed(a, b, total_mm3: float) -> str:
     """``a`` or ``b`` when all of that part lies inside the other, else an empty string."""
     for name, part in (("b", b), ("a", a)):
-        if math.isclose(total_mm3, part.volume, rel_tol=1e-6):
+        if math.isclose(total_mm3, volume_of(part), rel_tol=1e-6):
             return name
     return ""
 
