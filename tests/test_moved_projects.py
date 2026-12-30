@@ -44,6 +44,19 @@ def test_a_renamed_project_finds_its_files_and_the_old_folder_stays_gone(widget,
     assert run(capsys, "qc", "gadget")[0] == 0 and not widget.dir.exists()
 
 
+def test_a_project_reached_by_a_link_or_in_other_capitals_keeps_its_name(widget, tmp_path, capsys):
+    widget("volume = 10")
+    others = [widget.dir.with_name("alias")]
+    others[0].symlink_to(widget.dir)
+    if widget.dir.with_name("WIDGET").exists():                         # a file system that takes capitals for the same
+        others.append(widget.dir.with_name("WIDGET"))
+    for n, other in enumerate(others, 2):
+        assert run(capsys, "session", "iterate", other.name, str(tmp_path / "s0.fake"))[0] == 0
+        assert (widget.dir / "_work" / f"widget_v{n}.fake").is_file()
+    assert json.loads((widget.dir / "_work" / "session.json").read_text())["name"] == "widget"
+    assert not [p for p in widget.dir.rglob("*") if p.name.startswith(("alias", "WIDGET"))]
+
+
 def test_a_file_kept_elsewhere_keeps_its_path_and_a_record_from_windows_is_read():
     from pathlib import Path
 
@@ -70,6 +83,8 @@ def test_a_part_of_a_copied_assembly_is_not_taken_for_the_one_of_the_original(wi
     (designs / "asm" / "maceff-agentcad.toml").write_text('[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n')
     widget.dir.rename(designs / "asm" / "parts" / "widget")
     assert run(capsys, "session", "status", "widget")[0] == 0 and _project_dir("widget", None)
+    (designs / "link").symlink_to(designs / "asm")
+    assert run(capsys, "session", "status", "widget")[0] == 0           # the same part twice is one
     shutil.copytree(designs / "asm", designs / "asm2")
     rc, out, err = run(capsys, "session", "status", "widget")
     assert rc == 2 and "2 designs have a part widget" in err and str(designs / "asm2" / "parts" / "widget") in err

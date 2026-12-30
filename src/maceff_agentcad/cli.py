@@ -451,7 +451,7 @@ def _project_path(project_arg, here="."):
         parent_cfg = _find_or_warn(parent) if parent.is_dir() else None         # another design's mistake is no error here
         for pattern in parent_cfg.parts if parent_cfg else []:
             for folder in sorted(parent.glob(pattern)):
-                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file() and folder not in found:
+                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file() and not any(folder.samefile(f) for f in found):
                     found.append(folder)
     if len(found) > 1:
         from maceff_agentcad.params import BadValue

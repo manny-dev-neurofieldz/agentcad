@@ -192,6 +192,15 @@ def _found_here(data: Dict[str, Any], project_dir: Path) -> None:
         data[table] = {key: here(path) for key, path in (data.get(table) or {}).items()}
 
 
+def _names(name: Any, folder: Path) -> bool:
+    """Whether ``name`` is this very folder's: as it is written, or in other capitals where those are the same, or by a
+    link. A folder reached so keeps the name its record has; a copy or a renamed one has another."""
+    if not isinstance(name, str) or Path(name).name != name:
+        return False
+    beside = folder.with_name(name)
+    return folder.resolve().name == name or beside.exists() and beside.samefile(folder)
+
+
 _NO_MODULE = re.compile(r"ModuleNotFoundError: No module named '([^'.]+)")
 
 
@@ -919,7 +928,7 @@ class DesignSession:
             )
 
         session = cls(
-            name=project_name,
+            name=data["name"] if _names(data.get("name"), project_dir) else project_name,
             engine=engine,
             config=config,
             max_iterations=data.get("max_iterations", 10),
