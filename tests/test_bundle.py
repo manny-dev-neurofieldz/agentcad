@@ -219,6 +219,32 @@ def test_a_call_the_command_cannot_take_is_refused_by_name(values, said):
         bundle.argv_for(it, values)
 
 
+@pytest.mark.parametrize("values, said", [
+    ({"offset": [0, 0, 1]}, 'offset takes one value written "X,Y,Z", not [0, 0, 1]'),
+    ({"a_define": {"hole_d": 5.4}}, """a_define takes a list such as ["VAR=VAL"], not {'hole_d': 5.4}"""),
+    ({"a_define": [{"hole_d": 5.4}]}, """a_define takes a list of single values such as ["VAR=VAL"], not {'hole_d': 5.4}"""),
+    ({"spin": True}, "spin takes one value, not True"),
+])
+def test_a_value_of_another_shape_is_refused_and_not_written_out(values, said):
+    """An object given for a list became its names alone, and a list given for one value a text with brackets."""
+    fit = next(t for t in plugin.collect().tools if t.path == ("fit",))
+    with pytest.raises(BundleError) as refused:
+        bundle.argv_for(fit, {"a": "a.step", "b": "b.step", **values})
+    assert str(refused.value) == f"maceff_agentcad_fit: {said}"
+
+
+def test_an_empty_list_gives_an_option_that_stands_alone_and_a_whole_number_is_one():
+    """``fit --record`` with no project records in both parts' own: a call that said so recorded nothing."""
+    fit = next(t for t in plugin.collect().tools if t.path == ("fit",))
+    argv = bundle.argv_for(fit, {"a": "a.step", "b": "b.step", "record": [], "window": [], "sweep_steps": 4.0})
+    assert "--record" in argv and "--sweep-steps=4" in argv and not [w for w in argv if w.startswith("--window")]
+    ns = build_parser().parse_args(argv)
+    assert ns.record == [] and ns.sweep_steps == 4 and (ns.a, ns.b) == ("a.step", "b.step")
+    said = bundle.tool_schema(fit)["input_schema"]["properties"]
+    assert "[] gives the option with no value" in said["record"]["description"]
+    assert "VAR=VAL" in said["a_define"]["description"]
+
+
 def test_two_commands_that_make_one_tool_name_are_refused():
     parser = argparse.ArgumentParser(prog="maceff_agentcad")
     sub = parser.add_subparsers(dest="command")

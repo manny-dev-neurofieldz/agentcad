@@ -4,6 +4,7 @@ import argparse
 import importlib
 import functools
 import json
+import math
 import os
 import pkgutil
 import re
@@ -864,15 +865,16 @@ def cmd_viewer(args):
         print(f"Regenerated: {html_path}")
 
 
-def _windows_arg(items):
+def _windows_arg(items, corners="x0,y0,x1,y1"):
+    """``--window NAME=...``: name -> the two corners."""
+    from maceff_agentcad.params import BadValue, box, numbers
     out = {}
     for item in items or []:
         name, _, nums = item.partition("=")
-        vals = [float(v) for v in nums.split(",")]
-        if len(vals) != 4:
-            print(f"Error: window {item!r}: expected name=x0,y0,x1,y1", file=sys.stderr)
-            sys.exit(2)
-        out[name] = vals
+        said = f"--window {item!r}"
+        if not name.strip() or not nums:
+            raise BadValue(f"{said}: expected NAME={corners}")
+        out[name] = box(numbers(nums, corners.count(",") + 1, f"{said}: expected NAME={corners}"), said)
     return out
 
 
@@ -1711,15 +1713,16 @@ def cmd_fit(args):
     from maceff_agentcad.overlaps import overlap_words
     from maceff_agentcad import mates
 
-    windows = {}
+    from maceff_agentcad.params import BadValue, box, numbers
+
+    windows = _windows_arg(args.window, "x0,y0,z0,x1,y1,z1")
     nominals = {}
-    for item in args.window or []:
-        name, _, nums = item.partition("=")
-        vals = [float(v) for v in nums.split(",")]
-        if len(vals) != 6:
-            print(f"Error: window {item!r}: expected name=x0,y0,z0,x1,y1,z1", file=sys.stderr)
-            sys.exit(2)
-        windows[name] = vals
+    if args.sweep_steps is not None and args.sweep_steps < 1:
+        raise BadValue(f"--sweep-steps {args.sweep_steps}: a sweep has at least 1 step")
+    if args.travel == 0:
+        raise BadValue("--travel 0: a sweep goes some way along its axis")
+    if args.step is not None and args.step <= 0:
+        raise BadValue(f"--step {args.step:g}: a spacing is above 0 mm")
     a_defs = _parse_defines(args.a_define) if args.a_define else {}
     b_defs = _parse_defines(args.b_define) if args.b_define else {}
     for flag, part, defs in (("--a-define", args.a, a_defs), ("--b-define", args.b, b_defs)):
@@ -1737,9 +1740,13 @@ def cmd_fit(args):
             cp = str(m.get("counterpart", "") or "")
             if sides and ((pair and pair != sides) or (not pair and cp and cp not in sides)):
                 continue
-            windows.setdefault(name, [float(v) for v in m["window"]])
+            try:
+                window = [float(v) for v in m["window"]]
+            except (TypeError, ValueError):
+                raise BadValue(f"--mates-from {args.mates_from}: mate {name}: the window is not six numbers") from None
+            windows.setdefault(name, box(window, f"--mates-from {args.mates_from}: mate {name}: window"))
             nominals.setdefault(name, (m.get("nominal_mm"), m.get("tol_mm")))
-    offset = [float(v) for v in args.offset.split(",")] if args.offset else (0, 0, 0)
+    offset = numbers(args.offset, 3, "--offset") if args.offset else (0, 0, 0)
     transform = None
     frame = None
     pose_info = {}
@@ -1787,10 +1794,10 @@ def cmd_fit(args):
             print(f"Error: --map takes axis=, spin= and offset=, not {', '.join(sorted(unknown))}", file=sys.stderr)
             sys.exit(2)
         try:
-            transform = mates.map_transform(fields.get("axis", "z"), float(fields.get("spin", 0)),
-                                            [float(v) for v in fields.get("offset", "0,0,0").split(",")])
-        except (ValueError, mates.MateError) as e:
-            print(f"Error: --map: {e}", file=sys.stderr)
+            transform = mates.map_transform(fields.get("axis", "z"), numbers(fields.get("spin", "0"), 1, "--map spin")[0],
+                                            numbers(fields.get("offset", "0,0,0"), 3, "--map offset"))
+        except mates.MateError as e:
+            print(f"Error: {e}", file=sys.stderr)
             sys.exit(2)
     try:
         res = fitmod.fit(Path(args.a), Path(args.b), transform=transform,
@@ -2357,9 +2364,16 @@ def main(argv=None):
         parser.parse_args(["session", "--help"])
     _say_ignored(args)
     from maceff_agentcad.gcode.bgcode import BadMagic, BGCodeError, ChecksumMismatch
+    from maceff_agentcad.params import BadValue
     from maceff_agentcad.textfile import FileError
     try:
+        for name, value in vars(args).items():       # float() reads nan and inf, which no option means
+            if isinstance(value, float) and not math.isfinite(value):
+                raise BadValue(f"--{name.replace('_', '-')} {value}: a finite number is needed")
         rc = args.func(args)
+    except BadValue as e:              # an option with a value it does not take
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
     except BGCodeError as e:           # a sliced file that is not what it says it is: a message, not a traceback
         hint = (" (not a binary G-code file: gcode info and gcode thumbnails read only .bgcode)" if isinstance(e, BadMagic)
                 else " (gcode decode and gcode info read past a checksum with --no-verify)"

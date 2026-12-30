@@ -14,7 +14,34 @@ This module holds the coercion so each engine does not grow its own copy.
 
 import ast
 import inspect
-from typing import Any, Callable, Dict, Mapping, Optional
+import math
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+
+class BadValue(ValueError):
+    """An option has a value it does not take; the message names the option and what it takes."""
+
+
+def numbers(text: str, count: int, said: str) -> List[float]:
+    """``count`` numbers separated by commas, or a BadValue that starts with ``said`` (the option as given)."""
+    try:
+        found = [float(word) for word in text.split(",")]
+    except ValueError:
+        found = []
+    if len(found) != count or not all(math.isfinite(v) for v in found):
+        words = {1: "a number", 2: "two numbers", 3: "three numbers", 4: "four numbers", 6: "six numbers"}[count]
+        raise BadValue(f"{said}: {text!r} is not {words}" + (" separated by commas" if count > 1 else ""))
+    return found
+
+
+def box(values: Sequence[float], said: str) -> List[float]:
+    """A window as its two corners; the first one is the lower on every axis, or the window holds nothing."""
+    half = len(values) // 2
+    for axis, low, high in zip("xyz", values[:half], values[half:]):
+        if not low < high:
+            raise BadValue(f"{said}: {axis}0 is {low:g} and {axis}1 is {high:g}; the first corner is the lower one "
+                           f"on every axis")
+    return list(values)
+
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}

@@ -10,6 +10,7 @@ variants would make copies. Values that build the same part as another value are
 that swallows part of the range is seen before anything is printed. The record is schema
 ``maceff_agentcad.variants/1``.
 """
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -101,11 +102,13 @@ def sweep(source: Path, spec: str, defines: Optional[Dict[str, str]] = None,
         build = _execute(str(source)).get("build")
     if not callable(build):
         raise ValueError(f"{source}: a sweep needs a parametric build(**params); this source defines none")
-    _base_values(build, [name], {name: texts[0], **defines})       # the parameter exists and is a number
     try:
         numbers = [float(t) for t in texts]
     except ValueError:
-        raise ValueError(f"--sweep {spec!r}: every value is a number") from None
+        numbers = [math.nan]
+    if not all(math.isfinite(v) for v in numbers):
+        raise ValueError(f"--sweep {spec!r}: every value is a number")
+    _base_values(build, [name], {name: texts[0], **defines})       # the parameter exists and is a number
     runs = [{"value": numbers[i], "as_typed": texts[i], **_build(source, {**defines, name: texts[i]})}
             for i in range(len(texts))]
     built = [r for r in runs if r["ok"]]

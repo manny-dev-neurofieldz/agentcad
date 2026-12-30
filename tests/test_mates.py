@@ -40,6 +40,17 @@ def test_a_malformed_entry_names_the_mate_and_the_key(entry, message):
         mates.parse("bad", entry)
 
 
+@pytest.mark.parametrize("entry, message", [
+    ({"window": [3, 0, 0, -3, 1, 1]}, "x0 is 3 and x1 is -3"),
+    ({"window": [0, 0, 0, 1, 1, "wide"]}, "window must be x0,y0,z0,x1,y1,z1"),
+    ({"window": 5}, "window must be x0,y0,z0,x1,y1,z1"),
+    ({"nominal_mm": "0.1 mm"}, "nominal_mm must be a number, got '0.1 mm'"),
+])
+def test_a_window_or_a_number_that_does_not_read_names_the_mate(entry, message):
+    with pytest.raises(mates.MateError, match="mate m: .*" + message.replace(".", "[.]")):
+        mates.parse("m", entry)
+
+
 def test_load_reads_a_part_toml(tmp_path):
     (tmp_path / "part.toml").write_text(
         '[mates.key_in_slot]\ncounterpart = "slider"\nnominal_mm = 0.15\n'

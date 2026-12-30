@@ -109,3 +109,33 @@ def test_an_error_names_the_users_line_wherever_it_lies(tmp_path, monkeypatch, f
     with pytest.raises(Exception) as failed:
         runpy.run_path(str(tmp_path / "part.py"))
     assert place_in_source(failed.value, str(tmp_path / "part.py")) == " " + place
+
+
+@pytest.mark.parametrize("argv, said", [
+    (["fit", "A", "B", "--offset=[0, 0, 1]"], "--offset: '[0, 0, 1]' is not three numbers separated by commas"),
+    (["fit", "A", "B", "--offset=0,0"], "--offset: '0,0' is not three numbers"),
+    (["fit", "A", "B", "--offset=0,0,nan"], "--offset: '0,0,nan' is not three numbers"),
+    (["fit", "A", "B", "--spin", "nan"], "--spin nan: a finite number is needed"),
+    (["fit", "A", "B", "--window", "1,2,3,4,5,6"], "expected NAME=x0,y0,z0,x1,y1,z1"),
+    (["fit", "A", "B", "--window", "h=a,b,c,d,e,f"], "is not six numbers"),
+    (["fit", "A", "B", "--window", "h=3,3,3,-3,-3,-3"], "x0 is 3 and x1 is -3; the first corner is the lower one"),
+    (["fit", "A", "B", "--map", "offset=1,2"], "--map offset: '1,2' is not three numbers"),
+    (["fit", "A", "B", "--map", "spin=x"], "--map spin: 'x' is not a number"),
+    (["fit", "A", "B", "--sweep", "z", "--sweep-steps", "0"], "--sweep-steps 0"),
+    (["fit", "A", "B", "--sweep", "z", "--travel", "0"], "--travel 0"),
+    (["fit", "A", "B", "--step", "0"], "--step 0"),
+    (["compare", "A", "B", "--window", "w=1,2,3"], "expected NAME=x0,y0,x1,y1"),
+    (["probe", "section", "A", "--planes", "z=x"], "plane spec 'z=x': 'x' is not a number"),
+    (["probe", "section", "A", "--planes", "w=1"], "expected x=|y=|z="),
+    (["variants", "A", "--sweep", "size=1,b"], "every value is a number"),
+    (["variants", "A", "--sweep", "size=1,nan"], "every value is a number"),
+])
+def test_an_option_with_a_value_it_does_not_take_is_refused_by_name(tmp_path, capsys, argv, said):
+    """Not a traceback, not an answer to another question, and (an offset of nan) not a run without an end."""
+    pytest.importorskip("build123d")
+    from maceff_agentcad.cli import main
+    source = tmp_path / "part.py"
+    source.write_text("from build123d import *\n\ndef build(size=4.0):\n    return Box(size, 3, 2)\n")
+    with pytest.raises(SystemExit) as end:
+        main([str(source) if word in ("A", "B") else word for word in argv])
+    assert end.value.code == 2 and said in capsys.readouterr().err
