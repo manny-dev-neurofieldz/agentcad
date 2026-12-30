@@ -90,7 +90,7 @@ It is read from any one of these, told apart by the file's first bytes and not i
 
 ### 1.1 The Default
 
-When `--base-config` is not given, the target reads `base_config` under `[prusaslicer]` in `targets.toml` in the maceff-agentcad user config folder (`$XDG_CONFIG_HOME/maceff-agentcad`, else `~/.config/maceff-agentcad`); a relative path there is relative to that folder.
+When `--base-config` is not given, the target reads `base_config` under `[prusaslicer]` in `targets.toml` in the maceff-agentcad user config folder (`$XDG_CONFIG_HOME/maceff-agentcad`, else `~/.config/maceff-agentcad`); a relative path there is relative to that folder. A key outside a table and a base that is not there are refused with the file's name; a table that is no target's is named in a warning.
 
 ```
 [prusaslicer]

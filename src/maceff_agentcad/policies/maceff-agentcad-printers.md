@@ -55,7 +55,7 @@ A design rule means nothing without the machine it is for: a wall that prints on
 
 Two printers are built in: `mk4`, the Original Prusa MK4 (FDM, 0.4 mm nozzle, 250 x 210 x 220 mm), and `form3`, the Formlabs Form 3 (resin, 145 x 145 x 185 mm).
 
-More come from `printers.toml` in the maceff-agentcad user config folder (`$XDG_CONFIG_HOME/maceff-agentcad`, else `~/.config/maceff-agentcad`) and from a project's `[printers.<name>]` tables in its `maceff-agentcad.toml`. The built-ins come first, then the user file, then the project; a later source replaces an earlier printer of the same name, so a project can describe its own MK4 without touching anyone else's. Every printer records where it was defined.
+More come from `printers.toml` in the maceff-agentcad user config folder (`$XDG_CONFIG_HOME/maceff-agentcad`, else `~/.config/maceff-agentcad`) and from a project's `[printers.<name>]` tables in its `maceff-agentcad.toml`. The built-ins come first, then the user file, then the project; a later source replaces an earlier printer of the same name, so a project can describe its own MK4 without touching anyone else's. Every printer records where it was defined. A name in the user file outside `[printers.<name>]`, and a key that looks like a misspelt one, is named in a warning.
 
 `maceff_agentcad printers` lists the registry as seen from the current folder's project: name, label, process, nozzle, build volume and source. `--json` adds each printer's process defaults.
 

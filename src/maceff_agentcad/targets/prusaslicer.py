@@ -445,6 +445,8 @@ def user_base_config() -> Optional[Path]:
     """The base configuration named under ``[prusaslicer]`` in ``targets.toml`` in the maceff-agentcad user config
     folder, or None when the file or the key is absent. A relative path is relative to that folder."""
     path = printers.user_config_dir() / USER_FILE
+    if path.is_dir():
+        raise TargetError(f"{path} is a folder; the file of that name says what each target starts from")
     if not path.is_file():
         return None
     from maceff_agentcad.config import tomllib
@@ -457,6 +459,14 @@ def user_base_config() -> Optional[Path]:
         raise TargetError(f"cannot read {path}: {e.strerror or e}") from None
     except ValueError as e:
         raise TargetError(str(e)) from None
+    from maceff_agentcad.targets import list_targets
+    loose = [name for name in data if not isinstance(data[name], dict) and name not in list_targets()]
+    if loose:
+        raise TargetError(f"{path}: {', '.join(loose)} is not read: a setting stands in the table of its target, "
+                          f"as [prusaslicer]")
+    for name in data:                            # it may be for a target of a newer version, or of the user's own
+        if name not in list_targets():
+            printers._say(path, f"[{name}] is not read: the targets here are {', '.join(list_targets())}")
     table = data.get("prusaslicer", {})
     if not isinstance(table, dict):
         raise TargetError(f"{path}: [prusaslicer] must be a table")
@@ -470,7 +480,10 @@ def user_base_config() -> Optional[Path]:
     if not isinstance(value, str):
         raise TargetError(f"{path}: base_config must be a path, in quotes")
     chosen = Path(value).expanduser()
-    return chosen if chosen.is_absolute() else path.parent / chosen
+    chosen = chosen if chosen.is_absolute() else path.parent / chosen
+    if not chosen.is_file():
+        raise TargetError(f"{path}: base_config names {chosen}, which is {'a folder' if chosen.is_dir() else 'not there'}")
+    return chosen
 
 
 def base_config_path(options: Dict[str, Any]) -> Path:

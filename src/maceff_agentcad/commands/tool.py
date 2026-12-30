@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 
+from maceff_agentcad.params import BadValue
+
 
 def _tools():
     from maceff_agentcad import bundle
@@ -20,6 +22,8 @@ def _tools():
 def cmd_tool_run(args):
     from maceff_agentcad import bundle
 
+    if args.timeout <= 0:
+        raise BadValue(f"--timeout {args.timeout:g}: a time above 0 seconds")
     tools = _tools()
     tool = tools.get(args.name)
     if tool is None:

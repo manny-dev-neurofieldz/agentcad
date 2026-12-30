@@ -84,7 +84,7 @@ A part whose every face lies on a face of the other, all moved alike, edges and 
 
 ## 2 The Loop-Count Gate
 
-Each `--planes` entry names a section plane: `x=`, `y=` or `z=` followed by a coordinate or `mid` (the middle of each part's own extent on that axis). On each plane the two sections are counted as closed loops, and the gate fails when any plane's counts differ: a hole, a tooth, a slot or a rib that one part has and the other lacks changes the count, whatever the distances say. With no planes there is no gate.
+Each `--planes` entry names a section plane: `x=`, `y=` or `z=` followed by a coordinate or `mid` (the middle of each part's own extent on that axis). On each plane the two sections are counted as closed loops, and the gate fails when any plane's counts differ: a hole, a tooth, a slot or a rib that one part has and the other lacks changes the count, whatever the distances say. A plane that cuts neither part is refused (exit 2): no loops on both sides are equal, and say nothing. With no planes there is no gate.
 
 `--max-loops N` keeps at most N loops per plane for the overlays and windows, and says so when it applies; the counts the gate compares are always the totals on the plane. Without `--planes` there are no loops to cap or to window, so `--max-loops` and `--window` are named on stderr as ignored; so they are when either source is a mesh, which has no exact loops. A cap on an instrument is the instrument's limit, not the part's: a count read from a capped listing elsewhere has hidden teeth before.
 

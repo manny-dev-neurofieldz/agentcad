@@ -682,6 +682,23 @@ def facts(part) -> Dict[str, Any]:
             "counts": {"solids": len(part.solids()), "faces": len(part.faces()), "through_holes": _through_holes(part)}}
 
 
+#: What one length is of another when a unit was lost on the way.
+_UNITS = {1000.0: "metres and millimetres", 25.4: "inches and millimetres", 10.0: "centimetres and millimetres"}
+
+
+def _unit_words(a: Dict[str, Any], b: Dict[str, Any]) -> str:
+    """``; every side 1/1000 of what it was: ...`` when all three sides grew or shrank by the ratio of two units."""
+    pairs = list(zip(a["bbox_size"], b["bbox_size"]))
+    if not all(x > 0 and y > 0 for x, y in pairs):
+        return ""
+    ratios = [y / x for x, y in pairs]
+    for unit, names in _UNITS.items():
+        for factor, said in ((unit, f"{unit:g} times"), (1 / unit, f"1/{unit:g} of")):
+            if all(abs(r / factor - 1) < 1e-3 for r in ratios):
+                return f"; every side is {said} what it was: were {names} mixed up?"
+    return ""
+
+
 def fact_lines(a: Dict[str, Any], b: Dict[str, Any], exact: bool = True) -> List[str]:
     """The measures that differ, original first. Between meshes the faces are triangles, and not counted."""
     out = []
@@ -694,7 +711,7 @@ def fact_lines(a: Dict[str, Any], b: Dict[str, Any], exact: bool = True) -> List
         size = [" x ".join(_n(x) for x in m["bbox_size"]) for m in (a, b)]
         low = ["(" + ", ".join(_n(x) for x in m["bbox_min"]) + ")" for m in (a, b)]
         if max(abs(x - y) for x, y in zip(a["bbox_size"], b["bbox_size"])) >= SAME_MM:
-            out.append(f"box {size[0]} -> {size[1]} mm")
+            out.append(f"box {size[0]} -> {size[1]} mm" + _unit_words(a, b))
         elif max(abs(x - y) for x, y in zip(a["bbox_min"], b["bbox_min"])) >= SAME_MM:
             out.append(f"box {size[0]} mm, its low corner {low[0]} -> {low[1]}")
     for key, name in _COUNTS:

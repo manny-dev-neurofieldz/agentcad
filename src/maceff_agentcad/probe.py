@@ -62,6 +62,23 @@ def naming_the_line(path: str):
         raise FileError(f"{_last_line(e)}{place}") from e
 
 
+#: The kinds of file a part is read from.
+PART_KINDS = (".step", ".stp", ".py", ".stl")
+
+
+def part_file(source: Path) -> Path:
+    """The path of a part file, or a FileError when it is no file or of no kind a part is read from."""
+    source = Path(source)
+    if source.is_dir():
+        raise FileError(f"{source} is a folder: a part is a build123d program, a STEP file or an STL")
+    if not source.is_file():
+        raise FileError(f"{source}: no such file")
+    if source.suffix.lower() not in PART_KINDS:
+        raise FileError(f"{source}: a part is a build123d program (.py), a STEP file (.step, .stp) or an STL (.stl), "
+                        "told by the end of its name")
+    return source
+
+
 def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     """A build123d shape from a STEP file or a build123d program (in-process).
 
@@ -70,6 +87,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     watches, not a session step.
     """
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
+    from maceff_agentcad.engines.subprocess_worker import place_in_source
 
     b3d = _b3d()
     source = Path(source)
@@ -84,11 +102,16 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
             namespace = _execute(path)
             if defines and not callable(namespace.get("build")):
                 raise FileError(f"-D {', '.join(sorted(defines))} can't change {source.name}: it defines no build(**params)")
-            shape = _harvest(b3d, namespace, dict(defines or {}), warnings)
+            try:
+                shape = _harvest(b3d, namespace, dict(defines or {}), warnings)
+            except (LookupError, TypeError, ValueError) as e:
+                if isinstance(e, FileError) or place_in_source(e, path):       # raised in the program: its line is named
+                    raise
+                raise FileError(f"{source.name}: {e}") from e                  # it ran, and left no part
         for w in warnings:
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
         return shape
-    raise ValueError(f"{source}: probes read STEP or build123d programs exactly (probe section and probe rays also read "
+    raise FileError(f"{source}: probes read STEP or build123d programs exactly (probe section and probe rays also read "
                      f"an STL); other meshes only through compare")
 
 
@@ -215,6 +238,8 @@ def section_loops(shape, plane, max_loops: Optional[int] = None) -> List[Dict[st
 
 def _cap_loops(loops: List[Dict[str, Any]], max_loops: Optional[int]) -> List[Dict[str, Any]]:
     """Longest loop first, each carrying the plane's total; a cap is printed and recorded, never silent."""
+    if max_loops is not None and max_loops < 1:
+        raise BadValue(f"--max-loops {max_loops}: at least 1 loop is kept")
     loops.sort(key=lambda L: -L["length"])
     total = len(loops)
     if max_loops is not None and total > max_loops:
@@ -503,6 +528,8 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     from maceff_agentcad import changes
     result: Dict[str, Any] = {"original": str(original), "candidate": str(candidate), "planes": [], "gate": None}
     exact = all(Path(p).suffix.lower() in (".step", ".stp", ".py") for p in (original, candidate))
+    for p in (original, candidate):
+        part_file(p)
     # each source is run once, whatever is read off it
     so, sc = (load_shape(p, d) if Path(p).suffix.lower() != ".stl" else None
               for p, d in ((original, None), (candidate, defines)))
@@ -510,6 +537,8 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
                        "candidate": changes.facts(Path(candidate) if sc is None else sc)}
     result["differences"] = changes.fact_lines(result["facts"]["original"], result["facts"]["candidate"], exact)
     if exact:
+        for spec in planes:
+            _refuse_missed(spec, result["facts"]["original"], result["facts"]["candidate"])
         result["faces"] = changes.face_changes(so, sc)
     if exact and planes:
         gate_ok = True
@@ -551,6 +580,18 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     except ImportError as e:
         result["deviation_surface_error"] = f"scipy unavailable: {e}"
     return result
+
+
+def _refuse_missed(spec: str, *facts: Dict[str, Any]) -> None:
+    """Refuse a plane that cuts neither part: no loops on both sides are equal, and would pass the gate."""
+    axis, coord = plane_spec(spec, (0.0, 0.0, 0.0))
+    if spec.partition("=")[2].strip() == "mid":
+        return
+    k = "xyz".index(axis)
+    spans = [(f["bbox_min"][k], f["bbox_min"][k] + f["bbox_size"][k]) for f in facts]
+    if all(coord < low - 1e-6 or coord > high + 1e-6 for low, high in spans):
+        said = " and ".join(dict.fromkeys(f"{low:.6g} to {high:.6g}" for low, high in spans))
+        raise BadValue(f"--planes {spec}: it cuts neither part, so it would compare nothing; they span {axis} {said}")
 
 
 def plane_axes(spec: str) -> Tuple[int, int]:
