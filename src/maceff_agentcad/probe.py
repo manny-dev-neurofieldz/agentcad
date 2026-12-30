@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from maceff_agentcad.params import BadValue, numbers
+from maceff_agentcad.textfile import Damaged, FileError
 
 # --- shapes -------------------------------------------------------------------
 
@@ -49,7 +50,6 @@ def naming_the_line(path: str):
     the kernel; what was not raised in the program passes unchanged."""
     from maceff_agentcad.engines.build123d_worker import _last_line
     from maceff_agentcad.engines.subprocess_worker import place_in_source
-    from maceff_agentcad.textfile import FileError
 
     try:
         yield
@@ -71,14 +71,12 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     """
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
 
-    from maceff_agentcad.textfile import FileError
-
     b3d = _b3d()
     source = Path(source)
     if source.suffix.lower() in (".step", ".stp"):
         if defines:
             print(f"maceff_agentcad: -D ignored: {source.name} is a STEP file, which has no parameters", file=sys.stderr)
-        return b3d.import_step(str(source))
+        return _import_step(b3d, source)
     if source.suffix.lower() == ".py":
         warnings: List[str] = []
         path = str(source.absolute())
@@ -98,6 +96,19 @@ def loose_faces(shape) -> int:
     """How many faces of the shape belong to none of its solids."""
     inside = {f for s in shape.solids() for f in s.faces()}
     return sum(f not in inside for f in shape.faces())
+
+
+def _import_step(b3d, source: Path):
+    """The shape of a STEP file. The kernel answers a file it cannot read with an empty shape, of volume 0 and valid."""
+    if not source.is_file():
+        raise FileError(f"{source}: no such file")
+    shape = b3d.import_step(str(source))
+    if getattr(shape, "_wrapped", None) is None or not shape.vertices():
+        if b"END-ISO-10303-21" in source.read_bytes()[-200:]:
+            raise FileError(f"{source}: a whole STEP file with no shape in it: what it was exported from was empty, or had "
+                            "only sketches")
+        raise Damaged(source, "STEP", f"nothing was found in its {source.stat().st_size:,} bytes")
+    return shape
 
 
 def require_solid(shape, name: str, what: str) -> None:
@@ -180,12 +191,6 @@ def section_loops(shape, plane, max_loops: Optional[int] = None) -> List[Dict[st
     b3d = _b3d()
     cut = b3d.section(shape, section_by=plane) if hasattr(b3d, "section") else None
     faces = list(cut.faces()) if cut is not None else []
-    if not faces:
-        # a plane that grazes nothing, or a shape without solids: try the edges
-        try:
-            faces = list((shape & b3d.Plane(plane).to_face() if False else []) or [])
-        except Exception:
-            faces = []
     wires = []
     for f in faces:
         wires.append(f.outer_wire())
@@ -734,7 +739,6 @@ def record_calls(source: Path, defines: Optional[Dict[str, str]] = None) -> Tupl
     from build123d.topology.three_d import Mixin3D
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
     from maceff_agentcad.engines.subprocess_worker import users_file
-    from maceff_agentcad.textfile import FileError
 
     path = str(Path(source).resolve())
     folder = str(Path(path).parent)

@@ -1233,3 +1233,15 @@ def test_what_moved_names_text_that_moved_where_no_field_or_line_did_and_a_key_t
     assert said == "r.json: the text moved but no field did", said
     said = _moved(run("x", '{"a": 1}'), run("x", '{"a": 1, "c": 2}'), tmp_path)
     assert said == "r.json: c: absent then 2", said
+
+
+def test_an_option_that_takes_several_values_keeps_all_of_them_when_it_is_given_twice():
+    """`--planes z=1 --planes z=2` cut the part at z=2 alone, and nothing said so."""
+    import argparse
+    seen = 0
+    for path in _leaves(cli.build_parser()):
+        for action in _command_parser(path)._actions:
+            if action.option_strings and action.nargs in ("*", "+"):
+                seen += 1
+                assert isinstance(action, argparse._ExtendAction), (path, action.option_strings)
+    assert seen >= 6

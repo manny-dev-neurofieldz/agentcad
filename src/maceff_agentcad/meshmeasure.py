@@ -15,23 +15,39 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from maceff_agentcad.textfile import Damaged
+
 
 def read_stl(path: Path) -> Tuple["Any", "Any"]:
-    """Vertices (N, 3) and triangle index rows (M, 3) from a binary or ASCII STL."""
+    """Vertices (N, 3) and triangle index rows (M, 3) from a binary or ASCII STL. Damaged (a ValueError) for a file
+    that is neither, or that ends before its last triangle: the part of a mesh that is there would pass for the whole."""
     import numpy as np
 
     data = Path(path).read_bytes()
-    if data[:5] == b"solid" and b"vertex" in data[:4096] and not _looks_binary(data):
+    if data[:5] == b"solid" and (b"vertex" in data[:4096] or b"endsolid" in data[:4096]) and not _looks_binary(data):
         pts = []
-        for line in data.decode("ascii", errors="replace").splitlines():
+        for n, line in enumerate(data.decode("ascii", errors="replace").splitlines(), 1):
             parts = line.split()
-            if len(parts) == 4 and parts[0] == "vertex":
-                pts.append([float(parts[1]), float(parts[2]), float(parts[3])])
+            if parts and parts[0] == "vertex":
+                try:
+                    x, y, z = parts[1:]
+                    pts.append([float(x), float(y), float(z)])
+                except ValueError:
+                    raise Damaged(path, "an STL", f"line {n} is not a vertex with three numbers") from None
+        if len(pts) % 3 or b"endsolid" not in data[-4096:]:
+            raise Damaged(path, "an STL", f"it stops after {len(pts) // 3} triangles, without its last line")
         V = np.array(pts, dtype=np.float64).reshape(-1, 3)
     else:
+        if len(data) < 84:
+            raise Damaged(path, "an STL", f"it holds {len(data)} bytes, and the header alone is 84")
         count = struct.unpack_from("<I", data, 80)[0]
+        if len(data) < 84 + 50 * count:
+            raise Damaged(path, "an STL", f"where an STL counts its triangles it says {count:,}, and there is room for "
+                                          f"{(len(data) - 84) // 50:,}")
         rec = np.frombuffer(data, dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]), count=count, offset=84)
         V = rec["v"].astype(np.float64).reshape(-1, 3)
+    if not np.isfinite(V).all():
+        raise Damaged(path, "an STL", f"{int((~np.isfinite(V).all(axis=1)).sum())} of its vertices are not at any place (nan or inf)")
     F = np.arange(len(V)).reshape(-1, 3)
     return V, F
 

@@ -1075,7 +1075,7 @@ def test_against_a_file_that_is_not_a_step_is_an_error_not_a_part_with_nothing_a
     junk.write_text("this is not a STEP file\n")
     with pytest.raises(SystemExit) as exc:
         sketches([DUMP, "--against", junk], capsys)
-    assert exc.value.code == 1 and "no geometry could be read" in capsys.readouterr().err
+    assert exc.value.code == 1 and "can't be read as STEP" in capsys.readouterr().err
 
 
 @needs_build123d
