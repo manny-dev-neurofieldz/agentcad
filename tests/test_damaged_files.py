@@ -47,6 +47,16 @@ def test_the_refusal_says_what_is_wrong(tmp_path, capsys, data, says):
     assert "mesh_error" in measure_stl(path)            # an engine's own export is still measured, never raised
 
 
+def test_a_text_of_two_solids_is_whole_only_with_the_end_of_the_last(tmp_path):
+    path, two = tmp_path / "a.stl", text(TRIANGLES) + text(TRIANGLES)
+    path.write_bytes(two + b"\n" * 5000)
+    assert len(read_stl(path)[1]) == 4
+    for n in range(len(two) // 2 + 2, len(two) - 12):
+        path.write_bytes(two[:n])
+        with pytest.raises(Damaged):
+            read_stl(path)
+
+
 def test_an_empty_mesh_and_bytes_after_the_last_triangle_are_no_damage(tmp_path):
     path = tmp_path / "a.stl"
     for data, count in ((b"solid x\nendsolid x\n", 0), (binary([]), 0), (binary(TRIANGLES) + b"made by hand", 2)):
@@ -66,6 +76,24 @@ def test_a_step_file_nothing_is_read_from_is_not_a_part_of_volume_0(tmp_path, ca
                      ("fit", whole, bad)):
             rc, out, err = run_cli(capsys, *argv)
             assert rc and "bad.step" in err and says in err and "Traceback" not in err and "volume 0" not in out, argv
+
+
+@needs_kernel
+def test_a_step_file_with_a_stretch_missing_is_refused_wherever_it_is(tmp_path):
+    """Read as three bodies of four, as a volume of 1e98, or not at all: the kernel crashed."""
+    import build123d as b3d
+
+    from maceff_agentcad.probe import load_shape
+    whole, bad = tmp_path / "whole.step", tmp_path / "bad.step"
+    b3d.export_step(b3d.Compound([b3d.Pos(10 * i) * b3d.Box(1, 2, 3 + i) for i in range(4)]), str(whole))
+    lines = whole.read_bytes().splitlines(True)
+    data = next(i for i, line in enumerate(lines) if line.startswith(b"DATA")) + 1
+    whole.write_bytes(b"".join([*lines[:data], b"/* it's #999999 */\n", *lines[data:]]))
+    assert len(load_shape(whole).solids()) == 4
+    for at in range(data + 5, len(lines) - 30, (len(lines) - data) // 16):
+        bad.write_bytes(b"".join(lines[:at] + lines[at + 20:]))
+        with pytest.raises(Damaged, match="line\\(s\\) that are not in it"):
+            load_shape(bad)
 
 
 @needs_kernel
