@@ -100,8 +100,9 @@ def _inside_out(shape) -> None:
         if solid.volume < -1e-9:
             which = f"body {n} of the part" if len(solids) > 1 else "the part"
             raise FileError(f"{which} has a volume of {solid.volume:.6g} mm^3: it is inside out. A cut or a join went wrong in "
-                            "the kernel, and features may be missing; make the cuts in another order, or move a face that "
-                            "only touches another by a little")
+                            "the kernel, and features may be missing (make the cuts in another order, or move a face that "
+                            "only touches another by a little), or a mesh the program read is wound inward "
+                            "(Solid(part.wrapped.Reversed()) turns it)")
 
 
 def _harvest(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
@@ -163,7 +164,8 @@ def _rank(shape):
     """Bigger, more solid things win when no product name is given."""
     try:
         if shape.solids():
-            return (3, float(shape.volume))
+            from maceff_agentcad.extent import volume_of
+            return (3, volume_of(shape))
         if shape.faces():
             return (2, float(shape.area))
         if shape.edges():
@@ -260,9 +262,10 @@ def _measure(b3d, shape, short_edge_mm: float = 0.25) -> Dict[str, Any]:
         m["bbox_min"], m["bbox_size"], _ = part_box(shape)
     except Exception as e:  # kernel call on user geometry: anything can come back
         m["bbox_error"] = _last_line(e)
+    from maceff_agentcad.extent import volume_of
     for name in ("volume", "area"):
         try:
-            m[name] = float(getattr(shape, name))
+            m[name] = volume_of(shape) if name == "volume" else float(getattr(shape, name))
         except Exception as e:
             m[f"{name}_error"] = _last_line(e)
     try:
@@ -623,10 +626,13 @@ def run(job: Dict[str, Any], out: Dict[str, Any]) -> None:
     t0 = time.monotonic()
     b3d = _bootstrap()
     from maceff_agentcad import annotate
-    with in_source_folder(job["source_path"]):
+    from maceff_agentcad.engines.kernelwatch import watching
+    with in_source_folder(job["source_path"]), watching(job["source_path"], out["warnings"].append) as records:
         namespace = _execute(job["source_path"])
         shape = _harvest(b3d, namespace, job.get("defines") or {}, out["warnings"])
     out["metadata"] = _measure(b3d, shape, float(job.get("short_edge_mm") or 0.25))
+    if records:
+        out["metadata"]["build_warnings"] = records
     notes = annotate.records()
     if notes:
         out["metadata"]["qc_annotations"] = notes

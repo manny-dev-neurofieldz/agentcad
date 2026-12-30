@@ -139,7 +139,36 @@ def _over(f, g) -> bool:
         thin = min(hi - lo, hi2 - lo2) <= SAME_MM
         if min(hi, hi2) - max(lo, lo2) <= (-SAME_MM if thin else SAME_MM):
             return False
+    if f["kind"] == "plane":
+        return _shared_area(f, g) > SAME_MM ** 2
+    if f["kind"] == "cylinder" and "axis" in f:                     # how far each reaches along the axis they share
+        (a, b), (c, d) = _reach(f, f["axis"]), _reach(g, f["axis"])
+        return min(b, d) - max(a, c) > SAME_MM
     return True
+
+
+def _shared_area(f, g) -> float:
+    """How much of one flat side lies on another of the same plane. Their boxes tell it only while the part lies straight."""
+    if abs(f["area"] - g["area"]) < SAME_MM and math.dist(f["at"], g["at"]) < SAME_MM:
+        return f["area"]
+    if math.dist(f["normal"], g["normal"]) > 1e-7:
+        return f["area"]            # the kernel finds nothing where two planes cross; the boxes have said that they do
+    from build123d import Vector
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    beside = g["face"].translate(Vector(*(x * (f["level"] - g["level"]) for x in f["normal"])))
+    common, held = BRepAlgoAPI_Common(f["face"].wrapped, beside.wrapped), GProp_GProps()
+    if not common.IsDone():
+        return f["area"]
+    BRepGProp.SurfaceProperties_s(common.Shape(), held)
+    return held.Mass()
+
+
+def _reach(f, axis) -> Tuple[float, float]:
+    """From where to where a round side goes along its axis."""
+    along = [_dot(_v(e.position_at(t)), axis) for e in f["face"].edges() for t in (0.0, 0.25, 0.5, 0.75)]
+    return (min(along), max(along)) if along else (-math.inf, math.inf)
 
 
 def _elsewhere(faces, others, same) -> List[Dict[str, Any]]:
@@ -323,11 +352,14 @@ def _pair_words(f, g) -> str:
 
 
 def _together(faces) -> List[List[Dict[str, Any]]]:
-    """Faces whose boxes touch, as one group: the sides of a pocket or of a boss."""
+    """Faces that touch, as one group: the sides of a pocket or of a boss."""
+    def touch(f, h):        # their boxes first, which is quick; of a part that lies askew they touch where the faces don't
+        return all(f["low"][k] <= h["high"][k] + SAME_MM and h["low"][k] <= f["high"][k] + SAME_MM for k in range(3)) \
+            and f["face"].distance_to(h["face"]) < SAME_MM
+
     groups: List[List[Dict[str, Any]]] = []
     for f in faces:
-        near = [g for g in groups if any(all(f["low"][k] <= h["high"][k] + SAME_MM and h["low"][k] <= f["high"][k] + SAME_MM
-                                             for k in range(3)) for h in g)]
+        near = [g for g in groups if any(touch(f, h) for h in g)]
         groups = [g for g in groups if not any(g is n for n in near)] + [[f] + [h for g in near for h in g]]
     return groups
 
@@ -615,7 +647,8 @@ def face_changes(original, candidate) -> Dict[str, Any]:
     old, new = read_faces(original), read_faces(candidate)
     if max(len(old), len(new)) > MAX_FACES:
         return {"note": f"{max(len(old), len(new))} faces: not set beside each other one by one"}
-    was, now = float(original.volume), float(candidate.volume)
+    from maceff_agentcad.extent import volume_of
+    was, now = volume_of(original), volume_of(candidate)
     # a hollow and a body of its shape have the same faces: the number of bodies tells them apart. The kernel's volume
     # of one free-form part, turned, differs by as much as a small hollow, so it is asked roughly
     alike = len(original.solids()) == len(candidate.solids()) and abs(now - was) <= 1e-2 * max(abs(was), abs(now)) + 1e-3
@@ -676,9 +709,9 @@ def facts(part) -> Dict[str, Any]:
         md = measure_stl(part)
         return {k: md[k] for k in ("volume", "bbox_min", "bbox_size", "counts") if k in md}
     from maceff_agentcad.engines.build123d_worker import _through_holes
-    from maceff_agentcad.extent import part_box
+    from maceff_agentcad.extent import part_box, volume_of
     low, size, _ = part_box(part)
-    return {"volume": float(part.volume), "bbox_min": list(low), "bbox_size": list(size),
+    return {"volume": volume_of(part), "bbox_min": list(low), "bbox_size": list(size),
             "counts": {"solids": len(part.solids()), "faces": len(part.faces()), "through_holes": _through_holes(part)}}
 
 

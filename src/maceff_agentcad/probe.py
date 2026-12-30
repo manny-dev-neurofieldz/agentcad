@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad.extent import volume_of
 from maceff_agentcad.params import BadValue, numbers
 from maceff_agentcad.textfile import Damaged, FileError
 
@@ -87,6 +88,7 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     watches, not a session step.
     """
     from maceff_agentcad.engines.build123d_worker import _execute, _harvest, in_source_folder
+    from maceff_agentcad.engines.kernelwatch import watching
     from maceff_agentcad.engines.subprocess_worker import place_in_source
 
     b3d = _b3d()
@@ -98,7 +100,8 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
     if source.suffix.lower() == ".py":
         warnings: List[str] = []
         path = str(source.absolute())
-        with in_source_folder(path), naming_the_line(path):        # build() runs there too, as in the worker
+        with in_source_folder(path), naming_the_line(path), watching(path, lambda said: print(
+                f"maceff_agentcad probe: {said}", file=sys.stderr)):           # build() runs there too, as in the worker
             namespace = _execute(path)
             if defines and not callable(namespace.get("build")):
                 raise FileError(f"-D {', '.join(sorted(defines))} can't change {source.name}: it defines no build(**params)")
@@ -151,8 +154,8 @@ def require_solid(shape, name: str, what: str) -> None:
     if not list(shape.solids()):
         raise ValueError(f"{name} has no solid, only surfaces: {what} can't be measured, and 0 would say nothing. "
                          "Close it into a solid (build123d: Solid(Shell(faces)))")
-    if not shape.volume > 1e-12:
-        raise ValueError(f"{name} has a volume of {shape.volume:.3g} mm^3: {what} can't be measured on it")
+    if not volume_of(shape) > 1e-12:
+        raise ValueError(f"{name} has a volume of {volume_of(shape):.3g} mm^3: {what} can't be measured on it")
     loose = loose_faces(shape)
     if loose:
         print(f"maceff_agentcad: {name} has {loose} face(s) that belong to no solid: {what} leaves them out", file=sys.stderr)
@@ -998,7 +1001,7 @@ def fillet_probe(source: Path, at: Optional[str] = None, index: Optional[int] = 
         out["no_part"] = "the selected edges carry no parent shape; select from part.edges() or part.faces()[i].edges()"
         return out
     solid = bool(live.solids())
-    out["live_part"] = {"volume": float(live.volume) if solid else None, "area": float(live.area), "solids": len(live.solids()),
+    out["live_part"] = {"volume": volume_of(live) if solid else None, "area": float(live.area), "solids": len(live.solids()),
                         "faces": len(live.faces()), "edges": len(live.edges()), "is_valid": bool(live.is_valid)}
 
     def vkey(v):
