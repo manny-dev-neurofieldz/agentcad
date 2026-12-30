@@ -33,11 +33,17 @@ def refuse(args) -> None:
     """BadValue when a place the command line names cannot be written to. Nothing is created here."""
     for option, value, kind in named(args):
         path = Path(value)
+        if not value:
+            raise BadValue(f"{option} '': name a {kind}")
         try:
             if kind == FILE and path.is_dir():
                 raise BadValue(f"{option} {value}: this is a folder; name a file")
             if kind == FOLDER and path.exists() and not path.is_dir():
                 raise BadValue(f"{option} {value}: this is a file; name a folder")
+            if path.exists() and not path.is_dir():     # written over in place, whatever its folder allows: /dev/null
+                if not os.access(path, os.W_OK):
+                    raise BadValue(f"{option} {value}: this file can't be written to")
+                continue
             at = path if path.is_dir() else path.parent
             while not at.exists():
                 at = at.parent
@@ -45,8 +51,8 @@ def refuse(args) -> None:
             raise BadValue(f"{option} {value}: {e.strerror or e}") from None
         if not at.is_dir():
             raise BadValue(f"{option} {value}: {at} is a file, not a folder")
-        if not os.access(at, os.W_OK | os.X_OK) or kind == FILE and path.exists() and not os.access(path, os.W_OK):
-            raise BadValue(f"{option} {value}: {path if path.is_file() else at} can't be written to")
+        if not os.access(at, os.W_OK | os.X_OK):
+            raise BadValue(f"{option} {value}: {at} can't be written to")
 
 
 def failed(e: OSError, args) -> Optional[str]:

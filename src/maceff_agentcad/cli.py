@@ -2445,7 +2445,8 @@ def main(argv=None):
         try:
             _main(argv)
         finally:
-            sys.stdout.flush()         # here, and not at the end of Python, where nobody can answer for it
+            if sys.stdout is not None:     # the caller may have closed it (`>&-`)
+                sys.stdout.flush()     # here, and not at the end of Python, where nobody can answer for it
     except OSError as e:               # what was printed did not all get out
         if not isinstance(e, BrokenPipeError) and e.errno != errno.ENOSPC:
             raise

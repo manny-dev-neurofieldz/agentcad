@@ -52,6 +52,28 @@ def test_every_command_that_writes_refuses_what_it_cannot_write_to(tmp_path, nam
         outputs.refuse(asked(name, action, tmp_path / "x"))
 
 
+def test_a_file_that_may_be_written_is_no_matter_of_its_folder(tmp_path, monkeypatch):
+    def given(value):
+        return argparse.Namespace(command="variants", output=str(value))
+    there = tmp_path / "w.json"
+    there.write_text("")
+    monkeypatch.setattr(os, "access", lambda path, mode: str(path) == str(there))
+    outputs.refuse(given(there))
+    with pytest.raises(BadValue, match="can't be written to"):
+        outputs.refuse(given(tmp_path / "new.json"))
+    monkeypatch.setattr(os, "access", lambda *a: False)
+    with pytest.raises(BadValue, match="this file can't be written to"):
+        outputs.refuse(given(there))
+    with pytest.raises(BadValue, match="-o '': name a file"):
+        outputs.refuse(given(""))
+
+
+def test_a_closed_output_is_no_fault(monkeypatch):
+    monkeypatch.setattr(cli, "_main", lambda argv: None)
+    monkeypatch.setattr(sys, "stdout", None)
+    cli.main(["info"])
+
+
 def test_nothing_is_read_when_the_place_is_refused(tmp_path, capsys):
     (tmp_path / "file").write_text("")
     rc, out, err = run_cli(capsys, "probe", "section", tmp_path / "nosuch.step", "--plane", "z=0", "-o", tmp_path / "file" / "x.json")
