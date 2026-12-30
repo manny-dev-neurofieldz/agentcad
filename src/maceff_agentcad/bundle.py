@@ -47,6 +47,10 @@ class Argument:
     choices: Optional[Tuple[Any, ...]] = None
     required: bool = False
     repeat: bool = False
+    #: An option that also stands alone, with no value (``--record``): an empty list gives it so.
+    alone: bool = False
+    #: How the command's help writes the value (``X,Y,Z``, ``VAR=VAL``), when it does.
+    form: str = ""
 
 
 @dataclass(frozen=True)
@@ -144,7 +148,8 @@ def _argument(action) -> Optional[Argument]:
     return Argument(name=action.dest, flags=flags, help=(action.help or "").replace("%(default)s", str(action.default)),
                     kind=kind, type=_TYPES.get(action.type, "string"),
                     choices=tuple(action.choices) if action.choices is not None else None,
-                    required=required, repeat=repeat and not several)
+                    required=required, repeat=repeat and not several, alone=bool(flags) and action.nargs == "*",
+                    form=action.metavar if isinstance(action.metavar, str) else "")
 
 
 def tools_of(parser) -> Tuple[Tool, ...]:
@@ -188,9 +193,9 @@ def argv_for(tool: Tool, values: Dict[str, Any]) -> List[str]:
             elif v is not False:
                 raise BundleError(f"{tool.name}: {a.name} is a flag, given true or false, not {v!r}")
             continue
-        items = [str(x) for x in v] if a.kind == "list" else [str(v)]
-        if a.kind == "list" and isinstance(v, (str, bytes)):
-            raise BundleError(f"{tool.name}: {a.name} takes a list")
+        if a.kind == "list" and not isinstance(v, (list, tuple)):
+            raise BundleError(f"{tool.name}: {a.name} takes a list{_as(a, True)}, not {v!r}")
+        items = [_word(tool, a, x) for x in (v if a.kind == "list" else [v])]
         if not a.flags:
             positionals += items
         elif a.kind == "list" and not a.repeat:
@@ -198,11 +203,29 @@ def argv_for(tool: Tool, values: Dict[str, Any]) -> List[str]:
             if dashed:          # several values follow one option as separate words: a dash would start an option
                 raise BundleError(f"{tool.name}: {a.name} ({a.flags[0]}) takes several values as separate words, "
                                   f"so an item starting with a dash would be read as another option: {dashed[0]!r}")
-            if items:
+            if items or a.alone:
                 options += [a.flags[0], *items]
         else:
             options += [_joined(a.flags, item) for item in items]
     return list(tool.path) + options + (["--"] + positionals if positionals else [])
+
+
+def _as(a: Argument, several: bool) -> str:
+    """How a value is written, for a refusal, when the command's help says."""
+    if not a.form:
+        return ""
+    return f' such as ["{a.form}"]' if several else f' written "{a.form}"'
+
+
+def _word(tool: Tool, a: Argument, value: Any) -> str:
+    """One value as the command line's word for it. A list, an object or true/false where a number or a text goes is
+    refused: written out, it would reach the command as a text nobody meant."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        what = "a list of single values" if a.kind == "list" else "one value"
+        raise BundleError(f"{tool.name}: {a.name} takes {what}{_as(a, a.kind == 'list')}, not {value!r}")
+    if a.type == "integer" and isinstance(value, float) and value.is_integer():
+        value = int(value)             # JSON does not tell 3.0 from 3
+    return str(value)
 
 
 def _joined(flags: Tuple[str, ...], value: str) -> str:
@@ -224,7 +247,9 @@ def tool_schema(tool: Tool) -> Dict[str, Any]:
                 prop["enum"] = list(a.choices)
             if a.kind == "list":
                 prop = {"type": "array", "items": prop}
-        said = a.help or a.name
+        said = (a.help or a.name) + (f"; {a.form}" if a.form and a.form not in (a.help or "") and a.kind != "flag" else "")
+        if a.alone:
+            said += "; [] gives the option with no value"
         prop["description"] = said + (f" ({', '.join(a.flags)})" if a.flags else " (positional)")
         properties[a.name] = prop
     return {"name": tool.name,

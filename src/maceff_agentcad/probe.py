@@ -34,6 +34,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad.params import BadValue, numbers
+
 # --- shapes -------------------------------------------------------------------
 
 def _b3d():
@@ -102,12 +104,12 @@ def plane_spec(spec: str, centre: Optional[Sequence[float]] = None) -> Tuple[str
     axis, _, value = spec.partition("=")
     axis = axis.strip().lower()
     if axis not in ("x", "y", "z") or not value:
-        raise ValueError(f"plane spec {spec!r}: expected x=|y=|z= followed by a number or 'mid'")
+        raise BadValue(f"plane spec {spec!r}: expected x=|y=|z= followed by a number or 'mid'")
     if value.strip() == "mid":
         if centre is None:
             raise ValueError("'mid' needs a shape")
         return axis, float(centre["xyz".index(axis)])
-    return axis, float(value)
+    return axis, numbers(value, 1, f"plane spec {spec!r}")[0]
 
 
 def parse_plane(spec: str, shape=None):

@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad.params import BadValue, box
+
 Vec = Tuple[float, float, float]
 _FILES = ("maceff-agentcad.toml", "job.toml", "part.toml")
 
@@ -78,15 +80,27 @@ def _datum(name: str, key: str, value) -> Datum:
 
 def parse(name: str, entry: Dict[str, Any]) -> Mate:
     """One ``[mates.<name>]`` table as a Mate."""
-    mate = Mate(name=name,
-                window=[float(v) for v in entry["window"]] if "window" in entry else None,
-                nominal_mm=float(entry["nominal_mm"]) if "nominal_mm" in entry else None,
-                tol_mm=float(entry["tol_mm"]) if "tol_mm" in entry else None,
+    def number(key: str) -> Optional[float]:
+        try:
+            return float(entry[key]) if key in entry else None
+        except (TypeError, ValueError):
+            raise MateError(f"mate {name}: {key} must be a number, got {entry[key]!r}") from None
+
+    try:
+        window = [float(v) for v in entry["window"]] if "window" in entry else None
+    except (TypeError, ValueError):
+        raise MateError(f"mate {name}: window must be x0,y0,z0,x1,y1,z1, got {entry['window']!r}") from None
+    mate = Mate(name=name, window=window, nominal_mm=number("nominal_mm"), tol_mm=number("tol_mm"),
                 parts=list(entry["parts"]) if "parts" in entry else None,
                 counterpart=entry.get("counterpart"),
                 dimensions=dict(entry.get("dimensions") or {}))
-    if mate.window is not None and len(mate.window) != 6:
-        raise MateError(f"mate {name}: window must be x0,y0,z0,x1,y1,z1")
+    if mate.window is not None:
+        if len(mate.window) != 6 or not all(math.isfinite(v) for v in mate.window):
+            raise MateError(f"mate {name}: window must be x0,y0,z0,x1,y1,z1")
+        try:
+            box(mate.window, f"mate {name}: window")
+        except BadValue as e:
+            raise MateError(str(e)) from None
     for key in ("axis", "rim_plane", "key_line"):
         if key in entry:
             setattr(mate, key, _datum(name, key, entry[key]))
