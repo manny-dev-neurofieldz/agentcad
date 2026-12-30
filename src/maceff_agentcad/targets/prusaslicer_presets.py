@@ -15,7 +15,7 @@ presets themselves, and says where each key came from:
 The vendor bundle is the ``.ini`` the slicer ships (``resources/profiles/<Vendor>.ini``): sections
 ``[printer:NAME]``, ``[print:NAME]``, ``[filament:NAME]`` and ``[printer_model:ID]``; a section pulls in others
 with ``inherits = A; B`` (later parents override earlier ones, the section's own keys override all); a name in
-``*...*`` is an abstract template. The ``compatible_printers_condition`` expressions are not evaluated here.
+``*...*`` is an abstract template. Whether three presets belong together is ``prusaslicer_conditions``.
 """
 
 import hashlib
@@ -132,6 +132,18 @@ class Bundle:
                 values[key] = value
                 ancestor[key] = name
         chain.append(name)
+
+    def link(self, kind: str, name: str, key: str, _below: Tuple[str, ...] = ()) -> Optional[str]:
+        """What a preset says of the presets it belongs with (one of STRUCTURAL_KEYS), through its ``inherits``
+        chain as ``resolve`` reads it; None when nothing in the chain says it."""
+        section = self.sections.get((kind, name), {})
+        if key in section:
+            return section[key]
+        for parent in reversed([_clean_name(p) for p in section.get("inherits", "").split(";")]):
+            said = self.link(kind, parent, key, _below + (name,)) if parent and parent not in _below else None
+            if said is not None:
+                return said
+        return None
 
     def owned_keys(self, kind: str) -> frozenset:
         """Every setting any section of ``kind`` in the bundle carries: the keys a preset of that kind owns."""
