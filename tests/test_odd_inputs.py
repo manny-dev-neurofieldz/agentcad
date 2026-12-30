@@ -98,6 +98,14 @@ def test_a_slip_in_the_printers_file_is_named_once(settings, capsys, text, says)
     assert rc == 0 and err.count(says) == 1 and "printers.toml" in err and "mk4" in out
 
 
+def test_a_project_file_with_a_mistake_costs_the_list_only_its_own_printers(settings, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for text, says in (('[output]\nimage_size = "big"\n', "image_size"), ("[printers.my\n", "maceff-agentcad.toml")):
+        (tmp_path / "maceff-agentcad.toml").write_text(text)
+        rc, out, err = run_cli(capsys, "printers", "--json")
+        assert rc == 0 and '"mk4"' in out and says in err and "printers of this project are not listed" in err
+
+
 def test_a_right_printers_file_says_nothing_and_a_folder_of_its_name_does(settings, capsys):
     path = settings / "printers.toml"
     path.write_text('[printers.my]\nprocess = "fdm"\nbuild_volume = [9, 9, 9]\nbought = 2024\n')
