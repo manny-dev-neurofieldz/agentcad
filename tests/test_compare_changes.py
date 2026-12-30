@@ -401,3 +401,36 @@ def test_a_group_that_went_far_keeps_who_is_who(old, new):
     from maceff_agentcad.changes import _as_a_group
     n = len(old)
     assert _as_a_group(old, new[::-1]) == [(k, n - 1 - k) for k in range(n)]
+
+
+def test_a_change_is_told_the_same_however_both_parts_lie():
+    """The floor of a cone-ended pocket that moved was told while the part lay straight, and not when it was turned: the
+    upright boxes of the old floor and the new one then share a corner."""
+    import build123d as b3d
+    from maceff_agentcad.changes import face_changes
+
+    def part(x):
+        return b3d.Box(40, 30, 12) - b3d.Pos(x, 4, 5) * b3d.Cone(1, 3, 2)
+
+    def posts(x):
+        return b3d.Box(40, 30, 4) + b3d.Pos(-10, 0, 5) * b3d.Box(4, 6, 6) + b3d.Pos(x, 0, 5) * b3d.Box(4, 6, 6)
+
+    for make, was, now in ((part, 0.5, 2.5), (posts, 2, 9)):
+        for deg in (0, 37, 71):
+            def turned(shape):
+                return shape.rotate(b3d.Axis((0, 0, 0), (1, 2, 3)), deg)
+            told = face_changes(turned(make(was)), turned(make(now)))["changes"]
+            kinds = sorted((c["kind"], c["what"]) for c in told)
+            if not deg:
+                straight = kinds
+                assert len(told) == 2, told
+            assert kinds == straight, (deg, told)
+
+
+def test_flat_sides_whose_boxes_touch_are_not_told_as_one_pocket():
+    import build123d as b3d
+    from maceff_agentcad.changes import _together, read_faces
+    apart = b3d.Compound([b3d.Pos(0, 0, 0) * b3d.Rectangle(10, 1), b3d.Pos(0, 3, 0) * b3d.Rectangle(10, 1)])
+    for deg in (0, 45):
+        assert len(_together(read_faces(apart.rotate(b3d.Axis.Z, deg)))) == 2
+    assert len(_together(read_faces(b3d.Box(1, 2, 3)))) == 1
