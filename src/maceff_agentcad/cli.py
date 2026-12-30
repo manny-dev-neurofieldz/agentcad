@@ -417,18 +417,22 @@ def cmd_config_show(args):
 
 def _project_path(project_arg):
     """Where a project named on the command line is: under the designs folder, at that path, or a part subproject of
-    any design there. A path that doesn't exist when there is none."""
-    from maceff_agentcad.config import default_designs_dir, find_project
+    any design there. A path that doesn't exist when there is none. One that starts with ``.`` or ``..`` is from here,
+    never from the designs folder."""
+    from maceff_agentcad.config import CONFIG_FILENAME, _find_or_warn, default_designs_dir
 
+    if project_arg.split("/")[0] in (".", ".."):
+        return Path(project_arg).resolve()
     designs = default_designs_dir()
     for path in (designs / project_arg, Path(project_arg)):
         if path.exists():
             return path
     for parent in sorted(designs.iterdir()) if designs.exists() else []:
-        parent_cfg = find_project(parent) if parent.is_dir() else None
-        for folder, _ in (parent_cfg.part_projects() if parent_cfg else []):
-            if folder.name == project_arg:
-                return folder
+        parent_cfg = _find_or_warn(parent) if parent.is_dir() else None         # another design's mistake is no error here
+        for pattern in parent_cfg.parts if parent_cfg else []:
+            for folder in sorted(parent.glob(pattern)):
+                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file():
+                    return folder
     return designs / project_arg
 
 

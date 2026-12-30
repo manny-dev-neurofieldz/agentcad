@@ -315,3 +315,12 @@ def test_a_browser_that_does_not_start_is_one_line(tmp_path, monkeypatch):
     monkeypatch.setattr(playwright, "async_playwright", Broken)
     result = check_html(tmp_path / "index.html")
     assert not result.success and result.page_error == "the browser did not start: Target closed"
+
+
+def test_a_version_row_leaves_out_what_no_session_wrote():
+    from maceff_agentcad.viewer import version_rows
+    good = {"number": 2, "defines": {"arm": 60}, "metadata": {"bbox_size": [60, 20, 30], "volume": 8307.63}}
+    assert version_rows(good) == {"iteration": 2, "-D arm": 60, "size, mm": "60 x 20 x 30", "volume, mm^3": "8307.63"}
+    for odd in ({"defines": ["arm=60"]}, {"metadata": [1]}, {"metadata": {"bbox_size": [60, None, 30], "volume": "big"}},
+                {"metadata": {"bbox_size": 60, "volume": [1]}}, {"metadata": {"bbox_size": "60 x 20"}}):
+        assert version_rows({"number": 2, **odd}) == {"iteration": 2}
