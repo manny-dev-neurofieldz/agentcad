@@ -243,14 +243,18 @@ def plain_text(path: Union[str, Path]) -> str:
             raise ValueError(f"{Path(path).name} starts like a gzip file but does not unpack: {e}") from None
     if data[:4] == b"PK\x03\x04":
         raise NotSliced("not a sliced file: a 3MF or another zip archive holds no moves; slice it and give the G-code")
+    if b"\0" in data.rstrip(b"\0"):        # among a mesh's bytes a line of G-code turns up by chance; a cut-off file ends in zeros
+        raise NotSliced("not a sliced file: it is binary, or text in UTF-16")
     text = data.decode("utf-8", errors="replace")
     if not _GCODE_LINE.search(text):
         raise NotSliced("not a sliced file: " + ("it has no line of G-code in it" if data.strip() else "it is empty"))
     return text
 
 
-#: A line only G-code has: a command, or a comment.
-_GCODE_LINE = re.compile(r"^[ \t]*(?:;|(?:N\d+[ \t]*)?[GMT]\d)", re.MULTILINE)
+#: A line only G-code has: a comment, a command with nothing after it that a program or a table would put there
+#: (``M3 = 3.2``, ``T1,T2``), or a packed one (``G1X10Y5``).
+_GCODE_LINE = re.compile(r"^\ufeff?[ \t]*(?:;|(?:N\d+[ \t]*)?[GMT]\d+(?:\.\d+)?(?![\w.(\[)]|[ \t]*[=:,])"
+                         r"|(?:N\d+[ \t]*)?[GMT]\d+(?:\.\d+)?[A-Z][-+.\d])", re.MULTILINE)
 
 
 #: The text of the last binary file unpacked, by what the file holds.

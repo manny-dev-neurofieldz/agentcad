@@ -198,6 +198,23 @@ def test_a_file_that_is_no_gcode_is_refused_not_read_as_an_empty_print(tmp_path,
     assert sorted(f.name for f in tmp_path.iterdir()) == [name]
 
 
+@pytest.mark.parametrize("data, read", [
+    (b"\0\1mesh\n;\2\n", False), (b"M3 = 3.2\nT0: float = 1\nM3, M4\n", False), (b"T1,T2\n1,2\n", False),
+    ("G28\n".encode("utf-16"), False),
+    (b"G28\n", True), (b"\xef\xbb\xbfG28\n", True), (b"N10 G1X10Y5\n", True), (b"T0\r\n", True), (b"M104 S200 ; hot\n", True),
+    (b"G1 X1 E1\n\0\0\0\0", True)])                         # cut off on a card: it ends in zeros
+def test_what_is_read_as_gcode(tmp_path, data, read):
+    """A binary mesh of ordinary size holds a line that starts with ; by chance, about once in 65 KB."""
+    from maceff_agentcad.gcode import bgcode
+    f = tmp_path / "f"
+    f.write_bytes(data)
+    if read:
+        assert bgcode.plain_text(f)
+    else:
+        with pytest.raises(bgcode.NotSliced):
+            bgcode.plain_text(f)
+
+
 @pytest.mark.parametrize("command", ["info", "view", "summary", "decode"])
 def test_a_folder_given_for_a_sliced_file_is_a_line(tmp_path, capsys, command):
     with pytest.raises(SystemExit) as stop:
