@@ -94,6 +94,24 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
                      f"an STL); other meshes only through compare")
 
 
+def loose_faces(shape) -> int:
+    """How many faces of the shape belong to none of its solids."""
+    inside = {f for s in shape.solids() for f in s.faces()}
+    return sum(f not in inside for f in shape.faces())
+
+
+def require_solid(shape, name: str, what: str) -> None:
+    """Refuse a shape that has no solid for a measurement of ``what`` it shares with another: a surface has no inside,
+    so it shares nothing with anything, and a peg too thick for its hole would read as a fit. Faces beside the solids
+    are named on stderr, for the same reason."""
+    if not list(shape.solids()):
+        raise ValueError(f"{name} has no solid, only surfaces: {what} can't be measured, and 0 would say nothing. "
+                         "Close it into a solid (build123d: Solid(Shell(faces)))")
+    loose = loose_faces(shape)
+    if loose:
+        print(f"maceff_agentcad: {name} has {loose} face(s) that belong to no solid: {what} leaves them out", file=sys.stderr)
+
+
 # --- planes -----------------------------------------------------------------
 
 def plane_spec(spec: str, centre: Optional[Sequence[float]] = None) -> Tuple[str, float]:
