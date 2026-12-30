@@ -19,7 +19,7 @@ def cmd_records_check(args):
     if args.stale_days < 0:
         return _fail(f"--stale-days {args.stale_days} is not a whole number of days, 0 or more", 2)
     try:
-        found = recmod.load(args.path)
+        found = recmod.load(recmod.place(args.path))
     except (FileNotFoundError, ValueError) as e:
         return _fail(str(e), 2)
     if not (found.parts or found.jobs or found.fits or found.problems):
@@ -41,7 +41,7 @@ def register(subparsers, groups):
     groups["records"] = sub
 
     p = sub.add_parser("check", help="Check every record under a library or project folder, or one record file")
-    p.add_argument("path", help="A library or project folder, or one part.toml, job.toml or *.print.json manifest")
+    p.add_argument("path", help="A library or project folder, a project's name, or one part.toml, job.toml or *.print.json manifest")
     p.add_argument("--json", action="store_true",
                    help="Print what was read and every problem as JSON (schema maceff_agentcad.records/1)")
     p.add_argument("--stale-days", type=int, default=14, metavar="N",

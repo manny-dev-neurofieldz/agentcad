@@ -19,7 +19,7 @@ def cmd_duties(args):
         print(f"Error: --as-of {args.as_of!r} is not a date (YYYY-MM-DD)", file=sys.stderr)
         return 2
     try:
-        found = recmod.load(args.path)
+        found = recmod.load(recmod.place(args.path))
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
@@ -59,7 +59,7 @@ def cmd_duties(args):
 def register(subparsers, groups):
     p = subparsers.add_parser("duties", help="The work the records say is owed: verdicts to record, plans past "
                                              "their day, fits to re-run")
-    p.add_argument("path", help="A library or project folder, or one part.toml, job.toml or *.print.json manifest")
+    p.add_argument("path", help="A library or project folder, a project's name, or one part.toml, job.toml or *.print.json manifest")
     p.add_argument("--as-of", default=None, metavar="DATE",
                    help="Judge planned days against this date, YYYY-MM-DD (default: today)")
     p.add_argument("--json", action="store_true", help="Print the duties as JSON (schema maceff_agentcad.duties/1)")

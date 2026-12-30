@@ -156,6 +156,16 @@ def _row(r: Dict[str, Any], measures: Sequence[str]) -> str:
     return f"  {r['as_typed']}: " + ", ".join(cells)
 
 
+def _bodies(res: Dict[str, Any]) -> str:
+    """Which values give how many bodies: ``1 at 5, 10; 2 at 22: ...``."""
+    at: Dict[int, List[str]] = {}
+    for r in res["runs"]:
+        if r["ok"]:
+            at.setdefault(r["solids"], []).append(r["as_typed"])
+    said = "; ".join(f"{n} at {', '.join(values)}" for n, values in sorted(at.items()))
+    return f"{said}: the part is not the same number of bodies at every value"
+
+
 def render(res: Dict[str, Any]) -> List[str]:
     out = [f"{res['source']}: {res['parameter']} swept over {len(res['runs'])} values"]
     out += [_row(r, res["measures"]) for r in res["runs"]]
@@ -163,6 +173,8 @@ def render(res: Dict[str, Any]) -> List[str]:
         out.append("TOO FEW BUILDS: fewer than two values build, so nothing can be compared")
         return out
     for m, t in res["trends"].items():
+        if m == "solids" and t not in ("does not move", "not measured"):       # a count is told, not a direction
+            t = _bodies(res)
         out.append(f"{m}: {t}")
     for a, b in res["same_part"]:
         out.append(f"SAME PART: {res['parameter']}={a} and {res['parameter']}={b} build the same part by every measure")

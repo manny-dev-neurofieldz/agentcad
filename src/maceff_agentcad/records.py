@@ -523,6 +523,17 @@ def _short(value: Any, limit: int = 60) -> Any:
     return value
 
 
+def place(given: str) -> Path:
+    """The path given, or when nothing is there, the project of that name, as the other commands find it."""
+    from maceff_agentcad.cli import _project_path
+
+    path = Path(given)
+    if path.exists():
+        return path
+    project = _project_path(given)
+    return project if project.exists() else path
+
+
 def load(where: Union[str, Path]) -> Records:
     """Every record under a folder (a library or a project), or one record file, read and checked."""
     where = Path(where)

@@ -93,3 +93,14 @@ def test_artifact_fragment_has_no_document_shell(tmp_path):
         assert tag not in html.lower()
     assert "<title>ten layers</title>" in html and "<style>" in html and html.count("<script>") == 3
     assert json.loads((tmp_path / "art" / "files.json").read_text()) == {}
+
+
+def test_a_page_is_not_written_under_a_pictures_name(tmp_path, capsys):
+    """``-o x.png`` wrote x.png.html, which nobody looks for."""
+    from tests.gcode_fixtures import run_cli
+    sliced = tmp_path / "part.gcode"
+    sliced.write_text("G1 Z0.2 F600\nG1 X0 Y0\nG1 X10 Y0 E1\nG1 X10 Y10 E2\n")
+    rc, out, err = run_cli(capsys, "gcode", "view", sliced, "-o", tmp_path / "x.png")
+    assert rc == 2 and "writes a page (.html), not a picture" in err and not list(tmp_path.glob("x.*"))
+    rc, out, err = run_cli(capsys, "gcode", "view", sliced, "-o", tmp_path / "part.v2")
+    assert rc == 0 and (tmp_path / "part.v2.html").is_file()
