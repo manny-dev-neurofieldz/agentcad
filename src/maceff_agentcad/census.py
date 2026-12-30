@@ -78,6 +78,7 @@ def _load(member: Member):
     from maceff_agentcad import probe
 
     shape = probe.load_shape(member.path, member.defines or None)
+    probe.require_solid(shape, member.label, "what it fills")
     if member.moved:
         b3d = probe._b3d()
         rx, ry, rz = member.rotation
@@ -383,6 +384,7 @@ def census(part_path: Path, slots: Sequence[Sequence[Member]], near: float = 1.0
 
     b3d = probe._b3d()
     part = probe.load_shape(part_path, part_defines)
+    probe.require_solid(part, Path(part_path).name, "interference")
     problems: List[str] = []
     cylinders = _cylinders(part, problems)
     bores = [f for f in cylinders if f["kind"] == "bore"]

@@ -153,7 +153,7 @@ A view shows where to look; the numbers in section 4 decide. Look at every view 
 
 `maceff_agentcad session finalize` fits every mate the project declares and records it. The pair comes from `parts = [a, b]`, or from `counterpart` in a project that is not an assembly. Each name is a part subproject's latest iteration, or a value of the project source's `part` parameter. Both parts' own declarations pose the pair when both state datums; otherwise the pair is fitted as modelled and the pose notes say so. The record goes to both parts' manifests and to the project's, in place of the last finalize's record of that mate. What is measured is the copy the session keeps of the latest iteration; the snapshot names the file that copy was read from, so an edit of that file shows as a fit to re-run. After the edit, iterate and then finalize: a finalize alone measures the old copy again, and the fit stays owed. A mate that cannot be fitted is reported with the reason and does not stop the finalize; a failing fit is printed and does not change finalize's exit status.
 
-Fit reads build123d programs and STEP files as exact shapes and STL files as closed meshes; any other part is refused with the reason.
+Fit reads build123d programs and STEP files as exact shapes and STL files as closed meshes; any other part is refused with the reason. An exact shape needs a solid: a part made of surfaces alone has no inside, would overlap nothing, and is refused with exit 2 however closed it looks. Faces that belong to no solid beside one that does are left out of the interference; the command says how many, and `fit.json` keeps the count under `loose_faces`.
 
 ## 7 Recipes
 

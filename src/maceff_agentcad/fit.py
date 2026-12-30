@@ -209,11 +209,14 @@ def _inside_out_bodies(pts, tris) -> List[Any]:
 
 def load_part(source: Path, defines=None, require_closed: bool = True):
     """A part for fit and compare: a build123d shape (STEP or program) or a ``MeshPart`` (STL)."""
-    from maceff_agentcad.probe import load_shape
+    from maceff_agentcad.probe import load_shape, require_solid
     source = Path(source)
     if source.suffix.lower() == ".stl":
         return MeshPart.load(source, require_closed=require_closed)
-    return load_shape(source, defines)
+    shape = load_shape(source, defines)
+    if require_closed:
+        require_solid(shape, source.name, "interference")
+    return shape
 
 
 def _is_mesh(x) -> bool:
@@ -946,6 +949,9 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         sweep_axis: Optional[str] = None, sweep_travel: float = 10.0, sweep_steps: int = 10,
         sample_step: Optional[float] = None, contact_mm: Optional[float] = 0.05,
         out_dir: Optional[Path] = None, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, Any]:
+    for source in (a_source, b_source):
+        if not Path(source).is_file():
+            raise FileNotFoundError(f"{source} is not a file: a part is a build123d program, a STEP file or an STL")
     a_defines, b_defines = _assembly_frame(a_source, a_defines), _assembly_frame(b_source, b_defines)
     a = load_part(Path(a_source), a_defines)
     b_shape = load_part(Path(b_source), b_defines)
@@ -957,6 +963,10 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
                  else {"offset": list(offset), "spin_deg": spin_deg, "spin_axis": spin_axis}),
     }
     meshes = {side: part.summary() for side, part in (("a", a), ("b", b)) if _is_mesh(part)}
+    from maceff_agentcad.probe import loose_faces
+    loose = {side: n for side, part in (("a", a), ("b", b_shape)) if not _is_mesh(part) and (n := loose_faces(part))}
+    if loose:
+        result["loose_faces"] = loose           # in no solid, so in no volume below
     if meshes:
         result["mesh_sides"] = meshes
     over, common = (None, None) if meshes else _shared(a, b)
@@ -1069,8 +1079,8 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
     out_dir.mkdir(parents=True, exist_ok=True)
     o, x, z = cut_frame(b, frame)
     y = np.cross(z, x)
-    bb = (a + b).bounding_box()
-    diag = math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2)
+    (alo, ahi), (blo, bhi) = _extent(a), _extent(b)
+    diag = float(np.linalg.norm(np.maximum(ahi, bhi) - np.minimum(alo, blo)))
     tol = max(diag / 1500.0, 1e-4)
     try:
         common = a & b
