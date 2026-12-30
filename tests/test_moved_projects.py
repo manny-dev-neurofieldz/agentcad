@@ -63,6 +63,20 @@ def test_a_file_kept_elsewhere_keeps_its_path_and_a_record_from_windows_is_read(
     assert data == {"source_path": None}
 
 
+def test_a_part_of_a_copied_assembly_is_not_taken_for_the_one_of_the_original(widget, tmp_path, capsys):
+    from maceff_agentcad.plugin_hooks import _project_dir
+    designs = widget.dir.parent
+    (designs / "asm" / "parts").mkdir(parents=True)
+    (designs / "asm" / "maceff-agentcad.toml").write_text('[project]\nname = "asm"\nengine = "fake"\nparts = ["parts/*"]\n')
+    widget.dir.rename(designs / "asm" / "parts" / "widget")
+    assert run(capsys, "session", "status", "widget")[0] == 0 and _project_dir("widget", None)
+    shutil.copytree(designs / "asm", designs / "asm2")
+    rc, out, err = run(capsys, "session", "status", "widget")
+    assert rc == 2 and "2 designs have a part widget" in err and str(designs / "asm2" / "parts" / "widget") in err
+    assert _project_dir("widget", None) is None
+    assert run(capsys, "session", "status", str(designs / "asm2" / "parts" / "widget"))[0] == 0
+
+
 def test_the_list_names_the_folder_a_command_takes(copy, capsys):
     out = run(capsys, "projects")[1]
     assert "gadget (widget)" in out and "\nwidget " in out

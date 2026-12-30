@@ -435,7 +435,8 @@ def cmd_config_show(args):
 
 def _project_path(project_arg, here="."):
     """Where a project named on the command line is: under the designs folder, at that path, or a part subproject of
-    any design there. A path that doesn't exist when there is none. One that starts with ``.`` or ``..`` is from here,
+    any design there. BadValue when two designs have a part of that name: a copied assembly has all of its original's,
+    and the first found would be the wrong one half the time. A path that doesn't exist when there is none. One that starts with ``.`` or ``..`` is from here,
     never from the designs folder. ``here`` is the folder the command runs in, when it isn't this process's."""
     from maceff_agentcad.config import CONFIG_FILENAME, _find_or_warn, default_designs_dir
 
@@ -445,13 +446,18 @@ def _project_path(project_arg, here="."):
     for path in (designs / project_arg, Path(here, project_arg)):
         if path.exists():
             return path
+    found = []
     for parent in sorted(designs.iterdir()) if designs.exists() else []:
         parent_cfg = _find_or_warn(parent) if parent.is_dir() else None         # another design's mistake is no error here
         for pattern in parent_cfg.parts if parent_cfg else []:
             for folder in sorted(parent.glob(pattern)):
-                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file():
-                    return folder
-    return designs / project_arg
+                if folder.name == project_arg and (folder / CONFIG_FILENAME).is_file() and folder not in found:
+                    found.append(folder)
+    if len(found) > 1:
+        from maceff_agentcad.params import BadValue
+        raise BadValue(f"{len(found)} designs have a part {project_arg}: give its folder, "
+                       + " or ".join(shlex.quote(str(folder)) for folder in found))
+    return found[0] if found else designs / project_arg
 
 
 def _resolve_project(project_arg):
