@@ -460,6 +460,11 @@ def _project_path(project_arg, here="."):
     return found[0] if found else designs / project_arg
 
 
+def _here_or_project(arg) -> Path:
+    """The file or folder at that path, else the project of that name."""
+    return Path(arg) if Path(arg).exists() else _project_path(arg)
+
+
 def _resolve_project(project_arg):
     """Resolve project name/path -> (ProjectConfig, project_dir, project_name).
 
@@ -1832,8 +1837,10 @@ def cmd_fit(args):
         raise BadValue(f"--step {args.step:g}: a spacing is above 0 mm")
     if args.allow is not None and args.allow < 0:
         raise BadValue(f"--allow {args.allow:g}: a volume is 0 mm^3 or more")
-    if args.mates_from and not Path(args.mates_from).exists():
-        raise BadValue(f"--mates-from {args.mates_from}: no such project or file")
+    if args.mates_from:
+        mates_from = _here_or_project(args.mates_from)
+        if not mates_from.exists():
+            raise BadValue(f"--mates-from {args.mates_from}: no such project or file")
     a_defs = _parse_defines(args.a_define) if args.a_define else {}
     b_defs = _parse_defines(args.b_define) if args.b_define else {}
     for flag, part, defs in (("--a-define", args.a, a_defs), ("--b-define", args.b, b_defs)):
@@ -1842,7 +1849,7 @@ def cmd_fit(args):
             defs.clear()
     if args.mates_from:
         sides = {str(a_defs.get("part", "")), str(b_defs.get("part", ""))} - {""}
-        for name, m in fitmod.load_mates(Path(args.mates_from)).items():
+        for name, m in fitmod.load_mates(mates_from).items():
             if not (isinstance(m, dict) and "window" in m and len(m["window"]) == 6):
                 continue
             # a mate that names its parts (or its counterpart) is checked only on that pair;
@@ -1978,7 +1985,7 @@ def cmd_fit(args):
         # each part's record goes where the part is declared: the folder of its side of the mate,
         # or else the project holding its source
         homes = ((pose_info["a_declared_in"], pose_info["b_declared_in"]) if pose_info else (args.a, args.b))
-        projects = [Path(p) for p in args.record] or [q for q in (fitmod.project_of(Path(h)) for h in homes) if q]
+        projects = [_here_or_project(p) for p in args.record] or [q for q in (fitmod.project_of(Path(h)) for h in homes) if q]
         if not projects:
             print("Warning: --record found no project (maceff-agentcad.toml) above either part; name one", file=sys.stderr)
         for project in dict.fromkeys(p.resolve() for p in projects):
