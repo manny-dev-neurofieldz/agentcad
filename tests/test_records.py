@@ -410,6 +410,21 @@ def test_each_printer_and_material_misses_by_its_own_amount(library, capsys):
     assert "outsides come out as designed (1" in "\n".join(records.told_misses(records.misses(records.load(library))))
 
 
+def test_sizes_that_disagree_are_no_rule_for_the_next_one(library):
+    def told(designed, measured):
+        path = library / CLIP
+        text = (LIBRARY / CLIP).read_text()
+        path.write_text(text.replace("designed_mm = 6.0\nmeasured_mm = 6.05\n", "designed_mm = 10\nmeasured_mm = 10.05\n\n[[item.measured]]\n"
+                                     f'what = "length"\nkind = "outside"\ndesigned_mm = {designed}\nmeasured_mm = {measured}\n'))
+        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides" in x]
+        return line.strip()
+    warned = "; they disagree, so go by the sizes near yours"
+    assert told(200, 199.0) == "outsides come out 0.47 mm small (2 size(s), from -1.00 to +0.05)" + warned
+    assert told(50, 50.26).endswith(warned) and not told(50, 50.25).endswith(warned)            # 0.21 and 0.20 apart
+    assert told(20, 19.98).endswith(warned) and not told(20, 20.0).endswith(warned)
+    assert told(20, 19.956).startswith("outsides come out as designed (2")                      # not "0.00 mm large"
+
+
 @pytest.mark.parametrize("old, new, key, said", [
     ('kind = "outside"', 'kind = "peg"', "kind", "'peg' is not one of hole, outside, height"),
     ('kind = "outside"\n', '', "kind", "missing one of hole, outside, height"),
