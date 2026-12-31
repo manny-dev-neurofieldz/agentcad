@@ -421,7 +421,7 @@ def regenerate_from_project_dir(
     # Load print manifest if present
     if exports_dir.exists():
         manifest_files = sorted(exports_dir.glob("*.print.json"))
-        if manifest_files:
+        if manifest_files and not project.banner:          # held: no manifest was written, and one there is an older version's
             from maceff_agentcad.manifest import PrintManifest
             try:
                 manifest = PrintManifest.load(manifest_files[0])

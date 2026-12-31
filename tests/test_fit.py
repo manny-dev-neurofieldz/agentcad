@@ -350,6 +350,16 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
         assert "<td>key_in_slot</td>" in table and not re.search(r"\d\.\d{6}", table)
         # named from the project the record is in
         assert (folder / fits[0]["pose"]["b_declared_in"]).resolve() == (asm / "parts/key/maceff-agentcad.toml").resolve()
+    # a version the gate holds back: the fit goes into the manifest of the one before, and not onto the page
+    with open(asm / "maceff-agentcad.toml", "a") as f:
+        f.write("[qc]\ngate = true\n")
+    (asm / "asm.py").write_text("from build123d import *\ndef build():\n    return Box(400, 10, 10)\n")
+    cli.main(["session", "reopen", str(asm)])
+    cli.main(["session", "iterate", str(asm), str(asm / "asm.py")])
+    with pytest.raises(SystemExit) as held:
+        cli.main(["session", "finalize", str(asm)])
+    page = (asm / "index.html").read_text()
+    assert held.value.code == 1 and "QC gate failed" in page and "<h3>Fit</h3>" not in page and "Printer Profile" not in page
 
 
 def _red_pixels(path):

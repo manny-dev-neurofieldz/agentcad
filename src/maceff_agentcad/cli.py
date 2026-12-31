@@ -877,6 +877,8 @@ def cmd_session_finalize(args):
     before = {folder: _manifests(folder) for folder in [own, *(Path(f).resolve() for f, _ in cfg.part_projects())] if folder}
     _finalize_fits(cfg, session)
     for folder in [f for f, held in before.items() if _manifests(f) != held]:      # their pages are older than the fits
+        if folder == own and session.project.banner:                              # held: the manifest is an older version's
+            continue
         if folder == own:
             from maceff_agentcad.manifest import PrintManifest
             session.project._manifest = PrintManifest.load(session.project.exports_dir / f"{session.name}.print.json")
