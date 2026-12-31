@@ -1,6 +1,7 @@
-"""A command that is stopped takes its worker with it, and check says nothing of what is no page."""
+"""A command that is stopped takes with it what it started, and check says nothing of what is no page."""
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -43,7 +44,7 @@ def test_the_worker_of_a_call_that_ran_out_of_time_ends_with_it(tmp_path, capsys
 
 
 HOLDS = """import ctypes, os, sys
-from maceff_agentcad.engines.subprocess_worker import end_with_parent
+from maceff_agentcad.lifeline import end_with_parent
 {early}
 sys.platform = {platform!r}
 end_with_parent()
@@ -79,13 +80,69 @@ def test_a_worker_ends_with_its_command_whatever_it_is_in(tmp_path, monkeypatch,
 def test_a_worker_that_ends_by_itself_is_not_waited_on(tmp_path, monkeypatch, platform):
     from maceff_agentcad.engines.subprocess_worker import run_worker
     (tmp_path / "quick.py").write_text(
-        "import json, os, sys\nfrom maceff_agentcad.engines.subprocess_worker import LIFELINE_ENV, end_with_parent\n"
+        "import json, os, sys\nfrom maceff_agentcad.lifeline import LIFELINE_ENV, end_with_parent\n"
         f"sys.platform = {platform!r}\nend_with_parent(30)\njob = json.load(open(sys.argv[1]))\n"
         "json.dump({'left': LIFELINE_ENV in os.environ}, open(job['result_path'], 'w'))\n")
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]))
     began = time.monotonic()
     assert run_worker("quick", {}, 60, label="x") == {"left": False}
     assert time.monotonic() - began < 20
+
+
+#: The start of another's program as on ``platform``: the script itself, told where it is.
+AS_ON = "import runpy, sys\nsys.platform = {platform!r}\nsys.argv[:1] = []\nrunpy.run_path(sys.argv[0], run_name='__main__')\n"
+
+
+def started_as_on(platform):
+    from maceff_agentcad import lifeline
+    return [sys.executable, "-I", "-S", "-c", AS_ON.format(platform=platform), lifeline.SCRIPT[-1]]
+
+
+def program(folder, body, name="program"):
+    path = folder / name
+    path.write_text(f"#!{sys.executable}\nimport os, signal, sys, time\n{body}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process signals as on Linux and macOS")
+@pytest.mark.parametrize("platform", sorted({sys.platform, "elsewhere"}))
+@pytest.mark.parametrize("caller", ["OpenSCAD", "slicer"])
+def test_openscad_and_the_slicer_end_with_their_command(tmp_path, caller, platform):
+    pid = tmp_path / "pid"
+    slow = program(tmp_path, f"open({str(pid)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)")
+    call = {"OpenSCAD": f"from maceff_agentcad.engines.openscad import OpenSCADEngine\ne = OpenSCADEngine(); e._binary = {slow!r}\ne._run(['x'])",
+            "slicer": f"from maceff_agentcad.targets.slicer_run import run_slicer\nrun_slicer({slow!r}, [], 60)"}[caller]
+    command = subprocess.Popen([sys.executable, "-c", f"from maceff_agentcad import lifeline\nlifeline.SCRIPT = {started_as_on(platform)!r}\n{call}"])
+    until = time.monotonic() + 20
+    while not (pid.exists() and pid.read_text()) and time.monotonic() < until:
+        time.sleep(0.02)
+    running = int(pid.read_text())
+    assert not gone(running, 0.5)
+    command.kill()
+    command.wait()
+    assert gone(running, 5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process signals as on Linux and macOS")
+@pytest.mark.parametrize("platform", sorted({sys.platform, "elsewhere"}))
+def test_a_program_started_so_is_as_if_started_plainly(tmp_path, monkeypatch, platform):
+    """Its arguments, environment, output, exit status, the signal it dies of, and its own way with a closed pipe."""
+    from maceff_agentcad import lifeline
+    monkeypatch.setattr(lifeline, "SCRIPT", started_as_on(platform))
+    says = program(tmp_path, "print(sys.argv[1:], os.environ.get('HERE'), 'MACEFF_AGENTCAD_LIFELINE' in os.environ)\n"
+                             "print('no', file=sys.stderr); sys.exit(3)")
+    done = lifeline.run([says, "-D", "a=\u00d8 b"], timeout=60, env={**os.environ, "HERE": "yes"})
+    assert (done.returncode, done.stdout, done.stderr) == (3, "['-D', 'a=\u00d8 b'] yes False\n", "no\n")
+    assert lifeline.run([program(tmp_path, "os.kill(os.getpid(), signal.SIGSEGV)")], timeout=60).returncode == -signal.SIGSEGV
+    shell = tmp_path / "ignores"
+    shell.write_text("#!/bin/sh\ntrap - PIPE\nkill -PIPE $$\necho ignored\n")
+    shell.chmod(0o755)
+    assert lifeline.run([str(shell)], timeout=60).returncode == -signal.SIGPIPE
+    with pytest.raises(subprocess.TimeoutExpired):
+        lifeline.run([program(tmp_path, "time.sleep(60)")], timeout=1)
+    with pytest.raises(FileNotFoundError):
+        lifeline.run(["no-such-program-here"], timeout=60)
 
 
 def test_check_refuses_what_is_no_page_and_a_time_that_is_none(tmp_path, capsys):

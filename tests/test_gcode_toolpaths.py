@@ -104,3 +104,50 @@ def test_a_page_is_not_written_under_a_pictures_name(tmp_path, capsys):
     assert rc == 2 and "writes a page (.html), not a picture" in err and not list(tmp_path.glob("x.*"))
     rc, out, err = run_cli(capsys, "gcode", "view", sliced, "-o", tmp_path / "part.v2")
     assert rc == 0 and (tmp_path / "part.v2.html").is_file()
+
+
+def test_a_file_that_prints_nothing_gets_no_page(tmp_path, capsys):
+    """It wrote a page whose script died."""
+    from tests.gcode_fixtures import run_cli
+    (tmp_path / "part.gcode").write_text("M83\nG1 Z0.2\n")
+    rc, out, err = run_cli(capsys, "gcode", "view", tmp_path / "part.gcode")
+    assert rc == 1 and "nothing is printed" in err and not list(tmp_path.glob("*.html"))
+
+
+def test_the_page_in_a_browser_on_a_phone_and_with_names_that_are_markup(tmp_path):
+    """The file names its features and gives the title: no script or tag of theirs is run. The canvas follows a turned phone."""
+    import pytest
+    from maceff_agentcad import webdebug
+    from maceff_agentcad.gcode import view
+    if webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir()):
+        pytest.skip("no browser here")
+    from playwright.sync_api import sync_playwright
+    named = "<img src=x onerror=boom()></script>"
+    page_file = view.write_page(gm.parse(TEXT.replace("Perimeter", named)), tmp_path / "p.html", title="a <b>bold</b> & </title>")
+    far = "cam.position.distanceTo(ctl.target)"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True).new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(page_file.as_uri())
+        assert page.title() == "a <b>bold</b> & </title>" and page.locator("#ui img").count() == 0
+        assert named in page.locator("#legend").inner_text()
+        page.locator("#legend input").click()                       # its toggle still finds it
+        assert page.evaluate("layerObjs.some(m => m.visible)") is False
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        upright = page.evaluate(far)
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_function("r.domElement.clientWidth === 844 && r.domElement.clientHeight === 390", timeout=5000)
+        assert page.evaluate(far) == pytest.approx(upright * 390 / 844)
+        for kind, nearer in (("touch", 1), ("mouse", 2)):           # a trackpad pinch as Safari says it
+            before, after = page.evaluate("""kind => {
+                r.domElement.setPointerCapture = () => {};
+                r.domElement.dispatchEvent(new PointerEvent('pointerdown', {pointerType: kind, pointerId: 1}));
+                const before = cam.position.distanceTo(ctl.target);
+                for (const [name, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gesturechange', 2]])
+                    r.domElement.dispatchEvent(Object.assign(new Event(name, {cancelable: true}), {scale}));
+                return [before, cam.position.distanceTo(ctl.target)]; }""", kind)
+            assert after == pytest.approx(before / nearer)
+        assert errors == []
+        browser.close()

@@ -20,13 +20,13 @@ function legendInputs() {   // one stub input per legend label, keyed by its dat
 let frames = 0;
 const ctx = { document: doc, window: {}, self: {}, innerWidth: 1200, innerHeight: 800, console,
   atob: s => Buffer.from(s, "base64").toString("binary"),
-  requestAnimationFrame: f => { if (frames++ < 2) setImmediate(f); }, setTimeout, performance };
+  requestAnimationFrame: f => { if (frames++ < 2) setImmediate(f); }, setTimeout, performance, addEventListener() {} };
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(dir + "/page_script_0.js", "utf8"), ctx);
 let renders = 0, objs = 0, shown = 0;
 const drawn = o => o.visible && (!o.geometry || o.geometry.drawRange.count > 0);
-ctx.THREE.WebGLRenderer = function () { return { domElement: el(), setSize() {}, render(scene) {
+ctx.THREE.WebGLRenderer = function () { return { domElement: el(), setSize() {}, setPixelRatio() {}, render(scene) {
   renders++; objs = scene.children.length; shown = scene.children.filter(drawn).length; } }; };
 vm.runInContext(fs.readFileSync(dir + "/page_script_1.js", "utf8"), ctx);
 vm.runInContext(fs.readFileSync(dir + "/page_script_2.js", "utf8"), ctx);

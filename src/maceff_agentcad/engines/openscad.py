@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from maceff_agentcad import carried, scadecho
+from maceff_agentcad import carried, lifeline, scadecho
 from maceff_agentcad.camera import CameraPreset, MULTI_VIEW_DEFAULT
 from maceff_agentcad.engine import (
     CADEngine, Defines, RenderResult, ExportResult, ValidationResult,
@@ -219,13 +219,7 @@ class OpenSCADEngine(CADEngine):
 
     def _run(self, args: List[str], timeout: int = 120, source_path: Optional[Path] = None) -> subprocess.CompletedProcess:
         """Run OpenSCAD with configured environment."""
-        return subprocess.run(
-            [self._binary] + args,
-            capture_output=True,
-            encoding="utf-8", errors="replace",
-            timeout=timeout,
-            env=self._build_env(source_path),
-        )
+        return lifeline.run([self._binary] + args, timeout=timeout, env=self._build_env(source_path))
 
     @staticmethod
     def _classify_stderr(stderr: str, errors: List[str], warnings: List[str]) -> None:
