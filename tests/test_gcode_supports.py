@@ -619,6 +619,25 @@ def test_a_room_with_no_opening_is_told_from_one_that_has_any(tmp_path, program,
         assert band["region"] == "cavity" and r.returncode == 1, r.stdout
 
 
+def test_a_shell_that_faces_inward_is_a_room_only_inside_the_part(tmp_path):
+    """A hole left as a shell of its own that crosses the wall, and a body turned inside out beside a larger one."""
+    pv = pytest.importorskip("pyvista")
+
+    def flipped(mesh):
+        mesh = mesh.triangulate()
+        return pv.PolyData(mesh.points, mesh.faces.reshape(-1, 4)[:, [0, 1, 3, 2]].ravel())
+
+    def sealed(*shells, at):
+        shells[0].triangulate().append_polydata(shells[1].triangulate()).save(tmp_path / "s.stl")
+        return sp.Rays(pv.read(tmp_path / "s.stl")).sealed(at, (0, 0, 1))
+    block = pv.Box((0, 30, 0, 30, 0, 20))
+    assert sealed(block, flipped(pv.Box((10, 20, 10, 20, 5, 15))), at=(15, 15, 14.8))
+    assert not sealed(block, flipped(pv.Box((10, 40, 10, 20, 5, 15))), at=(15, 15, 14.8))
+    _solid(ROOM + " - Pos(12,0,8)*Box(20,1,1)", tmp_path)
+    slotted = pv.read(tmp_path / "ledge.stl")
+    assert not sealed(flipped(slotted), pv.Box((40, 100, -30, 30, 0, 60)), at=(0, 5, 15.8))
+
+
 @pytest.mark.parametrize("json_too", [False, True])
 def test_a_part_moved_in_the_slicer_is_not_judged_where_it_was_placed(tmp_path, json_too):
     """The rays would start beside the part and find it open to a side: an all-clear for a room."""

@@ -338,7 +338,7 @@ class Rays:
 
     def sealed(self, point, up, near: float = 2.0) -> bool:
         """Whether the surface within ``near`` mm above a contact point is that of a room with no opening at all: a
-        closed shell of its own that faces the other way than the part's outside. What is printed in there stays."""
+        closed shell of its own, inside the part, that faces the other way than its outside. What is printed in there stays."""
         end = [a + near * b for a, b in zip(point, up)]
         if self.first(point, end) is None:
             return False
@@ -368,7 +368,10 @@ class Rays:
             np.minimum.at(low, np.repeat(shell_of, 3), corners[tri.ravel()])
             np.maximum.at(high, np.repeat(shell_of, 3), corners[tri.ravel()])
             outside = volume[int(np.argmax(np.where(np.isfinite(low), high - low, 0).prod(axis=1)))]    # the way the largest shell faces
-            self._known_shells = shell_of, {k for k, v in enumerate(volume) if v * outside < 0 and k not in open_shells}
+            solid = volume * outside > 0                          # and a room lies inside one of these: a body turned inside
+            self._known_shells = shell_of, {                      # out beside the part, or a hole that crosses its wall, doesn't
+                k for k, v in enumerate(volume) if v * outside < 0 and k not in open_shells
+                and (solid & (low < low[k]).all(axis=1) & (high > high[k]).all(axis=1)).any()}
         return self._known_shells
 
 
