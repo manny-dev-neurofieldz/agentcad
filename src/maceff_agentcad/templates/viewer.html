@@ -42,13 +42,14 @@ ${threejs_scripts}
   #viewer-container.active { display: block; }
   #viewer-bar { position: absolute; top: 8px; left: 12px; right: 56px; z-index: 9; display: flex;
     flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.8rem; color: #bbb; }
+  #viewer-bar .view-btns { display: contents; }
   #viewer-bar button { background: rgba(255,255,255,0.12); color: #eee; border: 1px solid #444;
     border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 0.8rem; }
   #viewer-bar button:hover { background: rgba(255,255,255,0.25); }
   #viewer-bar .hint { margin-left: auto; color: #999; }
   #viewer-bar .touch { display: none; }
   @media (pointer: coarse) { #viewer-bar .mouse { display: none; } #viewer-bar .touch { display: inline; } }
-  #mesh-tree { position: absolute; top: 44px; left: 12px; z-index: 9; background: rgba(0,0,0,0.6);
+  #mesh-tree { position: absolute; top: calc(var(--bar, 36px) + 8px); left: 12px; z-index: 9; background: rgba(0,0,0,0.6);
     border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; max-height: 60%; overflow: auto; display: none; }
   #mesh-tree.active { display: block; }
   #mesh-tree label { display: block; cursor: pointer; white-space: nowrap; }
@@ -139,7 +140,18 @@ const PRESETS = ${camera_presets_json};
 const SPIN = [{label: 'spin: off', on: false, sign: 1}, {label: 'spin: CW', on: true, sign: 1}, {label: 'spin: CCW', on: true, sign: -1}];
 // The holder stands CAD Z-up meshes upright in the Y-up scene: CAD (x, y, z) -> scene (x, z, -y).
 const toScene = v => new THREE.Vector3(v[0], v[2], -v[1]);
-let sceneCenter = new THREE.Vector3(), sceneSize = 1;
+let sceneCenter = new THREE.Vector3(), sceneSize = 1, fitted = 1;
+
+// The part belongs in the space under the buttons: the picture's middle is moved there, and the answer is the distance
+// at which the ball around the part fits it, so that the part stays inside however it is turned.
+function fitDistance() {
+  const w = container.clientWidth, h = container.clientHeight, bar = document.getElementById('viewer-bar');
+  const covered = Math.min(bar.offsetTop + bar.offsetHeight, h / 2);
+  container.style.setProperty('--bar', covered + 'px');     // the list of parts begins below it
+  camera.setViewOffset(w, h, 0, -covered / 2, w, h);      // sets the aspect too
+  const tan = Math.tan(camera.fov * Math.PI / 360) * Math.min(w, h - covered) / h;
+  return sceneSize / 2 / Math.sin(Math.atan(tan));
+}
 
 function initViewer() {
   scene = new THREE.Scene();
@@ -156,8 +168,8 @@ function initViewer() {
   controls.enableZoom = false;
   window.addEventListener('resize', () => {
     if (!container.clientWidth) return;          // closed; loading a mesh asks again
-    camera.aspect = container.clientWidth / container.clientHeight;
-    camera.updateProjectionMatrix();
+    const before = fitted; fitted = fitDistance();
+    camera.position.sub(controls.target).multiplyScalar(fitted / before).add(controls.target);     // a turned phone: as near as it was
     renderer.setSize(container.clientWidth, container.clientHeight);
   });
   // Safari on a Mac says a trackpad pinch in events of its own, and would magnify the page. On a touch screen the controls have it.
@@ -220,7 +232,8 @@ function frameAll() {
 
 window.setView = function(name) {
   const p = PRESETS[name]; if (!p || !camera) return;
-  const eye = toScene(p.eye).normalize().multiplyScalar(sceneSize * 1.3 / Math.min(1, camera.aspect));
+  fitted = fitDistance();
+  const eye = toScene(p.eye).normalize().multiplyScalar(fitted);
   camera.up.copy(toScene(p.up).normalize());
   camera.position.copy(sceneCenter).add(eye);
   controls.target.copy(sceneCenter);

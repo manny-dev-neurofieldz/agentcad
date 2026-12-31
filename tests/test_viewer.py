@@ -143,6 +143,50 @@ def test_the_page_is_as_wide_as_a_phone_and_its_part_is_in_view(tmp_path):
         browser.close()
 
 
+def test_the_part_is_framed_in_the_space_under_the_buttons(tmp_path):
+    """In a browser: from every side, on a wide and a narrow page, and after the phone is turned, no corner is under the bar or cut."""
+    from maceff_agentcad import webdebug
+    from maceff_agentcad.viewer import generate_html
+    if webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir()):
+        pytest.skip("no browser here")
+    from playwright.sync_api import sync_playwright
+    page_file = tmp_path / "index.html"
+    page_file.write_text(generate_html(_project_with_meshes(tmp_path, [50])), encoding="utf-8")
+    # how far the corners are inside the free space (px, the worst of each side), and how much of it they fill
+    room = """() => {
+        controls.update(); camera.updateMatrixWorld();
+        const box = new THREE.Box3().setFromObject(holder), xs = [], ys = [];
+        for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+            const c = new THREE.Vector3(x, y, z).project(camera);
+            xs.push((c.x + 1) / 2 * container.clientWidth); ys.push((1 - c.y) / 2 * container.clientHeight);
+        }
+        const bar = document.getElementById('viewer-bar'), top = bar.offsetTop + bar.offsetHeight;
+        const [l, r, t, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        return [Math.min(l, container.clientWidth - r, t - top, container.clientHeight - b),
+                Math.max((r - l) / container.clientWidth, (b - t) / (container.clientHeight - top))]; }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        for width, height, shape in ((1200, 900, "20, 20, 120"), (390, 844, "20, 20, 120"), (390, 844, "120, 20, 20")):
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.goto(page_file.as_uri())
+            page.evaluate(f"resetScene(); addMesh(new THREE.BoxGeometry({shape}), 'part', 0); frameAll()")
+            for view in page.evaluate("Object.keys(PRESETS)"):
+                page.evaluate(f"setView('{view}')")
+                inside, _ = page.evaluate(room)
+                assert inside >= -0.5, (width, shape, view)
+            if width > 700:                                               # a narrow page has the list of parts at the bottom
+                assert page.evaluate("getComputedStyle(tree).top === (document.getElementById('viewer-bar').offsetTop"
+                                     " + document.getElementById('viewer-bar').offsetHeight + 8) + 'px'")
+            page.evaluate("setView('front')")
+            assert page.evaluate(room)[1] > 0.8, (width, shape)           # and it is not made small to get there
+            page.set_viewport_size({"width": height, "height": width})
+            page.wait_for_function(f"canvas.clientWidth === container.clientWidth && window.innerWidth === {height}", timeout=5000)
+            page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            assert page.evaluate(room)[0] >= -0.5, ("turned", width, shape)
+            page.close()
+        browser.close()
+
+
 def test_meshes_over_the_embed_cap_are_linked_with_a_badge(tmp_path):
     from maceff_agentcad.viewer import generate_html
     proj = _project_with_meshes(tmp_path, [4000, 4000])
