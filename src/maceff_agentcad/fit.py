@@ -1016,13 +1016,13 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
     if sweep_axis:
         result["insertion"] = insertion_sweep(a, b, sweep_axis, sweep_travel, steps=sweep_steps)
     if out_dir is not None:
-        result["renders"] = _render_pair(a, b, Path(out_dir))
+        result["renders"] = _render_pair(a, b, Path(out_dir), frame)
         result["renders"].update(render_cut(a, b, Path(out_dir), frame))
     return result
 
 
 PENETRATION_RGB = (224, 0, 0)       # the colour that marks overlapping material in every cut view
-_A_RGB, _B_RGB = (190, 198, 210), (74, 123, 208)
+_A_RGB, _B_RGB = (190, 198, 210), (74, 123, 208)       # part A grey, part B blue, in every view
 
 
 def cut_frame(b, frame: Optional[Sequence[Sequence[float]]] = None):
@@ -1043,21 +1043,52 @@ def cut_frame(b, frame: Optional[Sequence[Sequence[float]]] = None):
     return o, x, z
 
 
-def _section_triangles(shape, b3d, origin, normal, x_dir, tol):
-    """Triangles of the faces where a plane cuts ``shape`` (empty when it misses)."""
+def _outlines(triangles: Sequence[Sequence[int]]) -> List[List[int]]:
+    """The closed outlines of a triangulated face, as vertex numbers: around it, and the other way around each hole. An
+    edge inside the face belongs to two triangles, once in each direction."""
+    edges = {(t[i], t[(i + 1) % 3]) for t in triangles for i in range(3)}
+    onward: Dict[int, List[int]] = {}
+    for p, q in edges:
+        if (q, p) not in edges:
+            onward.setdefault(p, []).append(q)
+    loops = []
+    while onward:
+        start = at = next(iter(onward))
+        loop = []
+        while at in onward:
+            loop.append(at)
+            ahead = onward[at]
+            step = ahead.pop()
+            if not ahead:
+                del onward[at]
+            at = step
+            if at == start:
+                break
+        loops.append(loop)
+    return loops
+
+
+def _section_paths(shape, b3d, origin, normal, across, along, tol):
+    """The faces where a plane cuts ``shape``, each as a path of its outlines in the plane's own two directions, measured
+    from ``origin`` (none when it misses). Outlines, not triangles: those show their seams, or hide a thin gap under the
+    line that closes them."""
     import numpy as np
-    plane = b3d.Plane(origin=tuple(origin), x_dir=tuple(x_dir), z_dir=tuple(normal))
+    from matplotlib.path import Path as Outline
+    plane = b3d.Plane(origin=tuple(origin), x_dir=tuple(across), z_dir=tuple(normal))
     try:
         cut = b3d.section(shape, section_by=plane)
         faces = list(cut.faces()) if cut is not None else []
     except Exception:
         faces = []
-    tris = []
+    paths = []
     for f in faces:
         verts, idx = f.tessellate(tolerance=tol, angular_tolerance=0.2)
-        V = np.array([[v.X, v.Y, v.Z] for v in verts], dtype=float)
-        tris.extend(V[list(t)] for t in idx)
-    return tris
+        V = np.array([[v.X, v.Y, v.Z] for v in verts], dtype=float) - origin
+        uv = np.stack([V @ across, V @ along], axis=1)
+        rings = [Outline(np.r_[uv[loop], uv[loop[:1]]], closed=True) for loop in _outlines(idx)]
+        if rings:
+            paths.append(Outline.make_compound_path(*rings))
+    return paths
 
 
 def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, str]:
@@ -1072,7 +1103,7 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        from matplotlib.collections import PolyCollection
+        from matplotlib.collections import PathCollection
     except ImportError as e:
         print(f"maceff_agentcad fit: cut views skipped ({e})", file=sys.stderr)
         return {}
@@ -1092,18 +1123,26 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
     renders: Dict[str, str] = {}
     hex_of = lambda rgb: "#%02x%02x%02x" % rgb
     for name, normal, across in (("section_1", y, x), ("section_2", x, y)):
+        # without a mate the planes are the model's own, and so are the numbers on the axes: where part A was built
+        zero = o if frame is not None else normal * (o @ normal)
         fig, ax = plt.subplots(figsize=(6, 6))
         for shape, rgb, alpha in ((a, _A_RGB, 1.0), (b, _B_RGB, 0.75), (overlap, PENETRATION_RGB, 1.0)):
             if shape is None:
                 continue
-            tris = _section_triangles(shape, b3d, o, normal, across, tol)
-            uv = [np.stack([(t - o) @ across, (t - o) @ z], axis=1) for t in tris]
-            if uv:   # edges in the face colour close the hairline seams between triangles
-                ax.add_collection(PolyCollection(uv, facecolors=hex_of(rgb), edgecolors=hex_of(rgb),
-                                                 linewidths=0.4, alpha=alpha))
+            paths = _section_paths(shape, b3d, zero, normal, across, z, tol)
+            if paths:
+                ax.add_collection(PathCollection(paths, facecolors=hex_of(rgb), alpha=alpha, linewidths=0.8,
+                                                 # a line around the overlap alone: one of a hundredth is seen too
+                                                 edgecolors=hex_of(rgb) if shape is overlap else "none"))
         ax.autoscale(); ax.set_aspect("equal")
-        ax.set_xlabel("across the axis (mm)"); ax.set_ylabel("along the axis (mm)")
-        ax.set_title(f"{name}: part A grey, part B blue, overlap red")
+        said = f"{name}: part A grey, part B blue, overlap red"
+        if frame is None:
+            ax.set_xlabel("xy"[name == "section_2"] + " (mm)"); ax.set_ylabel("z (mm)")
+            said += f"\nat {'yx'[name == 'section_2']} = {round(float(o @ normal), 6) + 0:.4g} mm"
+        else:
+            ax.set_xlabel("across the axis (mm)"); ax.set_ylabel("along the axis (mm)")
+            said += "\nmeasured from the mate's axis point"
+        ax.set_title(said)
         path = out_dir / f"fit_{name}.png"
         fig.savefig(path, dpi=110, bbox_inches="tight"); plt.close(fig)
         renders[name] = str(path)
@@ -1147,8 +1186,9 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
     return renders
 
 
-def _render_pair(a, b, out_dir: Path) -> Dict[str, str]:
-    """Assembled and exploded views of the pair through PyVista (best effort)."""
+def _render_pair(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, str]:
+    """Assembled and exploded views of the pair through PyVista (best effort). The exploded one draws B away from A along
+    the mate's axis (z without a mate), to the side it is on."""
     try:
         import numpy as np
         import pyvista as pv
@@ -1171,11 +1211,15 @@ def _render_pair(a, b, out_dir: Path) -> Dict[str, str]:
     renders = {}
     (alo, ahi), (blo, bhi) = _extent(a), _extent(b)
     explode = float((np.maximum(ahi, bhi) - np.minimum(alo, blo)).max()) * 0.6
-    for name, shift in (("assembled", 0.0), ("exploded", explode)):
+    axis = np.array(frame[2], dtype=float) if frame is not None else np.array([0, 0, 1.0])
+    axis = axis / np.linalg.norm(axis)
+    away = axis * explode * (-1 if (blo + bhi - alo - ahi) @ axis < -1e-6 else 1)
+    a_colour, b_colour = ("#%02x%02x%02x" % rgb for rgb in (_A_RGB, _B_RGB))
+    for name, shift in (("assembled", away * 0), ("exploded", away)):
         plotter = pv.Plotter(off_screen=True, window_size=[900, 900])
         plotter.set_background("white")
-        plotter.add_mesh(mesh_of(a), color="#cfd8e3", smooth_shading=True, specular=0.15)
-        plotter.add_mesh(mesh_of(_moved(b, [0, 0, shift])), color="#e94560", smooth_shading=True, specular=0.15, opacity=0.85)
+        plotter.add_mesh(mesh_of(a), color=a_colour, smooth_shading=True, specular=0.15)
+        plotter.add_mesh(mesh_of(_moved(b, [float(v) for v in shift])), color=b_colour, smooth_shading=True, specular=0.15, opacity=0.85)
         plotter.camera_position = "iso"
         plotter.reset_camera()
         path = out_dir / f"fit_{name}.png"

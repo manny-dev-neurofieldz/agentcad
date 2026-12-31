@@ -143,7 +143,7 @@ The overall verdict of a fit is `fail` (overlap beyond `--allow`, or a failing w
 
 ## 5 The Views
 
-With `-o`/`--output-dir DIR`, fit writes `fit.json` and its views: `fit_assembled.png` and `fit_exploded.png`; `fit_cutaway.png`, both parts cut open along the plane through the mate's axis and key line; and `fit_section_1.png` and `fit_section_2.png`, the two planes that contain the axis, part A grey and part B blue. Overlapping material is filled in one flat red in the cutaway and both sections. The frame is A's side of the mate when the pose came from datums; otherwise it is B's bounding-box centre with z as the axis.
+With `-o`/`--output-dir DIR`, fit writes `fit.json` and its views, part A grey and part B blue in each: `fit_assembled.png` and `fit_exploded.png`, where B is drawn away along the axis to the side it is on; `fit_cutaway.png`, both parts cut open along the plane through the mate's axis and key line; and `fit_section_1.png` and `fit_section_2.png`, the two planes that contain the axis. Overlapping material is filled in one flat red in the cutaway and both sections. The frame is A's side of the mate when the pose came from datums; otherwise it is B's bounding-box centre with z as the axis. The numbers on a section's axes count from the mate's axis point; without a mate they are A's own coordinates.
 
 A view shows where to look; the numbers in section 4 decide. Look at every view before acting on it.
 
