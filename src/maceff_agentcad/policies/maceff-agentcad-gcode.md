@@ -139,7 +139,7 @@ A band's height needs no placement: add the contact distance to the band's top h
 
 ## 6 The Toolpath Page
 
-`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths (to `<file>.toolpaths.html`, or the path `-o`/`--output` names, given `.html` when it has no such extension): per-feature colours with toggles and a layer range. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` (and `--stl-root`, as for supports) the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host instead of the page; `-o` and `--artifact` are one or the other.
+`maceff_agentcad gcode view FILE` writes a standalone page of the toolpaths (to `<file>.toolpaths.html`, or the path `-o`/`--output` names, given `.html` when it has no such extension): per-feature colours with toggles and a layer range. A file that prints nothing is an error (exit 1), and no page is written. Toolpaths are embedded up to `--budget-mb`; above it every Nth layer is kept and the page says so. With `--placement` (and `--stl-root`, as for supports) the support contact cells are marked. `--artifact DIR` writes a page fragment for an artifact host instead of the page; `-o` and `--artifact` are one or the other.
 
 ## 7 Comparing Two Slices
 
