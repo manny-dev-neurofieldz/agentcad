@@ -56,6 +56,19 @@ def test_a_project_limit_turns_a_printable_wall_into_a_warning(tmp_path):
     assert len(walls) == 1 and walls[0]["severity"] == "warning" and walls[0]["layer"] == "project [qc]"
 
 
+@pytest.mark.parametrize("rule, wall", [("min_feature", 0.3), ("min_wall", 0.7)])
+def test_an_error_the_project_asks_for_and_does_not_get_says_why(tmp_path, rule, wall):
+    """No annotation claims the wall, so it stays a warning; a project that set the severity is told, another is not."""
+    stl = _stl(tmp_path, "tube", _tube(wall))
+    said = {}
+    for table in ({}, {"severity": {rule: "error"}}):
+        found, = [f for f in _report(stl, **table)["findings"] if f["rule"] in ("min_feature", "min_wall")]
+        assert (found["rule"], found["severity"]) == (rule, "warning")
+        said[bool(table)] = found["message"]
+    why = f"[qc] severity makes {rule} an error, but no feature annotation claims this place"
+    assert why in said[True] and "annotation" not in said[False]
+
+
 def test_an_overhang_ledge_is_flagged_in_pose_and_clean_upside_down(tmp_path):
     stl = _stl(tmp_path, "ledge", _ledge())
     as_built = [f for f in _report(stl)["findings"] if f["rule"] == "max_overhang"]

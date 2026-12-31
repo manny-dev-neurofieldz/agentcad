@@ -103,7 +103,7 @@ Measured today, on the mesh in its print pose:
 - `starts_in_air`: a piece whose first layer has nothing under it (section 1.3).
 - `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
 
-A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know.
+A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know. Where the project's `[qc] severity` asks for an error, the finding says that it stays a warning and why; declare the wall with `feature`, and it is one.
 
 A part is judged against `--printer NAME` when given, else the project's `[qc] printer`, else the printer whose label equals the project's `[print] printer_profile`, else the Original Prusa MK4. `maceff_agentcad printers` lists the printers known (`maceff-agentcad-printers`).
 

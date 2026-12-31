@@ -16,7 +16,9 @@ from maceff_agentcad.nearkeys import KNOWN, near
     ({"item": [{"part": "a"}, {"quantiti": 3}]}, ["[[item]] 2 quantiti is not read; is it quantity?"]),
     ({"items": [{"part": "a"}]}, ["items is not read; is it item?"]),
     ({"Print": {"supports": True}}, ["Print is not read; is it print?"]),
-    ({"print": {"layer_height_mm": 0.1}}, ["[print] layer_height_mm is not read; is it layer_height?"])])
+    ({"print": {"layer_height_mm": 0.1}}, ["[print] layer_height_mm is not read; is it layer_height?"]),
+    ({"print": {"infill": 20}}, ["[print] infill is not read; is it infill_percent?"]),
+    ({"mates": {"shaft": {"tol": 0.02}}}, ["[mates.shaft] tol is not read; is it tol_mm?"])])
 def test_a_slip_of_the_hand_is_named_with_the_key_it_resembles(data, said):
     assert near(data) == said
 
@@ -26,6 +28,7 @@ def test_a_slip_of_the_hand_is_named_with_the_key_it_resembles(data, said):
     {"item": [{"part": "a", "step": "a.step", "variant": "b", "bbox_mm": [1, 2, 3]}], "job": {"planned": True}},
     {"print": {"walls": 3, "nozzle_colour": "red"}, "slice": {"brim_width": 5, "prusaslicer": {"x": 1}}},
     {"print": {"supports": True, "support": "tree"}},                        # both are there: the second is its owner's
+    {"print": {"infill_percent": 20, "infill": "gyroid"}},
     {"outcome": {"date_printed": "2026-01-02", "date_printed_source": "photo", "verdict_source": "Dan"}},
     {"outcome": {"date_printed_note": "x"}, "stage": {"base_config_sha": "x"}, "print": {"first_layer_height": 0.2}},
     {"item": [{"part": "a", "quality": "good"}], "job": {"update": "x"}},

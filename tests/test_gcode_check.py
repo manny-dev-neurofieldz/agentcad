@@ -217,6 +217,7 @@ def test_cli_reports_conflicts_and_unmapped_keys_and_refuses_an_unusable_print_v
     r = subprocess.run(run + ["gcode", "check", str(g), "--intent", str(tmp_path / "none.toml")],
                        capture_output=True, text=True)
     assert r.returncode == 0 and "no print or slice intent declared" in r.stdout
+    assert "  support_material = 1\n  support_material_auto = 1\n" in r.stdout        # with 0, only painted supports are built
 
 
 # --- provenance: every intended value names the table that supplied it ------------------------------------------

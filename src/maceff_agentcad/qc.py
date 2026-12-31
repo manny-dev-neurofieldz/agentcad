@@ -1141,6 +1141,9 @@ def _thin(kind: str, measured: float, region: Dict[str, Any], lim, qs: QCSetting
         return None
     if severity == "error" and feat is None:
         severity = "warning"            # no feature annotation claims it, so never an error
+        if rule in qs.severity:         # the project asks for one: say why it gets none
+            detail += (f"; [qc] severity makes {rule} an error, but no feature annotation claims this place, "
+                       "so it is a warning and the gate does not hold the part")
     where = _fmt_point(point)
     name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
     what = "narrower than the smallest feature it can print" if is_feature else f"thinner than a {kind} should be"
