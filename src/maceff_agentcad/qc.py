@@ -40,6 +40,7 @@ Measured, on the part's mesh in its print pose:
   ``max_bridge_mm`` unless the print intent plans supports.
 * ``starts_in_air``: a piece whose lowest point is above the first layer with nothing under it, unless
   the print intent plans supports.
+* ``sealed_room``, on a resin printer: a hollow with no opening at all, which keeps the liquid resin it was printed in.
 
 A program's annotations (features with boxes and limits, suppressions with reasons, a print pose)
 attribute findings: a claimed finding names the feature and its declaring line and may be an
@@ -59,7 +60,8 @@ from maceff_agentcad.textfile import FileError
 
 #: Rules QC measures, with their default severity.
 RULES = {"build_volume": "error", "min_feature": "error", "min_wall": "warning", "max_overhang": "warning",
-         "max_bridge": "warning", "starts_in_air": "warning", "mesh_complete": "warning"}
+         "max_bridge": "warning", "starts_in_air": "warning", "mesh_complete": "warning",
+         "sealed_room": "warning"}
 #: The limit each measured rule reads.
 LIMIT_OF = {"min_feature": "min_feature_mm", "min_wall": "min_wall_mm", "max_overhang": "max_overhang_deg",
             "max_bridge": "max_bridge_mm"}
@@ -1307,6 +1309,39 @@ def check_air_starts(starts: List[Dict[str, Any]], qs: QCSettings, ann: Annotate
     return out, records
 
 
+#: A bubble smaller than this (mm3) is left out of the ``sealed_room`` findings, and at most this many are told one by one.
+ROOM_MM3, ROOMS_TOLD = 1.0, 5
+
+
+def measure_rooms(mesh) -> List[Dict[str, Any]]:
+    """The hollows of the part with no opening at all, largest first: the middle and size of the box round each, its volume."""
+    import numpy as np
+
+    from maceff_agentcad import shells
+    tri = np.asarray(mesh.tri, float)
+    s = shells.read(tri.reshape(-1, 3), np.arange(3 * len(tri)).reshape(-1, 3))
+    return [{"at": ((s.low[k] + s.high[k]) / 2).tolist(), "size_mm": (s.high[k] - s.low[k]).tolist(),
+             "volume_mm3": float(abs(s.volume[k]))} for k in s.rooms]
+
+
+def check_rooms(rooms: List[Dict[str, Any]], qs: QCSettings, ann: Annotated, tol: float):
+    """A finding for each of the largest sealed rooms; the last one says how many more there are."""
+    out, rooms = [], [r for r in rooms if r["volume_mm3"] >= ROOM_MM3]
+    for n, room in enumerate(rooms[:ROOMS_TOLD], 1):
+        point = room["at"]
+        feat = ann.claim(point, tol)
+        name = f" of {feat['name']!r} ({feat['source']})" if feat else ""
+        more = f"; and {len(rooms) - ROOMS_TOLD} smaller one(s)" if n == ROOMS_TOLD < len(rooms) else ""
+        out.append((Finding(
+            "room", qs.severity.get("sealed_room", RULES["sealed_room"]), f"{room['volume_mm3']:.0f} mm3", "a way out of every hollow",
+            "the liquid resin a sealed hollow was printed in stays there, and can burst or leak from it later", rule="sealed_room",
+            layer="process default (resin)", location=f"{_fmt_point(point)} in the part's frame", uncertainty=0.0,
+            fix="give it two holes, one low for the resin to run out and one for the air to come in, or fill it",
+            message=(f"a room{name} round {_fmt_point(point)} (part frame), {room['volume_mm3']:.0f} mm3, has no opening: "
+                     f"the liquid resin it is printed in stays inside{more}"), **_claimed("room", feat)), point, None))
+    return out
+
+
 def _loosened(ann: Annotated, lim) -> Tuple[List[Dict[str, Any]], List[Finding]]:
     """Each limit a feature sets looser than the layer below it, listed like a suppression; one
     loosened without a reason is also a warning."""
@@ -1440,6 +1475,12 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
         else:
             for rule in ("max_overhang", "starts_in_air"):
                 not_measured.setdefault(rule, "no overhang limit for this process (resin prints on supports)")
+        if printer.process != "resin":
+            if "sealed_room" in qs.severity:         # asked for: say why nothing comes of it
+                not_measured.setdefault("sealed_room", "asked of resin prints only: nothing liquid stays in the room of another")
+        elif "sealed_room" not in not_measured:
+            sampled["rooms"] = measure_rooms(mesh)             # whichever way up, so read as modelled
+            pairs += check_rooms(sampled["rooms"], qs, ann, tol)
         kept, suppressed = _apply_suppressions(pairs, ann, tol)
     if mesh is None:
         kept, suppressed = [], []
