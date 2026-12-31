@@ -670,6 +670,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    from maceff_agentcad.engines.subprocess_worker import end_with_parent
+    from maceff_agentcad.lifeline import end_with_parent
     end_with_parent()
     sys.exit(main())
