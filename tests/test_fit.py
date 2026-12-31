@@ -410,16 +410,23 @@ def test_a_section_is_drawn_where_part_a_was_built(tmp_path):
     assert abs(sum(areas)) == pytest.approx(40 * 30 - np.pi * 16, rel=1e-3)
 
 
-@pytest.mark.parametrize("z, up", [(8, True), (-8, False)])
-def test_the_exploded_view_draws_b_away_from_a_in_the_colour_of_the_sections(tmp_path, z, up):
+@pytest.mark.parametrize("axis", [(1, 0, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), (1, 1, 1), (-1, 1, -1)])
+def test_b_is_seen_in_both_views_and_leaves_to_its_own_side(tmp_path, axis):
+    """It was hidden behind A from three of the six sides, and went up whatever its axis."""
     b3d = pytest.importorskip("build123d")
     pytest.importorskip("pyvista")
     import numpy as np
     from matplotlib.image import imread
     from maceff_agentcad.fit import _render_pair
-    made = _render_pair(b3d.Box(20, 20, 6), b3d.Pos(0, 0, z) * b3d.Box(6, 6, 6), tmp_path)
-    rgb = imread(made["exploded"])[..., :3].astype(float)
-    blue = rgb[..., 2] - rgb[..., 0] > 0.15
-    grey = (rgb.max(axis=2) < 0.95) & ~blue
-    assert blue.any() and not (rgb[..., 0] - rgb[..., 2] > 0.15).any()         # red is the overlap's
-    assert (np.nonzero(blue)[0].mean() < np.nonzero(grey)[0].mean()) == up
+    a = b3d.Box(20, 20, 20)
+    b = b3d.Pos(*(12.0 * v for v in axis)) * b3d.Box(6, 6, 6)
+    made = _render_pair(a, b, tmp_path, ((0, 0, 0), (0, 1, 0), tuple(-v for v in axis)))      # whichever way the axis was declared
+    apart = {}
+    for name in ("assembled", "exploded"):
+        rgb = imread(made[name])[..., :3].astype(float)
+        blue = rgb[..., 2] - rgb[..., 0] > 0.15
+        grey = (rgb.max(axis=2) < 0.95) & ~blue
+        assert blue.sum() > 1000 and not (rgb[..., 0] - rgb[..., 2] > 0.15).any()              # red is the overlap's
+        middle = [np.array([ij.mean() for ij in np.nonzero(seen)]) for seen in (blue, grey)]
+        apart[name] = np.linalg.norm(middle[0] - middle[1]) / grey.sum() ** 0.5                 # in sizes of A as drawn
+    assert apart["exploded"] > 1.3 * apart["assembled"]

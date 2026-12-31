@@ -1188,7 +1188,7 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
 
 def _render_pair(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, str]:
     """Assembled and exploded views of the pair through PyVista (best effort). The exploded one draws B away from A along
-    the mate's axis (z without a mate), to the side it is on."""
+    the mate's axis (z without a mate), to the side it is on, and both are seen from that side."""
     try:
         import numpy as np
         import pyvista as pv
@@ -1214,13 +1214,18 @@ def _render_pair(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]]
     axis = np.array(frame[2], dtype=float) if frame is not None else np.array([0, 0, 1.0])
     axis = axis / np.linalg.norm(axis)
     away = axis * explode * (-1 if (blo + bhi - alo - ahi) @ axis < -1e-6 else 1)
+    # Seen from the corner on the side B leaves to, so that A doesn't hide it, and not along its way, where it would seem
+    # to stay.
+    corner = np.where(away < -1e-6, -1.0, 1.0)
+    if abs(corner @ away) > 0.9 * np.linalg.norm(away) * 3 ** 0.5:
+        corner[int(np.argmin(np.abs(away)))] *= -1
     a_colour, b_colour = ("#%02x%02x%02x" % rgb for rgb in (_A_RGB, _B_RGB))
     for name, shift in (("assembled", away * 0), ("exploded", away)):
         plotter = pv.Plotter(off_screen=True, window_size=[900, 900])
         plotter.set_background("white")
         plotter.add_mesh(mesh_of(a), color=a_colour, smooth_shading=True, specular=0.15)
-        plotter.add_mesh(mesh_of(_moved(b, [float(v) for v in shift])), color=b_colour, smooth_shading=True, specular=0.15, opacity=0.85)
-        plotter.camera_position = "iso"
+        plotter.add_mesh(mesh_of(_moved(b, [float(v) for v in shift])), color=b_colour, smooth_shading=True, specular=0.15)
+        plotter.view_vector(tuple(corner), viewup=(0, 0, 1))
         plotter.reset_camera()
         path = out_dir / f"fit_{name}.png"
         plotter.screenshot(str(path)); plotter.close()
