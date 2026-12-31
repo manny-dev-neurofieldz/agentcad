@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 
+from maceff_agentcad import lifeline
 from maceff_agentcad.params import BadValue
 
 
@@ -48,9 +49,8 @@ def cmd_tool_run(args):
         print(f"Error: --input: {e}", file=sys.stderr)
         return 2
     try:
-        done = subprocess.run([sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())",
-                               *argv], capture_output=True, encoding="utf-8", errors="replace", timeout=args.timeout,
-                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        done = lifeline.run([sys.executable, "-c", "import sys; from maceff_agentcad.cli import main; sys.exit(main())",
+                             *argv], timeout=args.timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         result = {"exit": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
     except subprocess.TimeoutExpired as e:
         result = {"exit": None, "stdout": _text(e.stdout), "stderr": _text(e.stderr),

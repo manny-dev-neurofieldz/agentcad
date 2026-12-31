@@ -10,6 +10,8 @@ import subprocess
 import sys
 from typing import List
 
+from maceff_agentcad import lifeline
+
 #: The signals a program dies of by its own fault, unlike one that somebody stopped.
 CRASHES = {-getattr(signal, name) for name in ("SIGTRAP", "SIGSEGV", "SIGBUS", "SIGABRT", "SIGILL", "SIGFPE") if hasattr(signal, name)}
 ONE_THREAD = ["--threads", "1"]
@@ -20,7 +22,7 @@ FIRST_RUN: List[str] = []
 def run_slicer(program: str, options: List[str], timeout: float) -> subprocess.CompletedProcess:
     """``program`` with ``options``; once more, with one thread, when it crashed."""
     def once(more: List[str]) -> subprocess.CompletedProcess:
-        return subprocess.run([program, *more, *options], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+        return lifeline.run([program, *more, *options], timeout=timeout)
 
     run = once(FIRST_RUN)
     if run.returncode in CRASHES:
