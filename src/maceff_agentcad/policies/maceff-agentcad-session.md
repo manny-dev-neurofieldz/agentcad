@@ -142,7 +142,7 @@ A render cannot show connectivity (a tangent touch and a small gap look the same
 
 `maceff_agentcad session note PROJECT TEXT` attaches a note to the current iteration: what was learned, what the next iteration will change, what a number means.
 
-`maceff_agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports and metadata into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues.
+`maceff_agentcad session tag PROJECT NAME [--note TEXT]` copies the latest iteration's source, renders, exports, metadata and findings into `tags/NAME/`, read-only, and refuses to overwrite an existing tag. Tag a revision before a review so the reviewer scores a frozen copy while work continues.
 
 `maceff_agentcad session reopen PROJECT` clears a finalized session's finished state; iteration numbering continues from where it stopped.
 

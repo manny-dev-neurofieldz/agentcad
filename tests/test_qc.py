@@ -206,6 +206,31 @@ def test_a_viewer_rebuilt_from_disk_keeps_what_qc_found(tmp_path):
     assert said(regenerate_from_project_dir(folder, cfg=s.config)) == (0, 0)
 
 
+def test_a_tags_page_shows_the_findings_frozen_with_it(tmp_path):
+    """It showed none, and a reviewer reads the frozen copy."""
+    import json
+    import re
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+
+    def rules(tag):
+        page = regenerate_from_project_dir(tag, cfg=s.config).read_text()
+        assert [f["rule"] for f in json.loads((tag / "TAG.json").read_text())["findings"]] == re.findall('finding-rule">(\\w+)<', page)
+        return re.findall('finding-rule">(\\w+)<', page), "Tray: no warnings" in page
+    s = _session(tmp_path, {}, "20, 20, 230")
+    before = s.tag("before")
+    s.finalize()
+    after = s.tag("after")
+    s.config.qc = {"pose": {"up": [1, 0, 0]}}                        # what is asked of the part later is nothing to a tag
+    s.finalize()
+    assert rules(before) == ([], True)
+    assert rules(after)[0] == ["build_volume"]
+    record = json.loads((before / "TAG.json").read_text())           # a tag from before: nothing is claimed of it
+    del record["findings"]
+    (before / "TAG.json").write_text(json.dumps(record))
+    page = regenerate_from_project_dir(before, cfg=s.config).read_text()
+    assert "Tray: no warnings" not in page and "finding-rule\">" not in page
+
+
 def test_qc_answers_instead_of_the_tray_only_where_it_was_asked():
     from maceff_agentcad.qc import with_tray
     tray, own = [{"rule": "mesh_complete"}, {"rule": "solid_count"}], [{"rule": "min_wall"}]

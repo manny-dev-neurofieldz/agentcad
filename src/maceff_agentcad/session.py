@@ -524,6 +524,8 @@ class DesignSession:
                 exported.append(f"{stem}.stl")
             else:
                 print(f"maceff_agentcad warning: tag {name!r} has no mesh: {'; '.join(result.errors)}", file=sys.stderr)
+        from maceff_agentcad.qc import with_tray
+        tray, qc = [f.to_dict() for f in it.report.findings] if it.report else None, it.metadata.get("qc_findings")
         record = {
             "tag": name,
             "iteration": it.number,
@@ -532,6 +534,7 @@ class DesignSession:
             "defines": dict(it.defines),
             "metadata": dict(it.metadata),
             "exports": exported,
+            "findings": with_tray(tray, qc) if qc else tray,        # as judged now: the tag's page does not judge again
             "note": note or "",
         }
         (dest / "TAG.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
