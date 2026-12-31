@@ -42,22 +42,50 @@ def test_the_worker_of_a_call_that_ran_out_of_time_ends_with_it(tmp_path, capsys
     assert gone(int(pid.read_text()))
 
 
+HOLDS = """import ctypes, os, sys
+from maceff_agentcad.engines.subprocess_worker import end_with_parent
+{early}
+sys.platform = {platform!r}
+end_with_parent()
+open({pid!r} + ".new", "w").write(str(os.getpid())); os.rename({pid!r} + ".new", {pid!r})
+ctypes.PyDLL(None).sleep(60)        # as a kernel call does: no thread of this process runs until it ends
+"""
+
+
 @pytest.mark.skipif(os.name != "posix", reason="process signals as on Linux and macOS")
-@pytest.mark.parametrize("platform", [sys.platform, "elsewhere"])
-def test_a_process_ends_with_the_one_that_started_it(tmp_path, platform):
-    child = (f"import sys, time; sys.platform = {platform!r}\n"
-             "from maceff_agentcad.engines.subprocess_worker import end_with_parent\n"
-             "end_with_parent(0.1); print('up', flush=True); time.sleep(60)")
-    parent = subprocess.Popen(
-        [sys.executable, "-c", f"import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', {child!r}]); "
-                               "print(p.pid, flush=True); p.wait()"], stdout=subprocess.PIPE, encoding="utf-8")
-    said = {parent.stdout.readline().strip(), parent.stdout.readline().strip()}
-    pid = int((said - {"up"}).pop())
-    assert "up" in said and not gone(pid, 0.5)
-    parent.kill()
-    parent.wait()
-    parent.stdout.close()
-    assert gone(pid)
+@pytest.mark.parametrize("platform", sorted({sys.platform, "elsewhere"}))
+@pytest.mark.parametrize("early", [False, True])
+def test_a_worker_ends_with_its_command_whatever_it_is_in(tmp_path, monkeypatch, early, platform):
+    """In a call that holds the interpreter, and when the command died before the worker began to watch."""
+    pid, go = tmp_path / "pid", tmp_path / "go"
+    wait = f"import time; open({str(pid)!r}, 'w').write(str(os.getpid()))\nwhile not os.path.exists({str(go)!r}): time.sleep(0.02)"
+    (tmp_path / "holds.py").write_text(HOLDS.format(pid=str(pid), early=wait if early else "", platform=platform))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]))
+    command = subprocess.Popen([sys.executable, "-c", "from maceff_agentcad.engines.subprocess_worker import run_worker\n"
+                                                      "run_worker('holds', {}, 60, label='x')"])
+    until = time.monotonic() + 20
+    while not (pid.exists() and pid.read_text()) and time.monotonic() < until:
+        time.sleep(0.02)
+    worker = int(pid.read_text())
+    assert not gone(worker, 0.5)
+    command.kill()
+    command.wait()
+    go.write_text("")
+    assert gone(worker, 5)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process signals as on Linux and macOS")
+@pytest.mark.parametrize("platform", sorted({sys.platform, "elsewhere"}))
+def test_a_worker_that_ends_by_itself_is_not_waited_on(tmp_path, monkeypatch, platform):
+    from maceff_agentcad.engines.subprocess_worker import run_worker
+    (tmp_path / "quick.py").write_text(
+        "import json, os, sys\nfrom maceff_agentcad.engines.subprocess_worker import LIFELINE_ENV, end_with_parent\n"
+        f"sys.platform = {platform!r}\nend_with_parent(30)\njob = json.load(open(sys.argv[1]))\n"
+        "json.dump({'left': LIFELINE_ENV in os.environ}, open(job['result_path'], 'w'))\n")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), os.environ.get("PYTHONPATH", "")]))
+    began = time.monotonic()
+    assert run_worker("quick", {}, 60, label="x") == {"left": False}
+    assert time.monotonic() - began < 20
 
 
 def test_check_refuses_what_is_no_page_and_a_time_that_is_none(tmp_path, capsys):

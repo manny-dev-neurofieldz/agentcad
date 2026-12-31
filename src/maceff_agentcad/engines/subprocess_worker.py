@@ -19,12 +19,11 @@ semantics are the same across them.
 
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -79,26 +78,48 @@ def _ending(code: int) -> str:
         return f"killed by signal {-code}"
 
 
+#: What run_worker tells its worker: the end of a pipe that closes when the command is gone, and the command's process id.
+LIFELINE_ENV = "MACEFF_AGENTCAD_LIFELINE"
+
+
 def end_with_parent(every: float = 1.0) -> None:
     """End this process when the one that started it is gone. A command that is killed (a harness's time limit) can't
-    stop its worker, which would go on computing for nobody. Linux does it whatever the worker is in; elsewhere a thread looks, so
-    a kernel call that holds the interpreter ends first."""
-    if os.name != "posix":
+    stop its worker, which would go on computing for nobody. No thread of the worker can see to it: a kernel call holds the
+    interpreter, for minutes at worst. Linux does it by itself (no process more, which a container without an init would keep
+    as a zombie); elsewhere a small process watches the pipe, which the system closes when the command dies."""
+    said = os.environ.pop(LIFELINE_ENV, None)
+    if said is None or os.name != "posix":
         return
-    parent = os.getppid()
-    if sys.platform.startswith("linux"):
-        try:
-            import ctypes
-            ctypes.CDLL(None).prctl(1, signal.SIGKILL)              # PR_SET_PDEATHSIG
-        except (OSError, AttributeError):
-            pass
+    lifeline, command = (int(n) for n in said.split(":"))
+    if sys.platform.startswith("linux") and _killed_with_parent():
+        os.close(lifeline)
+        if os.getppid() != command:                     # it died before the line above
+            os._exit(1)
+        return
+    worker = os.getpid()
+    if os.fork():
+        os.close(lifeline)
+        return
+    try:
+        nothing = os.open(os.devnull, os.O_RDWR)
+        for stream in (0, 1, 2):                        # the command reads the worker's output to its end; this is no part of it
+            os.dup2(nothing, stream)
+        while os.getppid() == worker:
+            if select.select([lifeline], [], [], every)[0]:
+                if os.getppid() == worker:
+                    os.kill(worker, signal.SIGKILL)
+                break
+    finally:
+        os._exit(0)
 
-    def watch():
-        while os.getppid() == parent:
-            time.sleep(every)
-        os._exit(1)
 
-    threading.Thread(target=watch, daemon=True, name="end_with_parent").start()
+def _killed_with_parent() -> bool:
+    """Ask Linux to kill this process when its parent dies; whether it will."""
+    try:
+        import ctypes
+        return ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) == 0         # PR_SET_PDEATHSIG
+    except (ImportError, OSError, AttributeError):
+        return False
 
 
 def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
@@ -113,13 +134,20 @@ def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
         job["result_path"] = str(result_path)
         job_path.write_text(json.dumps(job), encoding="utf-8")
         cmd = [sys.executable, "-m", module, str(job_path)]
+        env, ends = {**os.environ, "PYTHONIOENCODING": "utf-8"}, ()
+        if os.name == "posix":
+            ends = os.pipe()
+            env[LIFELINE_ENV] = f"{ends[0]}:{os.getpid()}"
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
-                cwd=str(cwd) if cwd else None, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                cwd=str(cwd) if cwd else None, env=env, pass_fds=ends[:1],
             )
         except subprocess.TimeoutExpired:
             return failed(f"{label} worker timed out after {timeout:g}s")
+        finally:
+            for end in ends:
+                os.close(end)
         if result_path.exists():
             try:
                 return json.loads(result_path.read_text(encoding="utf-8"))
