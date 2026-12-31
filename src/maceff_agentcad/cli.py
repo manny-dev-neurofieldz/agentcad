@@ -108,6 +108,17 @@ def _engine_for(engine_name, cfg):
     return get_engine(name, settings=settings)
 
 
+def _milliseconds(text):
+    """A time limit; 0 would be none at all to the browser, and a negative one is past before it starts."""
+    try:
+        limit = int(text)
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a time: a whole number of milliseconds, 1 or more")
+    return limit
+
+
 def _pixels(text):
     """An image size: a usage error for one that a renderer would quietly replace by its own."""
     try:
@@ -2106,6 +2117,10 @@ def cmd_check(args):
             print(f"Error: no page {args.html_file}" + (f": {folder} has no index.html; `maceff_agentcad viewer "
                   f"{args.html_file}` writes it" if folder.is_dir() else ", and no project of that name"), file=sys.stderr)
             sys.exit(1)
+    if html_path.suffix.lower() not in (".html", ".htm", ".xhtml"):
+        print(f"Error: {html_path} is not a page (.html): a browser shows it without running anything, which says nothing",
+              file=sys.stderr)
+        sys.exit(1)
     problem = webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir())
     if problem:
         print(f"Error: {problem}", file=sys.stderr)
@@ -2412,7 +2427,7 @@ def _register_viewers(sub, groups):
 
     p_check = sub.add_parser("check", help="Check HTML viewer for JS errors")
     p_check.add_argument("html_file", help="Path to a page, or a project (name or folder) for its index.html")
-    p_check.add_argument("-t", "--timeout", type=int, default=10000, help="Timeout in ms (default: 10000)")
+    p_check.add_argument("-t", "--timeout", type=_milliseconds, default=10000, help="Timeout in ms (default: 10000)")
     p_check.set_defaults(func=cmd_check)
 
 

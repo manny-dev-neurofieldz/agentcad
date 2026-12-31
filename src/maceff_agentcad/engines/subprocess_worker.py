@@ -23,6 +23,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -75,6 +77,28 @@ def _ending(code: int) -> str:
         return f"exit status {code}" if code >= 0 else f"killed by {signal.Signals(-code).name}"
     except ValueError:
         return f"killed by signal {-code}"
+
+
+def end_with_parent(every: float = 1.0) -> None:
+    """End this process when the one that started it is gone. A command that is killed (a harness's time limit) can't
+    stop its worker, which would go on computing for nobody. Linux does it whatever the worker is in; elsewhere a thread looks, so
+    a kernel call that holds the interpreter ends first."""
+    if os.name != "posix":
+        return
+    parent = os.getppid()
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+            ctypes.CDLL(None).prctl(1, signal.SIGKILL)              # PR_SET_PDEATHSIG
+        except (OSError, AttributeError):
+            pass
+
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(every)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True, name="end_with_parent").start()
 
 
 def run_worker(module: str, job: Dict[str, Any], timeout: float, *,
