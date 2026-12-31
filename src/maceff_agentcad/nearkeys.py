@@ -66,7 +66,8 @@ def near(data: Any, known: Optional[Dict[str, Any]] = None, where: str = "") -> 
         below = known.get(key, known.get(ANY))
         if key not in known and ANY not in known:
             free = [k for k in known if k not in data]
-            meant = [k for k in free if k.rpartition("_")[0] == str(key).lower() and k.rpartition("_")[2] in _UNITS] \
+            amount = str(value).lstrip(" +-.")[:1].isdigit()              # `infill = "gyroid"` lacks no unit
+            meant = [k for k in free if amount and k.rpartition("_")[0] == str(key).lower() and k.rpartition("_")[2] in _UNITS] \
                 or difflib.get_close_matches(str(key).lower(), free, n=1, cutoff=0.81)       # `infill`: its unit is left off
             if meant and not _adds_a_word(str(key).lower(), meant[0]):
                 found.append(f"{where + ' ' if where else ''}{key} is not read; is it {meant[0]}?")
