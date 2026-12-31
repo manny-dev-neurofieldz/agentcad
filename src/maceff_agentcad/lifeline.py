@@ -16,7 +16,7 @@ import subprocess
 import sys
 from typing import Dict, List, Optional
 
-#: How this file is run as a script: without site-packages or the user's Python settings, it starts in about 10 ms.
+#: How this file is run as a script: without site-packages or the user's Python settings, it starts in 10 to 30 ms.
 SCRIPT: List[str] = [sys.executable, "-I", "-S", os.path.abspath(__file__)]
 
 #: What a started process is told: the end of a pipe that closes when the command is gone, and the command's process id.
