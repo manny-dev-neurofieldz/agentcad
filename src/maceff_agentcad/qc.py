@@ -333,27 +333,29 @@ def in_layer_widths(polys, spacing: float, corner: float = 0.0, with_normals: bo
         u = (w[..., 0] * N[:, None, 1] - w[..., 1] * N[:, None, 0]) / den
     hit = (np.abs(den) > 1e-12) & (dist > 1e-6) & (u >= -1e-9) & (u <= 1 + 1e-9)
     if corner > 0:
-        same = P_loop[:, None] == loop[None, :]
-        along = np.abs(P_arc[:, None] - (starts[None, :] + np.clip(u, 0, 1) * lengths[None, :]))
-        along = np.minimum(along, perimeter[P_loop][:, None] - along)
+        # the first hit is where the ray leaves the material: where that is a corner's other side, the rest is behind air
+        each = np.arange(len(P))
+        first = np.where(hit, dist, np.inf).argmin(axis=1)
+        same = P_loop == loop[first]
+        along = np.abs(P_arc - (starts[first] + np.clip(u[each, first], 0, 1) * lengths[first]))
+        along = np.minimum(along, perimeter[P_loop] - along)
         inward = np.zeros_like(E)           # of each edge, from its own points
         inward[at_edge] = N
-        faces = (N[:, None, :] * inward[None, :, :]).sum(axis=2) < -math.cos(math.radians(20.0))
-        near = same & (along < corner) & ~faces
+        facing = (N * inward[first]).sum(axis=1)
+        near = same & (along < corner) & ~(facing < -math.cos(math.radians(20.0)))
         # sides at an angle a that meet s and t from here: across = s tan a, along = s + t = across / tan(a / 2)
-        cos = np.clip(-(N[:, None, :] * inward[None, :, :]).sum(axis=2), -1.0, 1.0)
+        cos = np.clip(-facing, -1.0, 1.0)
         half = np.sqrt((1.0 - cos) / np.maximum(1.0 + cos, 1e-12))
-        wedge = same & (cos <= math.cos(math.radians(CORNER_DEG - ANGLE_TOL))) & (along * half <= 1.1 * np.abs(dist))
-        # the first hit is where the ray leaves the material: where that is a corner's other side, the rest is behind air
-        first = np.where(hit, dist, np.inf).argmin(axis=1)
-        hit[((near | wedge) & hit)[np.arange(len(P)), first]] = False
+        wedge = (same & (cos <= math.cos(math.radians(CORNER_DEG - ANGLE_TOL)))
+                 & (along * half <= 1.1 * np.abs(dist[each, first])))
+        hit[(near | wedge) & hit[each, first]] = False
     widths = np.where(hit, dist, np.inf).min(axis=1)
     if corner > 0:
         for k in np.unique(P_loop):
             on = P_loop == k
             area = abs(float((polys[k][:, 0] * np.roll(polys[k][:, 1], -1) - np.roll(polys[k][:, 0], -1) * polys[k][:, 1]).sum())) / 2.0
             across = 4.0 * area / perimeter[k]
-            if across < corner and widths[on].min() >= corner and (same[on] | ~hit[on]).all():
+            if across < corner and widths[on].min() >= corner and ((loop == k) | ~hit[on]).all():
                 widths[on] = across
     return (P, widths, N) if with_normals else (P, widths)
 

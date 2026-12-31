@@ -26,6 +26,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 _CHUNK = 262144          # triangles per pass: bounds the temporaries on a large mesh
+_SORT_FROM = 2000        # triangles from which sorting them into columns pays
+_MOST_COLUMNS = 512      # per side
+_WIDE = 64               # a triangle over more columns than this is kept apart
 _CELLS = (1 << 21) - 2    # welding grid per axis: three axes pack into one 63-bit key
 
 
@@ -48,6 +51,19 @@ class Mesh:
         volume = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
         self.orient = -1 if volume < 0 else 1
         self._welded: Optional[Tuple["np.ndarray", "np.ndarray"]] = None
+        self._columns: Dict[int, _Columns] = {}
+        self._asked = [0, 0, 0]
+
+    def beside(self, axis: int, origin: "np.ndarray") -> Optional["np.ndarray"]:
+        """Among which triangles, in their order, a line through ``origin`` along coordinate ``axis`` finds
+        all that it meets; None when they have not been sorted into columns, so that all have to be tried.
+        Sorting pays only on a large mesh and from the third line on."""
+        self._asked[axis] += 1
+        if len(self.tri) < _SORT_FROM or self._asked[axis] < 3:
+            return None
+        if axis not in self._columns:
+            self._columns[axis] = _Columns(self, axis)
+        return self._columns[axis].at(origin)
 
     def welded(self) -> Tuple["np.ndarray", "np.ndarray"]:
         """(points, triangle rows of point indices): vertices that coincide are one point. Cached."""
@@ -64,6 +80,41 @@ class Mesh:
     def tolerance(self) -> float:
         """Distances below this are one place: float32 vertices carry about 1e-7 of their magnitude."""
         return 1e-6 * max(1.0, self.diag)
+
+
+class _Columns:
+    """The triangles of a mesh sorted into square columns along one axis, by the box of each across it.
+
+    A coordinate and a triangle's bounds are given their column by the same rounding, which never puts a
+    larger number in a lower column: a triangle whose box holds a line is always in the line's column."""
+
+    def __init__(self, mesh: Mesh, axis: int):
+        self.across = [k for k in range(3) if k != axis]
+        self.lo = mesh.lo[self.across]
+        size = mesh.hi[self.across] - self.lo
+        self.n = int(min(_MOST_COLUMNS, max(1, round(len(mesh.tri) ** 0.5))))
+        self.cell = np.where(size > 0, size, 1.0) / self.n
+        flat = mesh.tri[:, :, self.across]
+        first, last = self._column(flat.min(axis=1)), self._column(flat.max(axis=1))
+        spans = last - first + 1
+        count = spans.prod(axis=1)
+        self.wide = np.flatnonzero(count > _WIDE)               # in so many columns that it is tried for every line
+        small = np.flatnonzero(count <= _WIDE)
+        which = np.repeat(small, count[small])
+        step = np.arange(len(which)) - np.repeat(np.cumsum(count[small]) - count[small], count[small])
+        column = ((first[which, 0] + step // spans[which, 1]) * self.n + first[which, 1] + step % spans[which, 1])
+        order = np.argsort(column, kind="stable")               # within a column the triangles keep their order
+        self.triangles = which[order]
+        self.start = np.searchsorted(column[order], np.arange(self.n * self.n + 1))
+
+    def _column(self, q: "np.ndarray") -> "np.ndarray":
+        return np.clip(np.floor((q - self.lo) / self.cell), 0, self.n - 1).astype(np.int64)
+
+    def at(self, origin: "np.ndarray") -> "np.ndarray":
+        i, j = self._column(origin[self.across])
+        k = int(i) * self.n + int(j)
+        found = self.triangles[self.start[k]:self.start[k + 1]]
+        return np.sort(np.concatenate([found, self.wide])) if len(self.wide) else found
 
 
 def load_mesh(path: Path) -> Mesh:
@@ -127,8 +178,11 @@ def crossings(mesh: Mesh, origin: Sequence[float], direction: Sequence[float],
     ts: List["np.ndarray"] = []
     ss: List["np.ndarray"] = []
     tied = False
-    for k in range(0, len(mesh.tri), _CHUNK):
-        rel = mesh.tri[k:k + _CHUNK] - o
+    along = np.flatnonzero(d)
+    beside = mesh.beside(int(along[0]), o) if len(along) == 1 else None
+    tri = mesh.tri if beside is None else mesh.tri[beside]
+    for k in range(0, len(tri), _CHUNK):
+        rel = tri[k:k + _CHUNK] - o
         a = rel[..., 0] * u[0] + rel[..., 1] * u[1] + rel[..., 2] * u[2]
         b = rel[..., 0] * v[0] + rel[..., 1] * v[1] + rel[..., 2] * v[2]
         near = (a.min(axis=1) <= 0) & (a.max(axis=1) >= 0) & (b.min(axis=1) <= 0) & (b.max(axis=1) >= 0)
