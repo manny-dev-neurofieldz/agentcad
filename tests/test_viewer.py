@@ -101,9 +101,39 @@ def test_a_variant_with_several_meshes_gets_one_block_per_part(tmp_path):
     from maceff_agentcad.viewer import generate_html
     html = generate_html(_project_with_meshes(tmp_path, [50, 50, 50]))
     assert html.count('class="mesh-data"') == 3
-    assert 'data-name="part1"' in html and "Download part2 x3" in html
+    assert 'data-name="part0"' in html and "Download part2 x3" in html
+    assert 'data-name="part2 x3"' in html                      # the toggle is labelled with it
     assert "loadVariantMeshes(" in html and "mesh-tree" in html
     assert "cycleSpin" in html and "setView('bottom')" in html
+
+
+def test_the_page_is_as_wide_as_a_phone_and_its_part_is_in_view(tmp_path):
+    """In a browser: nothing sticks out sideways, a turned phone gets a canvas of its new width, and a pinch is let through."""
+    from maceff_agentcad import webdebug
+    from maceff_agentcad.viewer import generate_html
+    if webdebug.browser_problem(webdebug._playwright_dir(), webdebug.browsers_cache_dir()):
+        pytest.skip("no browser here")
+    from playwright.sync_api import sync_playwright
+    proj = _project_with_meshes(tmp_path, [50, 50])
+    proj.variants[0].params["a_timestamp"] = "2026-12-30T19:53:29.907318" * 2
+    page_file = tmp_path / "index.html"
+    page_file.write_text(generate_html(proj), encoding="utf-8")
+    wide = "document.documentElement.scrollWidth"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True).new_page()
+        page.goto(page_file.as_uri())
+        for tab in ("Parameters", "Print Settings", "Source", "3D View"):
+            page.get_by_role("button", name=tab, exact=True).click()
+            assert page.evaluate(wide) <= 390, tab
+        page.get_by_role("button", name="View 3D").click()
+        assert page.evaluate(wide) <= 390 and page.evaluate("canvas.clientWidth === container.clientWidth")
+        page.set_viewport_size({"width": 844, "height": 390})
+        page.wait_for_function("canvas.clientWidth === container.clientWidth && canvas.clientWidth > 390", timeout=5000)
+        for kind, zooms in (("touch", True), ("mouse", False)):
+            page.evaluate(f"canvas.dispatchEvent(new PointerEvent('pointerdown', {{pointerType: '{kind}', pointerId: 1}}))")
+            assert page.evaluate("controls.enableZoom") is zooms
+        browser.close()
 
 
 def test_meshes_over_the_embed_cap_are_linked_with_a_badge(tmp_path):
@@ -232,6 +262,15 @@ def test_gallery_gives_two_names_with_one_slug_a_folder_each(tmp_path):
     a, b = _gallery_project(tmp_path, "a", name="a b"), _gallery_project(tmp_path, "b", name="a_b")
     build([a, b], tmp_path / "site")
     assert sorted(p.read_text() for p in (tmp_path / "site").glob("*/index.html")) == ["a", "b"]
+
+
+def test_gallery_cards_of_one_name_say_their_folders(tmp_path):
+    from maceff_agentcad.gallery import build
+
+    build([_gallery_project(tmp_path, "a", name="twin"), _gallery_project(tmp_path, "b", name="twin"),
+           _gallery_project(tmp_path, "c", name="other")], tmp_path / "site")
+    page = (tmp_path / "site" / "index.html").read_text()
+    assert "twin (a)</a>" in page and "twin (b)</a>" in page and "other</a>" in page
 
 
 def test_gallery_thumbnail_is_the_latest_of_a_project_named_like_a_version(tmp_path):

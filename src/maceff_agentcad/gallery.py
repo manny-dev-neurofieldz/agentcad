@@ -161,7 +161,7 @@ _PAGE = """<!DOCTYPE html>
   .card h2 {{ font-size: 1.05rem; color: #fff; }}
   .card h2 a {{ color: inherit; text-decoration: none; }}
   .card h2 a:hover {{ color: var(--highlight); }}
-  .engine {{ display: inline-block; background: var(--accent); color: #fff; border-radius: 4px; padding: 1px 8px;
+  .engine {{ display: inline-block; align-self: flex-start; background: var(--accent); color: #fff; border-radius: 4px; padding: 1px 8px;
     font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; }}
   .desc {{ color: #aaa; font-size: 0.9rem; line-height: 1.4; flex: 1; }}
   .facts {{ color: #888; font-size: 0.8rem; font-variant-numeric: tabular-nums; }}
@@ -260,6 +260,8 @@ def build(folders: List[Union[Path, Card]], out_dir: Path, *, title: str = "mace
             if card.thumbnail is not None:
                 thumb_href = _relative_href(out_dir, card.thumbnail)
         name = html.escape(card.name)
+        if sum(c.name == card.name for c in cards) > 1:              # a copied project keeps its original's name
+            name += f" ({html.escape(card.folder.name)})"
         link = f'<a href="{html.escape(link_href)}">{name}</a>' if link_href else name
         image = (f'<a href="{html.escape(link_href)}"><img src="{html.escape(thumb_href)}" alt="{name} iso render"></a>'
                  if thumb_href and link_href else

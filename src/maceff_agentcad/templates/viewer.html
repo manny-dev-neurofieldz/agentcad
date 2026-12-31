@@ -21,6 +21,7 @@ ${threejs_scripts}
   .view-label { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.7);
     padding: 2px 8px; border-radius: 4px; font-size: 0.85rem; }
   table.params { border-collapse: collapse; margin: 0.5rem 0; }
+  table.params td, table.meta td, .print-table td { overflow-wrap: anywhere; }
   table.params th, table.params td { padding: 4px 12px; border: 1px solid #333; text-align: left; }
   table.params th { background: var(--accent); }
   table.meta { border-collapse: collapse; margin: 1rem 0; }
@@ -44,7 +45,9 @@ ${threejs_scripts}
   #viewer-bar button { background: rgba(255,255,255,0.12); color: #eee; border: 1px solid #444;
     border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 0.8rem; }
   #viewer-bar button:hover { background: rgba(255,255,255,0.25); }
-  #viewer-bar .hint { margin-left: auto; color: #777; }
+  #viewer-bar .hint { margin-left: auto; color: #999; }
+  #viewer-bar .touch { display: none; }
+  @media (pointer: coarse) { #viewer-bar .mouse { display: none; } #viewer-bar .touch { display: inline; } }
   #mesh-tree { position: absolute; top: 44px; left: 12px; z-index: 9; background: rgba(0,0,0,0.6);
     border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; max-height: 60%; overflow: auto; display: none; }
   #mesh-tree.active { display: block; }
@@ -74,7 +77,7 @@ ${threejs_scripts}
     border-radius: 6px; padding: 6px 12px; font-size: 0.95rem; cursor: pointer; }
   .variant { display: none; }
   .variant.active { display: block; }
-  .tab-bar { display: flex; gap: 2px; margin: 0.75rem 0 0; border-bottom: 2px solid #333; }
+  .tab-bar { display: flex; flex-wrap: wrap; gap: 2px; margin: 0.75rem 0 0; border-bottom: 2px solid #333; }
   .tab { background: transparent; color: #888; border: none; padding: 8px 16px;
     cursor: pointer; font-size: 0.9rem; font-weight: bold; border-radius: 6px 6px 0 0;
     transition: all 0.15s; }
@@ -92,6 +95,8 @@ ${threejs_scripts}
   .notes p { margin: 0.3rem 0; }
   .notes strong { color: var(--highlight); }
   .timestamp { color: #666; font-size: 0.85rem; margin-left: 0.5rem; }
+  @media (max-width: 700px) { body { padding: 1rem; } .variant { padding: 1rem; } #viewer-bar .hint { margin-left: 0; }
+    #mesh-tree { top: auto; bottom: 12px; } }
 </style>
 </head>
 <body>
@@ -114,7 +119,8 @@ ${banner_html}
   <div id="viewer-bar">
     <span class="view-btns">${view_buttons}</span>
     <button id="spin-btn" onclick="cycleSpin()">spin: off</button>
-    <span class="hint">drag: orbit &middot; wheel: up/down &middot; shift+wheel: left/right &middot; ctrl+wheel: zoom &middot; right-drag: pan</span>
+    <span class="hint touch">drag: orbit &middot; pinch: zoom &middot; two fingers: pan</span>
+    <span class="hint mouse">drag: orbit &middot; wheel: up/down &middot; shift+wheel: left/right &middot; ctrl+wheel: zoom &middot; right-drag: pan</span>
   </div>
   <div id="mesh-tree"></div>
   <canvas id="viewer-canvas"></canvas>
@@ -142,9 +148,18 @@ function initViewer() {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.setPixelRatio(window.devicePixelRatio);
+  // the wheel pans and ctrl/cmd + wheel zooms (below); a pinch is left to the controls. Said before they hear of it.
+  canvas.addEventListener('pointerdown', e => { controls.enableZoom = e.pointerType === 'touch'; }, true);
+  canvas.addEventListener('wheel', () => { controls.enableZoom = false; }, { capture: true, passive: true });
   controls = new THREE.OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  controls.enableZoom = false;   // the wheel pans; ctrl/cmd + wheel zooms
+  controls.enableZoom = false;
+  window.addEventListener('resize', () => {
+    if (!container.clientWidth) return;          // closed; loading a mesh asks again
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const dolly = e.ctrlKey || e.metaKey;
@@ -160,15 +175,16 @@ function initViewer() {
     const shift = horizontal ? right.multiplyScalar(-amount) : up.multiplyScalar(amount);
     camera.position.add(shift); controls.target.add(shift);
   }, { passive: false });
-  scene.add(new THREE.AmbientLight(0x404040, 2));
-  const dir1 = new THREE.DirectionalLight(0xffffff, 1.5); dir1.position.set(1, 1, 1); scene.add(dir1);
-  const dir2 = new THREE.DirectionalLight(0x8888ff, 0.8); dir2.position.set(-1, -0.5, -1); scene.add(dir2);
+  // Each direction gets its own brightness, so that the faces of a box are told apart: lit alike they are one patch.
+  scene.add(new THREE.AmbientLight(0x404040, 1.6));
+  const dir1 = new THREE.DirectionalLight(0xffffff, 1.0); dir1.position.set(0.3, 1, 0.6); scene.add(dir1);
+  const dir2 = new THREE.DirectionalLight(0xaaaaff, 1.0); dir2.position.set(-0.8, -0.5, -0.4); scene.add(dir2);
   (function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); })();
 }
 
 function resetScene() {
   container.classList.add('active');
-  if (!renderer) initViewer();
+  if (!renderer) initViewer(); else window.dispatchEvent(new Event('resize'));
   if (holder) scene.remove(holder);
   holder = new THREE.Group();
   holder.rotation.x = -Math.PI / 2;
@@ -180,7 +196,7 @@ function resetScene() {
 const PALETTE = [0x4488cc, 0xcc8844, 0x44aa77, 0xaa4477, 0x8877cc, 0xcccc44, 0x44bbcc, 0xcc4444];
 function addMesh(geometry, name, index) {
   geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({ color: PALETTE[index % PALETTE.length], specular: 0x222222, shininess: 40 }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({ color: PALETTE[index % PALETTE.length], specular: 0x111111, shininess: 40 }));
   mesh.name = name;
   holder.add(mesh);
   return mesh;
@@ -197,7 +213,7 @@ function frameAll() {
 
 window.setView = function(name) {
   const p = PRESETS[name]; if (!p || !camera) return;
-  const eye = toScene(p.eye).normalize().multiplyScalar(sceneSize * 1.3);
+  const eye = toScene(p.eye).normalize().multiplyScalar(sceneSize * 1.3 / Math.min(1, camera.aspect));
   camera.up.copy(toScene(p.up).normalize());
   camera.position.copy(sceneCenter).add(eye);
   controls.target.copy(sceneCenter);

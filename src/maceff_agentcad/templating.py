@@ -232,10 +232,10 @@ class VariantBuilder:
                 if data is not None:
                     b64 = base64.b64encode(data).decode("ascii")
                     blocks.append(f'<script class="mesh-data" type="application/octet-stream" '
-                                  f'data-variant="{self._id}" data-name="{_esc(name)}">{b64}</script>')
+                                  f'data-variant="{self._id}" data-name="{label}">{b64}</script>')
                 else:
                     blocks.append(f'<script class="mesh-data" type="application/octet-stream" '
-                                  f'data-variant="{self._id}" data-name="{_esc(name)}" data-src="{_esc(path)}"></script>')
+                                  f'data-variant="{self._id}" data-name="{label}" data-src="{_esc(path)}"></script>')
             stl_buttons += Button.action("View 3D", f"loadVariantMeshes('{self._id}')")
             stl_embed = "\n".join(blocks)
         if self._mesh_note:
