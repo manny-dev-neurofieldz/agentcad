@@ -483,7 +483,8 @@ def test_a_fit_says_what_is_left_of_its_windows():
     assert windows["peg"]["mean_mm"] == pytest.approx(0.2) and list(windows) == ["peg"]
     assert lines == ["as printed (MK4, PLA: holes 0.15 mm small, outsides 0.05 mm large; 3 size(s) measured):",
                      "  window peg: about 0.200 mm left of 0.300 on each side, from 0.195 to 0.205"]
-    assert said(0.05)[1][1].endswith("from -0.055 to -0.045: they bind")
+    assert said(0.05)[1][1].endswith("from -0.055 to -0.045: they would bind")
+    assert said(0.1)[1][1].endswith("about 0.000 mm left of 0.100 on each side, from -0.005 to 0.005: they would bind")
     assert said(0.102)[1][1].endswith("from -0.003 to 0.007: the tightest would bind")
     assert "no gap to take from" in said(0.0)[1][1] and "no gap to take from" in said(0.3, interference_mm3=2.0)[1][1]
     assert said(0.3, interference_mm3=None, interference_unresolved=True)[0]["peg"]["mean_mm"] == pytest.approx(0.2)     # seated

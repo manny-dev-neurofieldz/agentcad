@@ -914,10 +914,10 @@ def printed_words(printed: Mapping[str, Any]) -> List[str]:
         if "note" in w:
             lines.append(f"  window {name}: {w['note']}")
             continue
-        left = round(w["mean_mm"], 3)
-        spread = "" if w["greatest_mm"] - w["least_mm"] < 0.0005 else f", from {w['least_mm']:.3f} to {w['greatest_mm']:.3f}"
+        left = round(w["mean_mm"], 3) + 0.0                       # no "-0.000"
+        spread = "" if w["greatest_mm"] - w["least_mm"] < 0.0005 else f", from {round(w['least_mm'], 3) + 0.0:.3f} to {round(w['greatest_mm'], 3) + 0.0:.3f}"
         lines.append(f"  window {name}: about {left:.3f} mm left of {w['drawn_mm']:.3f} on each side{spread}"
-                     + (": they bind" if left <= 0 else ": the tightest would bind" if w["least_mm"] <= 0 else ""))
+                     + (": they would bind" if left <= 0 else ": the tightest would bind" if w["least_mm"] <= 0 else ""))
     return lines
 
 

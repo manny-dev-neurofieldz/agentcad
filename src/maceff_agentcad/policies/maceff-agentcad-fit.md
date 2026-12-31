@@ -205,10 +205,10 @@ The pair as drawn again, and what is left of the gap on a printer whose prints w
 $ maceff_agentcad fit examples/peg_plate/source/peg_plate.py examples/peg_plate/source/peg_plate.py --a-define part=plate --b-define part=peg --mate middle_peg --a-mates examples/peg_plate/parts/plate --b-mates examples/peg_plate/parts/peg --printed fixtures/records_library
 window middle_peg: PASS (clearance 0.05 mm; nominal 0.05 +/- 0.05 mm)
 as printed (MK4, PLA: holes 0.15 mm small, outsides 0.05 mm large; 3 size(s) measured):
-window middle_peg: about -0.050 mm left of 0.050 on each side, from -0.055 to -0.045: they bind
+window middle_peg: about -0.050 mm left of 0.050 on each side, from -0.055 to -0.045: they would bind
 ```
 
-The fit passes as drawn and binds as printed. Next: raise the `clearance` by at least twice what is missing on each side, and fit again.
+The fit passes as drawn and would bind as printed. Next: decide how much play the pair needs on each side once printed, raise the `clearance` by twice what is missing to get there, and fit again. Here 0.05 mm is missing before there is any gap at all, so 0.05 mm of play takes 0.2 mm more `clearance`: 0.3 instead of 0.1.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 
