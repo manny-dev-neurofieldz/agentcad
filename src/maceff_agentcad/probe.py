@@ -701,30 +701,32 @@ def _overlay_png(lo, lc, spec: str, out_dir: Path, window=None, name: Optional[s
 
     out_dir.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(7, 7))
-    for loops, color, label in ((lo, "black", "original"), (lc, "#e94560", "candidate")):
+    # the original is a broad line with the candidate's thin one on it: where they agree, both are seen
+    for loops, color, width, label in ((lo, "0.6", 3.0, "original"), (lc, "#e94560", 0.9, "candidate")):
         first = True
         for L in loops:
             pts = _loop_points_2d([L], spec, 24 if window is None else 400)
             if pts:
                 xs, ys = zip(*pts)
-                ax.plot(list(xs) + [xs[0]], list(ys) + [ys[0]], color=color, lw=0.8, label=label if first else None)
+                ax.plot(list(xs) + [xs[0]], list(ys) + [ys[0]], color=color, lw=width, label=label if first else None)
                 first = False
-    ax.set_aspect("equal"); ax.legend()
+    ax.set_aspect("equal")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0), borderaxespad=4, ncol=2)      # under the axis, never on the part
+    across = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}[spec.partition("=")[0].strip().lower()]
+    ax.set_xlabel(f"{across[0]} (mm)"); ax.set_ylabel(f"{across[1]} (mm)")
     stem = f"overlay_{spec.replace('=', '_').replace('.', 'p')}"
     if window is None:
         ax.set_title(f"section {spec}: {len(lo)} vs {len(lc)} loops")
     else:
         x0, y0, x1, y1 = window
         ax.set_xlim(x0, x1); ax.set_ylim(y0, y1)
-        across = {"x": ("y", "z"), "y": ("x", "z"), "z": ("x", "y")}[spec.partition("=")[0].strip().lower()]
-        ax.set_xlabel(across[0]); ax.set_ylabel(across[1])
         title = f"section {spec}, window {name}"
         if stats and "p95" in stats:
             title += f": p95 {stats['p95']:.3g}, max {stats['max']:.3g}"
         ax.set_title(title)
         stem += "_" + re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name))
     path = out_dir / f"{stem}.png"
-    fig.savefig(path, dpi=120); plt.close(fig)
+    fig.savefig(path, dpi=120, bbox_inches="tight"); plt.close(fig)
     return path
 
 
