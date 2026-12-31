@@ -1769,8 +1769,12 @@ def cmd_gcode_view(args):
                 mesh = mesh.triangulate()
                 bed = np.c_[np.asarray(mesh.points), np.ones(len(mesh.points))] @ np.asarray(p["transform"]).T
                 meshes.append((bed[:, :3], mesh.faces.reshape(-1, 4)[:, 1:]))
-    view.write_page(m, out, title=path.stem, budget_mb=args.budget_mb, contacts=contacts, meshes=meshes,
-                    fragment=bool(getattr(args, "artifact", None)))
+    try:
+        view.write_page(m, out, title=path.stem, budget_mb=args.budget_mb, contacts=contacts, meshes=meshes,
+                        fragment=bool(getattr(args, "artifact", None)))
+    except ValueError as e:
+        print(f"Error: {args.file}: {e}", file=sys.stderr)
+        sys.exit(1)
     print(f"toolpaths: {out}")
 
 
