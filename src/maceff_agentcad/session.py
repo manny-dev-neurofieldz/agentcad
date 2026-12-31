@@ -738,6 +738,8 @@ class DesignSession:
         self.project.banner = None
         for key in ("held_by_qc", "qc_banner"):           # a finalize the gate does not hold clears an earlier hold
             self.project.metadata.pop(key, None)
+        for it in self.iterations:
+            it.metadata.pop("qc_findings", None)          # an earlier finalize's
         if self.unbuilt:
             self.project.banner = (f"Not finalized: v{self.iterations[-1].number}, the latest iteration, {self.unbuilt[0]} "
                                    f"({self.unbuilt[1]}), so no print manifest was written.")
@@ -762,8 +764,9 @@ class DesignSession:
                 # the tray's word on the mesh gives way to QC's: the same check, on the mesh that was written.
                 # Where QC had no mesh, or one nobody compared with the part, the tray's stays
                 asked = stl.is_file() and bool((mesh_md or {}).get("mesh_checked"))
-                tray = [f for f in newest.findings or [] if not asked or f.get("rule") != "mesh_complete"]
-                newest.findings = tray + self.qc_report["findings"]
+                kept = {"findings": self.qc_report["findings"], "instead_of": ["mesh_complete"] if asked else []}
+                latest.metadata["qc_findings"] = kept                    # so a viewer rebuilt from disk shows them
+                newest.findings = qcmod.with_tray(newest.findings, kept)
             held = qcmod.errors(self.qc_report)
             if qs.gate and held:
                 self.qc_failed = True

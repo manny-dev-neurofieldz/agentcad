@@ -1072,6 +1072,12 @@ def judged_facts(metadata: Optional[Mapping[str, Any]], mesh_frame: bool) -> Opt
     return None if (mesh_frame or "export_facts" in (metadata or {})) else {}
 
 
+def with_tray(tray: Optional[List[Dict[str, Any]]], kept: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """What a viewer shows of an iteration QC judged: the tray's findings, less those of the rules QC answers instead,
+    then QC's own. ``kept`` is what finalize leaves in the iteration's record."""
+    return [f for f in tray or [] if f.get("rule") not in kept["instead_of"]] + list(kept["findings"])
+
+
 def limits_in_force(lim: Dict[str, Tuple[float, str]], ann: "Annotated") -> Dict[str, List[float]]:
     """For each wall rule, every limit in force on the part: the layered one, then each feature's own."""
     out: Dict[str, List[float]] = {}

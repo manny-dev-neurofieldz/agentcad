@@ -188,6 +188,32 @@ def test_a_viewer_rebuilt_from_disk_keeps_the_gate_banner_until_a_finalize_passe
     assert "QC gate failed" not in regenerate_from_project_dir(project_dir, cfg=held.config).read_text()
 
 
+def test_a_viewer_rebuilt_from_disk_keeps_what_qc_found(tmp_path):
+    """It showed the tray's findings alone, as if the print had none."""
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+
+    def said(page):
+        text = page.read_text()
+        return text.count("finding-rule\">build_volume<"), text.count("finding-rule\">mesh_complete<")
+    s = _session(tmp_path, {}, "20, 20, 230")
+    assert said(s.finalize()) == (1, 0)
+    s.save_state()
+    folder = s.project.project_dir
+    assert said(regenerate_from_project_dir(folder, cfg=s.config)) == (1, 0)
+    s.config.qc = None                                               # QC is asked no more: neither page shows it
+    assert said(s.finalize()) == (0, 0)
+    s.save_state()
+    assert said(regenerate_from_project_dir(folder, cfg=s.config)) == (0, 0)
+
+
+def test_qc_answers_instead_of_the_tray_only_where_it_was_asked():
+    from maceff_agentcad.qc import with_tray
+    tray, own = [{"rule": "mesh_complete"}, {"rule": "solid_count"}], [{"rule": "min_wall"}]
+    assert with_tray(tray, {"findings": own, "instead_of": ["mesh_complete"]}) == [tray[1], *own]
+    assert with_tray(tray, {"findings": own, "instead_of": []}) == [*tray, *own]
+    assert with_tray(None, {"findings": own, "instead_of": []}) == own
+
+
 def _assembly(tmp_path, monkeypatch, asm_qc, part_qc):
     """An assembly with one part, a bar modelled 230 mm high, started and iterated."""
     from maceff_agentcad import cli
