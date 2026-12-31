@@ -163,7 +163,7 @@ measured_mm = [6.02, 6.06, 6.04]      # one reading, or several of the same size
 
 `maceff_agentcad records measured <path> [--printer NAME] [--material NAME] [--json]` sums them up by `[job] printer` and `material`, as the records word them (case and spaces do not matter): by how much holes, outsides and heights come out large or small on average, the least and the greatest, and every size that says so. Several readings of one size count once, as their mean. It exits 2 when nothing was measured on such a print.
 
-A clearance is a gap between two printed sizes, so take both misses into account: with holes 0.15 mm small and pegs 0.05 mm large, two parts drawn with 0.2 mm between them print with none. Change the `clearance` or the hole's size in the program, where a reader sees it. The numbers are what was measured, not a promise: one size is no rule, and another nozzle, layer height or slicer setting gives another miss, so write those in the record.
+A clearance is a gap between two printed sizes, so take both misses into account: with holes 0.15 mm small and pegs 0.05 mm large, two parts drawn with 0.2 mm between them print with none. `maceff_agentcad fit --printed <path>` does that sum for a pair's own window (`maceff-agentcad-fit`, section 4.1). Change the `clearance` or the hole's size in the program, where a reader sees it. The numbers are what was measured, not a promise: one size is no rule, and another nozzle, layer height or slicer setting gives another miss, so write those in the record.
 
 ## 4 The Check
 

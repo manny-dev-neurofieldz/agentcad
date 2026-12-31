@@ -880,6 +880,44 @@ def judge_windows(results: Dict[str, Any], nominals: Dict[str, Sequence[Optional
     return verdicts
 
 
+def as_printed(res: Dict[str, Any], change: Mapping[str, Any]) -> Dict[str, Any]:
+    """What is left of each window's smallest gap when both parts come out as measured prints did (``change`` from
+    ``records.printed_change``). It holds for a gap all round or on both sides, a peg in a hole or a tab in a slot. Where the
+    parts touch or overlap as drawn, the gap's own size isn't known, and the window is left out with a note."""
+    windows: Dict[str, Any] = {}
+    for name, w in (res.get("windows") or {}).items():
+        if "min_mm" not in w:
+            continue
+        drawn = float(w["min_mm"])
+        if drawn < 1e-6 or (res.get("interference_mm3") or 0.0) > 1e-6:       # None: they touch, perhaps where a part is seated
+            windows[name] = {"note": "the parts touch or overlap as drawn, so there is no gap to take from"}
+            continue
+        windows[name] = {"drawn_mm": drawn, **{k: drawn + change[f"{c}_mm"] for k, c in
+                                                (("mean_mm", "change"), ("least_mm", "least"), ("greatest_mm", "greatest"))}}
+    return {**change, "windows": windows}
+
+
+def printed_words(printed: Mapping[str, Any]) -> List[str]:
+    """``as_printed`` as lines of text."""
+    def way(kind: str) -> str:
+        off = round(printed[f"{kind}_mm"], 2)
+        return (f"no {kind} measured, taken as drawn" if kind in printed["missing"] else
+                f"{kind}s as drawn" if off == 0 else f"{kind}s {abs(off):.2f} mm {'large' if off > 0 else 'small'}")
+    lines = [f"as printed ({printed['printer'] or 'no printer named'}, {printed['material'] or 'no material named'}: "
+             f"{way('hole')}, {way('outside')}; {printed['sizes']} size(s) measured):"]
+    if not printed["windows"]:
+        lines.append("  no window was measured: name one with --mate or --window")
+    for name, w in printed["windows"].items():
+        if "note" in w:
+            lines.append(f"  window {name}: {w['note']}")
+            continue
+        left = round(w["mean_mm"], 3)
+        spread = "" if w["greatest_mm"] - w["least_mm"] < 0.0005 else f", from {w['least_mm']:.3f} to {w['greatest_mm']:.3f}"
+        lines.append(f"  window {name}: about {left:.3f} mm left of {w['drawn_mm']:.3f} on each side{spread}"
+                     + (": they bind" if left <= 0 else ": the tightest would bind" if w["least_mm"] <= 0 else ""))
+    return lines
+
+
 def _moved(part, vec):
     if _is_mesh(part):
         return part.transformed([[1, 0, 0, vec[0]], [0, 1, 0, vec[1]], [0, 0, 1, vec[2]], [0, 0, 0, 1]])

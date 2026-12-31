@@ -411,7 +411,7 @@ def test_each_printer_and_material_misses_by_its_own_amount(library, capsys):
 
 
 @pytest.mark.parametrize("old, new, key, said", [
-    ('kind = "outside"', 'kind = "peg"', "kind", "'peg' is not one of hole, outside, height"),
+    ('kind = "outside"', 'kind = "peg"', "kind", "'peg' is not one of hole, outside, height (a peg or a width is an outside, a slot a hole)"),
     ('kind = "outside"\n', '', "kind", "missing one of hole, outside, height"),
     ('what = "tab width"', 'what = ""', "what", "says in words"),
     ("designed_mm = 6.0", "designed_mm = 0", "designed_mm", "a number of mm over 0"),
@@ -437,3 +437,38 @@ def test_a_size_on_no_print_and_one_far_off_are_told(library, capsys):
     assert any("two brackets" in p[3] for p in _problems(library, "error"))
     assert _cli(["records", "measured", str(library / "parts/clip/part.toml")]) == 2
     assert "no job under" in capsys.readouterr().err
+
+
+# --- what printing leaves of a gap ----------------------------------------------------------------
+
+def test_a_hole_and_a_peg_each_take_half_their_miss_from_a_side(library):
+    change = records.printed_change(library)
+    assert (change["change_mm"], change["least_mm"], change["greatest_mm"]) == pytest.approx((-0.1, -0.105, -0.095))
+    assert change["sizes"] == 3 and change["missing"] == []
+    _edit(library / CLIP, 'kind = "outside"', 'kind = "height"')
+    change = records.printed_change(library)
+    assert change["change_mm"] == pytest.approx(-0.075) and change["missing"] == ["outside"]      # taken as printed true
+    _edit(library / CLIP, 'material = "PLA"', 'material = "PETG"')
+    with pytest.raises(ValueError, match="several kinds of print .MK4, PETG; MK4, PLA.: choose with --printer and --material"):
+        records.printed_change(library)
+    with pytest.raises(ValueError, match="only heights were measured for MK4, PETG"):
+        records.printed_change(library, material="petg")
+    assert records.printed_change(library, "mk4", "pla")["hole_mm"] == pytest.approx(-0.15)
+
+
+def test_a_fit_says_what_is_left_of_its_windows():
+    from maceff_agentcad import fit
+    change = {**records.printed_change(LIBRARY)}
+
+    def said(drawn, **res):
+        printed = fit.as_printed({"windows": {"peg": {"min_mm": drawn}, "empty": {"note": "no surface"}}, **res}, change)
+        return printed["windows"], fit.printed_words(printed)
+    windows, lines = said(0.3)
+    assert windows["peg"]["mean_mm"] == pytest.approx(0.2) and list(windows) == ["peg"]
+    assert lines == ["as printed (MK4, PLA: holes 0.15 mm small, outsides 0.05 mm large; 3 size(s) measured):",
+                     "  window peg: about 0.200 mm left of 0.300 on each side, from 0.195 to 0.205"]
+    assert said(0.05)[1][1].endswith("from -0.055 to -0.045: they bind")
+    assert said(0.102)[1][1].endswith("from -0.003 to 0.007: the tightest would bind")
+    assert "no gap to take from" in said(0.0)[1][1] and "no gap to take from" in said(0.3, interference_mm3=2.0)[1][1]
+    assert said(0.3, interference_mm3=None, interference_unresolved=True)[0]["peg"]["mean_mm"] == pytest.approx(0.2)     # seated
+    assert fit.printed_words(fit.as_printed({}, change))[1] == "  no window was measured: name one with --mate or --window"
