@@ -9,7 +9,7 @@ is prose for people. A few fields are structured, so that tools can rely on them
 * a part's fit records, ``[fit.<mate>]``: when the fit was measured (``recorded``), the other part
   (``counterpart``), the verdict, and optionally a snapshot of each source it measured;
 * a job's ``[job] date`` (the day it was staged) and ``planned`` (the day it should print), each
-  ``[[item]]``'s ``part`` and ``quantity``, and the ``[outcome]``'s ``date_printed`` and ``verdict``.
+  ``[[item]]``'s ``part`` and ``quantity``, what was measured on the print (``[[item.measured]]``), and the ``[outcome]``'s ``date_printed`` and ``verdict``.
 
 This module reads those fields into one model and checks them: types, enumerations, dates, and the
 references between records (a job's part, a fit's counterpart, a fit recorded on both sides). It
@@ -36,6 +36,9 @@ FIT_VERDICTS = ("pass", "fail", "unmeasured", "measured")
 JOB_VERDICTS = ("success", "partial", "failed", "pending", "cancelled")
 #: The verdicts that say a print happened.
 PRINTED_VERDICTS = ("success", "partial", "failed", "pending")
+#: What a size measured on a print is of: a ``hole`` (or a slot: what something goes into), the ``outside`` across the
+#: layers' plane (a peg, a width), or a ``height`` up through the layers. A printer misses each by its own amount.
+MEASURED_KINDS = ("hole", "outside", "height")
 #: The record files a library holds.
 PART_FILE, JOB_FILE, CATALOG_FILE = "part.toml", "job.toml", "catalog.toml"
 SCHEMA = "maceff_agentcad.records/1"
@@ -88,10 +91,19 @@ class Fit:
 
 
 @dataclass
+class Measured:
+    what: str                  # which size, in words: "middle hole"
+    kind: str                  # hole | outside | height
+    designed_mm: float
+    readings_mm: List[float]   # as read off the print, one or several
+
+
+@dataclass
 class Item:
     part: str
     quantity: Optional[int]
     verdict: Optional[str]
+    measured: List[Measured] = field(default_factory=list)
 
 
 @dataclass
@@ -103,6 +115,8 @@ class Job:
     printed: Optional[str]     # [outcome] date_printed
     verdict: Optional[str]
     items: List[Item]
+    printer: str = ""          # [job] printer and material, as the record words them
+    material: str = ""
 
 
 @dataclass
@@ -407,13 +421,50 @@ class _Reader:
             stl = item.get("stl")
             if isinstance(stl, str) and stl and not (path.parent / stl).is_file():
                 self.problem("warning", path, f"{key} stl", f"{stl} is not in the job folder")
-            parsed.append(Item(part, quantity, self.verdict(path, f"{key} verdict", item.get("verdict"), dated)))
+            parsed.append(Item(part, quantity, self.verdict(path, f"{key} verdict", item.get("verdict"), dated),
+                               self.measured(path, key, item.get("measured"), dated)))
         summed = sum_verdicts([i.verdict for i in parsed])
         if verdict and summed and verdict != summed:
             self.problem("warning", path, "[outcome] verdict",
                          f"{verdict!r}, but its items' verdicts sum to {summed!r}")
         self.out.jobs.append(Job(path.parent.name, self.rel(path), _iso(staged), _iso(planned), _iso(printed),
-                                 verdict, parsed))
+                                 verdict, parsed, *(str(job.get(k) or "").strip() for k in ("printer", "material"))))
+
+    def measured(self, path: Path, item: str, value: Any, dated: bool) -> List[Measured]:
+        """The sizes read off an item's prints, ``[[item.measured]]``; one that can't be read is a problem and left out."""
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            self.problem("error", path, f"{item} measured", "is written with two brackets, [[item.measured]], once for each size")
+            value = [value]
+        if value and not dated:
+            self.problem("error", path, f"{item} measured", "a size measured on a print, but [outcome] date_printed is empty")
+        out = []
+        for n, row in enumerate(value, 1):
+            key = f"{item} measured {n}"
+            if not isinstance(row, dict):
+                self.problem("error", path, key, "a measured size is a table")
+                continue
+            what, kind, designed, read = (row.get(k) for k in ("what", "kind", "designed_mm", "measured_mm"))
+            read = read if isinstance(read, list) else [read]
+            slips = []
+            if not isinstance(what, str) or not what.strip():
+                slips.append(("what", "says in words which size was measured"))
+            if kind not in MEASURED_KINDS:
+                slips.append(("kind", ("missing" if kind is None else f"{_short(kind)!r} is not") + f" one of {', '.join(MEASURED_KINDS)}"))
+            if not _length(designed):
+                slips.append(("designed_mm", "is the size in the design, a number of mm over 0"))
+            if not read or not all(map(_length, read)):
+                slips.append(("measured_mm", "is what was read off the print, a number of mm over 0 or a list of them"))
+            for name, message in slips:
+                self.problem("error", path, f"{key} {name}", message)
+            if slips:
+                continue
+            far = max(read, key=lambda r: abs(r - designed))
+            if abs(far - designed) > max(1.0, 0.1 * designed):
+                self.problem("warning", path, f"{key} measured_mm", f"{far:g} is far from the {designed:g} designed: a slip, or another size?")
+            out.append(Measured(what.strip(), kind, float(designed), [float(r) for r in read]))
+        return out
 
     def verdict(self, path: Path, key: str, value: Any, dated: bool) -> Optional[str]:
         if value is None or value == "":          # an empty verdict, as a template leaves it, is no verdict
@@ -473,6 +524,52 @@ def sum_verdicts(verdicts: List[Optional[str]]) -> Optional[str]:
     if "pending" in verdicts:
         return "pending"
     return verdicts[0] if len(set(verdicts)) == 1 else "partial"
+
+
+def misses(records: Records, printer: str = "", material: str = "") -> List[Dict[str, Any]]:
+    """What the measured prints say of each printer and material: for holes, outsides and heights, by how much the
+    print missed the design (``mean_mm``, positive where it came out larger, with the least and the greatest), and
+    the sizes that say so. Several readings of one size count as their mean. ``printer`` and ``material`` narrow it,
+    by the record's own words, whatever their case."""
+    def same(a: str, b: str) -> bool:
+        return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+    groups: Dict[Any, Dict[str, Any]] = {}
+    for job in records.jobs:
+        if (printer and not same(printer, job.printer)) or (material and not same(material, job.material)):
+            continue
+        for item in job.items:
+            for m in item.measured:
+                key = (*(" ".join(w.split()).casefold() for w in (job.printer, job.material)), MEASURED_KINDS.index(m.kind))
+                group = groups.setdefault(key, {"printer": job.printer, "material": job.material, "kind": m.kind, "sizes": []})
+                read = sum(m.readings_mm) / len(m.readings_mm)
+                group["sizes"].append({"job": job.slug, "part": item.part, "what": m.what, "designed_mm": m.designed_mm,
+                                       "measured_mm": read, "readings": len(m.readings_mm), "off_mm": read - m.designed_mm})
+    out = []
+    for _, group in sorted(groups.items()):
+        off = [s["off_mm"] for s in group["sizes"]]
+        out.append({**group, "mean_mm": sum(off) / len(off), "least_mm": min(off), "greatest_mm": max(off)})
+    return out
+
+
+def told_misses(found: List[Dict[str, Any]]) -> List[str]:
+    """``misses`` as lines of text."""
+    lines, last = [], None
+    many = {"hole": "holes", "outside": "outsides", "height": "heights"}
+    for g in found:
+        if (g["printer"], g["material"]) != last:
+            last = (g["printer"], g["material"])
+            lines.append(f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}:")
+        off, n = round(g["mean_mm"], 3), len(g["sizes"])
+        way = "as designed" if off == 0 else f"{abs(off):.2f} mm {'large' if off > 0 else 'small'}"
+        spread = f", from {g['least_mm']:+.2f} to {g['greatest_mm']:+.2f}" if n > 1 else ""
+        lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})" + ("; one size is no rule" if n == 1 else ""))
+        lines += [f"    {s['part']}, {s['what']}: designed {s['designed_mm']:g}, measured {s['measured_mm']:.2f}"
+                  + (f" (mean of {s['readings']})" if s["readings"] > 1 else "") + f", {s['off_mm']:+.2f} ({s['job']})" for s in g["sizes"]]
+    return lines
+
+
+def _length(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
 
 
 def stale_jobs(records: Records, days: int, as_of: date) -> List[Problem]:
@@ -587,9 +684,11 @@ def summary(records: Records) -> List[str]:
     """The check as lines of text: what was read, then each error and warning."""
     n = records.to_dict()["counts"]
     printed = [j for j in records.jobs if j.printed]
+    sizes = sum(len(i.measured) for j in records.jobs for i in j.items)
     lines = [f"Records under {records.root}: {n['parts']} part(s), {n['jobs']} job(s) "
              f"({len(printed)} printed, {sum(1 for j in printed if j.verdict in (None, 'pending'))} without a verdict), "
-             f"{n['fits']} fit record(s)" + (f", {n['catalog_only']} part(s) listed only in the catalog" if n["catalog_only"] else "")]
+             f"{n['fits']} fit record(s)" + (f", {n['catalog_only']} part(s) listed only in the catalog" if n["catalog_only"] else "")
+             + (f", {sizes} size(s) measured on prints" if sizes else "")]
     if records.alone:
         lines.append("One record read alone: references to other parts and fits are not checked (check its library for those).")
     for title, found in (("error", records.errors()), ("warning", records.warnings())):

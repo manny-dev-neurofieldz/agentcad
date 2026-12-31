@@ -35,7 +35,8 @@ KNOWN: Dict[str, Any] = {
                     "axis": _DATUM, "rim_plane": _DATUM, "key_line": _DATUM}},
     # a job record
     "job": _keys("date"),
-    "item": {**_keys("part", "stl", "quantity", "verdict"), "pose": _POSE},
+    "item": {**_keys("part", "stl", "quantity", "verdict"), "pose": _POSE,
+             "measured": _keys("what", "kind", "designed_mm", "measured_mm")},
     "stage": _keys("base_config"),
     "outcome": _keys("verdict", "date_printed"),
     "slicer": None,             # not read, and in many records: no slip for [slice]

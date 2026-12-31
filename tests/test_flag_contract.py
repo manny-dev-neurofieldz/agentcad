@@ -876,6 +876,13 @@ COMMANDS = (
             "job": Same("its one job is printed, so it is never stale"),
             "manifest": Same("a manifest has no staged job")}),
     )),
+    Command(("records", "measured"), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-02-01_mk4_pla_clip/job.toml",)}, cells=(
+        Cell("--json", ("--json",), CHANGES),
+        Cell("--printer", ("--printer", "mk4"), Same("every measured print of the library is from that printer")),
+        Cell("--printer", ("--printer", "Form 3"), REFUSES),
+        Cell("--material", ("--material", "pla"), Same("every measured print of the library is in that material")),
+        Cell("--material", ("--material", "PETG"), REFUSES),
+    )),
     Command(("duties",), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml",),
                           "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(
         Cell("--as-of", ("--as-of", "2026-03-11"), CHANGES),
