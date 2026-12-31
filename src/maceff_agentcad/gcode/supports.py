@@ -346,32 +346,12 @@ class Rays:
         return int(shell_of[self._cell.get()]) in inward
 
     def _shells(self):
-        """(the shell each triangle belongs to, the closed shells that face inward), worked out once."""
+        """(the shell each triangle belongs to, the shells that are rooms), worked out once."""
         if self._known_shells is None:
-            import numpy as np
-            from scipy.sparse import coo_matrix
-            from scipy.sparse.csgraph import connected_components
+            from maceff_agentcad import shells
 
-            corners, tri = np.asarray(self._mesh.points, float), self._mesh.faces.reshape(-1, 4)[:, 1:].astype(np.int64)
-            if len(corners) > len(tri):                           # each triangle has corners of its own: join them
-                corners, at = np.unique(corners.round(5), axis=0, return_inverse=True)
-                tri = at.reshape(-1)[tri]
-            n = len(corners)
-            links = coo_matrix((np.ones(2 * len(tri)), (tri[:, [0, 1]].ravel(), tri[:, [1, 2]].ravel())), shape=(n, n))
-            shell_of = connected_components(links, directed=False)[1][tri[:, 0]]
-            a, b, c = (corners[tri[:, k]] - corners.mean(axis=0) for k in range(3))
-            volume = np.bincount(shell_of, np.einsum("ij,ij->i", a, np.cross(b, c)) / 6)
-            edges = np.sort(tri[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
-            _, first, uses = np.unique(edges[:, 0] * n + edges[:, 1], return_index=True, return_counts=True)
-            open_shells = set(shell_of[first[uses % 2 == 1] // 3].tolist())
-            low, high = np.full((len(volume), 3), np.inf), np.full((len(volume), 3), -np.inf)
-            np.minimum.at(low, np.repeat(shell_of, 3), corners[tri.ravel()])
-            np.maximum.at(high, np.repeat(shell_of, 3), corners[tri.ravel()])
-            outside = volume[int(np.argmax(np.where(np.isfinite(low), high - low, 0).prod(axis=1)))]    # the way the largest shell faces
-            solid = volume * outside > 0                          # and a room lies inside one of these: a body turned inside
-            self._known_shells = shell_of, {                      # out beside the part, or a hole that crosses its wall, doesn't
-                k for k, v in enumerate(volume) if v * outside < 0 and k not in open_shells
-                and (solid & (low < low[k]).all(axis=1) & (high > high[k]).all(axis=1)).any()}
+            found = shells.read(self._mesh.points, self._mesh.faces.reshape(-1, 4)[:, 1:])
+            self._known_shells = found.of, set(found.rooms)
         return self._known_shells
 
 

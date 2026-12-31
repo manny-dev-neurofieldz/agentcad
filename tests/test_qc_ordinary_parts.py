@@ -354,3 +354,33 @@ def test_a_plate_whose_holes_almost_meet_is_told(tmp_path):
     part = block(30, 30, 4) - b.Pos(shift, shift, 0) * b.Box(5, 5, 20) - b.Pos(-shift, -shift, 0) * b.Box(5, 5, 20)
     [found], _ = _said(tmp_path, part, "min_feature")
     assert "0.300 mm" in found["sentence"] and "20 layer(s)" in found["sentence"]
+
+
+def test_a_sealed_room_keeps_its_resin_and_one_with_a_hole_does_not(tmp_path):
+    """On a resin printer only: the room of a filament print is full of air."""
+    b = _b3d()
+    box = block(40, 40, 30) - b.Pos(0, 0, 15) * b.Box(28, 26, 20)
+    drained = box - b.Pos(10, 10, 0) * b.Cylinder(1, 12)
+    two = box + b.Pos(60, 0, 15) * (b.Box(30, 30, 30) - b.Sphere(10))
+
+    def said(shape, printer="form3", **table):
+        rep = qc.run(None, _mesh(tmp_path, shape), qc.QCSettings.from_table(table), printer_override=printer)
+        return [f for f in rep["findings"] if f["rule"] == "sealed_room"], rep
+    [room], rep = said(box, pose={"up": [1, 0, 0]})
+    assert room["severity"] == "warning" and room["found"] == "14560 mm3" and "(0.00, 0.00, 15.00)" in room["message"], room
+    assert rep["sampled"]["rooms"][0]["size_mm"] == pytest.approx([28, 26, 20])
+    assert said(drained)[0] == [] and said(block(20, 20, 20))[0] == []
+    assert [f["found"].split()[0] for f in said(two)[0]][0] == "14560" and len(said(two)[0]) == 2
+    assert said(box, severity={"sealed_room": "error"})[0][0]["severity"] == "error"
+    found, rep = said(box, severity={"sealed_room": "off"})
+    assert found == [] and "turned off" in rep["not_measured"]["sealed_room"]
+    found, rep = said(box, printer="mk4")
+    assert found == [] and "sealed_room" not in rep["not_measured"]             # nothing to say, and nothing said
+    found, rep = said(box, printer="mk4", severity={"sealed_room": "error"})
+    assert found == [] and "resin prints only" in rep["not_measured"]["sealed_room"]
+
+
+def test_many_bubbles_are_five_findings_and_a_count():
+    rooms = [{"at": [k, 0, 0], "size_mm": [2, 2, 2], "volume_mm3": 8.0 - k / 2} for k in range(16)]
+    found = [f for f, *_ in qc.check_rooms(rooms, qc.QCSettings(), qc.Annotated.from_records(None), 0.05)]
+    assert len(found) == 5 and found[-1].message.endswith("; and 10 smaller one(s)") and "smaller" not in found[0].message

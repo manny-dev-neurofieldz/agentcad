@@ -102,6 +102,7 @@ Measured today, on the mesh in its print pose:
 - `max_bridge` and the floors (section 1.1).
 - `starts_in_air`: a piece whose first layer has nothing under it (section 1.3).
 - `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
+- `sealed_room`, on a resin printer only: a hollow with no opening at all keeps the liquid resin it was printed in. It is a warning with the room's place and volume. The five largest are told one by one, and bubbles under 1 mm3 are left out. Any opening, however small, makes the hollow no longer sealed, so QC does not say whether a drain hole is wide enough or well placed.
 
 A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know. Where the project's `[qc] severity` asks for an error, the finding says that it stays a warning and why; declare the wall with `feature`, and it is one.
 
