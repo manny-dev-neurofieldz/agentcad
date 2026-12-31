@@ -277,6 +277,9 @@ def test_a_recorded_fit_lands_in_both_parts_manifests(tmp_path, monkeypatch, cap
             (folder / "maceff-agentcad.toml").write_text(f'[project]\nname = "{name}"\n')
         (folder / "exports").mkdir()
         PrintManifest(part_name=name).save(folder / "exports" / f"{name}.print.json")
+    # the key has a page, the slot has none
+    (tmp_path / "key" / "source" / "key_v1.scad").write_text("cube(1);\n")
+    (tmp_path / "key" / "index.html").write_text("an older page")
     assert _fit_cli([slot, key, "--mate", "key_in_slot", "--record"], monkeypatch) == 0
     assert _fit_cli([slot, key, "--mate", "key_in_slot", "--record"], monkeypatch) == 0     # replaces, not appends
     for name in ("slot", "key"):
@@ -286,7 +289,9 @@ def test_a_recorded_fit_lands_in_both_parts_manifests(tmp_path, monkeypatch, cap
         assert rec["mate"] == "key_in_slot" and rec["verdict"] == "pass" and rec["recorded"]
         assert rec["a_snapshot"]["params"] == {"width": 6.2} and len(rec["a_snapshot"]["sha256"]) == 64
         assert rec["b_snapshot"]["params"] == {} and rec["verdicts"]["key_in_slot"]["verdict"] == "pass"
-    assert capsys.readouterr().out.count("recorded (pass)") == 4
+    said = capsys.readouterr().out
+    assert said.count("recorded (pass)") == 4 and said.count("its page rebuilt") == 2
+    assert "<h3>Fit</h3>" in (tmp_path / "key" / "index.html").read_text() and not (tmp_path / "slot" / "index.html").exists()
 
 
 def test_overall_verdict_reads_overlap_before_windows():
@@ -302,6 +307,7 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
     mate posed from those datums and leaves the record in the slot's, the key's and the assembly's
     manifests."""
     import json
+    import re
     from maceff_agentcad import cli
     monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     designs = tmp_path / "designs"
@@ -339,8 +345,21 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
         assert [f["mate"] for f in fits] == ["key_in_slot"]
         assert fits[0]["verdict"] == "pass"
         assert fits[0]["windows"]["key_in_slot"]["min_mm"] == pytest.approx(0.1, abs=0.005)
+        table = (folder / "index.html").read_text().partition("<h3>Fit</h3>")[2]     # the pages were written before it
+        table = table.partition("</table>")[0]
+        assert "<td>key_in_slot</td>" in table and not re.search(r"\d\.\d{6}", table)
         # named from the project the record is in
         assert (folder / fits[0]["pose"]["b_declared_in"]).resolve() == (asm / "parts/key/maceff-agentcad.toml").resolve()
+    # a version the gate holds back: the fit goes into the manifest of the one before, and not onto the page
+    with open(asm / "maceff-agentcad.toml", "a") as f:
+        f.write("[qc]\ngate = true\n")
+    (asm / "asm.py").write_text("from build123d import *\ndef build():\n    return Box(400, 10, 10)\n")
+    cli.main(["session", "reopen", str(asm)])
+    cli.main(["session", "iterate", str(asm), str(asm / "asm.py")])
+    with pytest.raises(SystemExit) as held:
+        cli.main(["session", "finalize", str(asm)])
+    page = (asm / "index.html").read_text()
+    assert held.value.code == 1 and "QC gate failed" in page and "<h3>Fit</h3>" not in page and "Printer Profile" not in page
 
 
 def _red_pixels(path):

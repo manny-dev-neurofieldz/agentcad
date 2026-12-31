@@ -188,6 +188,22 @@ def test_a_viewer_rebuilt_from_disk_keeps_the_gate_banner_until_a_finalize_passe
     assert "QC gate failed" not in regenerate_from_project_dir(project_dir, cfg=held.config).read_text()
 
 
+def test_a_held_page_does_not_show_an_older_versions_print_settings(tmp_path):
+    """Its banner says that no manifest was written; the one on disk is of the version before."""
+    from maceff_agentcad.viewer import regenerate_from_project_dir
+    s = _session(tmp_path, {"gate": True}, "20, 20, 20")
+    assert "Printer Profile" in s.finalize().read_text()
+    s.save_state()
+    assert "Printer Profile" in regenerate_from_project_dir(s.project.project_dir, cfg=s.config).read_text()
+    s.reopen()
+    s.iterate("volume = 10\nsize = 20, 20, 230\n")
+    s.finalize()
+    s.save_state()
+    assert s.qc_failed and (s.project.exports_dir / "tall.print.json").exists()
+    page = regenerate_from_project_dir(s.project.project_dir, cfg=s.config).read_text()
+    assert "QC gate failed" in page and "Printer Profile" not in page
+
+
 def test_a_viewer_rebuilt_from_disk_keeps_what_qc_found(tmp_path):
     """It showed the tray's findings alone, as if the print had none."""
     from maceff_agentcad.viewer import regenerate_from_project_dir
