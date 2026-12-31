@@ -29,6 +29,7 @@ _CHUNK = 262144          # triangles per pass: bounds the temporaries on a large
 _SORT_FROM = 2000        # triangles from which sorting them into columns pays
 _MOST_COLUMNS = 512      # per side
 _WIDE = 64               # a triangle over more columns than this is kept apart
+_LISTED = 8              # columns a triangle is listed in, on average at most: long thin facets get wider columns
 _CELLS = (1 << 21) - 2    # welding grid per axis: three axes pack into one 63-bit key
 
 
@@ -93,11 +94,16 @@ class _Columns:
         self.lo = mesh.lo[self.across]
         size = mesh.hi[self.across] - self.lo
         self.n = int(min(_MOST_COLUMNS, max(1, round(len(mesh.tri) ** 0.5))))
-        self.cell = np.where(size > 0, size, 1.0) / self.n
         flat = mesh.tri[:, :, self.across]
-        first, last = self._column(flat.min(axis=1)), self._column(flat.max(axis=1))
-        spans = last - first + 1
-        count = spans.prod(axis=1)
+        low, high = flat.min(axis=1), flat.max(axis=1)
+        while True:
+            self.cell = np.where(size > 0, size, 1.0) / self.n
+            first = self._column(low)
+            spans = self._column(high) - first + 1
+            count = spans.prod(axis=1)
+            if self.n == 1 or count[count <= _WIDE].sum() <= _LISTED * len(count):
+                break
+            self.n //= 2
         self.wide = np.flatnonzero(count > _WIDE)               # in so many columns that it is tried for every line
         small = np.flatnonzero(count <= _WIDE)
         which = np.repeat(small, count[small])

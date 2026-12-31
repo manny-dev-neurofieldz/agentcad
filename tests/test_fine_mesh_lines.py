@@ -49,6 +49,23 @@ def test_a_line_tries_few_triangles_of_a_fine_mesh():
     assert all(coarse.beside(2, origin) is None for _ in range(9))
 
 
+def test_long_thin_facets_do_not_fill_the_columns():
+    """A tall vase seen from the side: each facet crosses many columns, and listing it in all took a gigabyte."""
+    a, z = np.linspace(0, 2 * np.pi, 3001), np.linspace(0, 100, 11)
+    at = lambda i, k: np.stack([40 * np.cos(a[i]), 40 * np.sin(a[i]), np.full(len(i), z[k])], axis=1)  # noqa: E731
+    i = np.arange(3000)
+    tri = np.concatenate([np.stack(t, axis=1) for k in range(10) for t in
+                          ((at(i, k), at(i + 1, k), at(i + 1, k + 1)), (at(i, k), at(i + 1, k + 1), at(i, k + 1)))])
+    mesh = meshprobe.Mesh("vase.stl", tri)
+    for y in (0.013, 20.0, 39.9):
+        for origin in ((0.0, y, 5.0), (0.0, y, 50.0), (0.0, y, 77.7)):
+            t, s, _ = meshprobe.crossings(mesh, origin, (1.0, 0.0, 0.0))
+            assert t == pytest.approx([-np.sqrt(1600 - y * y), np.sqrt(1600 - y * y)], abs=1e-3) and s.tolist() == [-1, 1]
+    columns = mesh._columns[0]
+    assert len(columns.triangles) <= meshprobe._LISTED * len(tri)
+    assert len(mesh.beside(0, np.array([0.0, 20.0, 50.0]))) < 0.05 * len(tri)
+
+
 def test_a_flat_mesh_has_columns_too():
     tri = soup()
     tri[:, :, 0] = 7.0                                                  # no size across: one column wide
