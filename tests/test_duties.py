@@ -193,7 +193,7 @@ def _fits(root, name):
 @pytest.fixture
 def pair(tmp_path, monkeypatch):
     pytest.importorskip("build123d")
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     root = tmp_path / "lib"
     _project(root / "plate", "plate", plate=PLATE)
     _project(root / "peg", "peg", peg=PEG)
@@ -241,7 +241,7 @@ def test_a_record_written_with_full_paths_is_replaced_by_the_next_fit(pair):
 
 def test_a_module_a_part_imports_is_one_of_its_sources_and_one_program_can_be_both_parts(tmp_path, monkeypatch):
     pytest.importorskip("build123d")
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     _project(tmp_path / "pin", "pin", dims="HOLE = 5.0\n", pin=(
         "from build123d import *\nimport dims\n\ndef build(part='plate'):\n"
         "    if part == 'plate':\n        return Box(30, 20, 6) - Cylinder(dims.HOLE / 2, 8)\n"
@@ -257,7 +257,7 @@ def test_a_module_a_part_imports_is_one_of_its_sources_and_one_program_can_be_bo
 def test_a_fit_that_finalize_recorded_is_owed_when_the_users_file_changes(tmp_path, monkeypatch, capsys):
     """Finalize fits the copies a session keeps, which never change: the record names the file they came from."""
     pytest.importorskip("build123d")
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     root = tmp_path / "designs"
     out = 'image_size = 64\ndefault_views = ["iso"]\n'
     asm = root / "asm"

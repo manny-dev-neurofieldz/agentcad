@@ -134,7 +134,7 @@ def test_fit_cli_with_output_dir_step_and_sweep_steps(tmp_path, monkeypatch, cap
     b.write_text("from build123d import Box\npart = Box(4, 4, 2)\n")
     out = tmp_path / "out"
     from maceff_agentcad import cli
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})   # renders are not under test here
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})   # renders are not under test here
     cli.main(["fit", str(a), str(b), "--offset", "0,0,3", "--sweep", "z", "--travel", "2",
               "--sweep-steps", "3", "--step", "0.5", "-o", str(out)])
     import json
@@ -221,7 +221,7 @@ def _key_and_slot(tmp_path, nominal=0.1, key_datums=True):
 
 def _fit_cli(argv, monkeypatch):
     from maceff_agentcad import cli
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     try:
         cli.main(["fit", *map(str, argv)])
         return 0
@@ -303,7 +303,7 @@ def test_finalize_fits_every_declared_mate_and_records_it_in_both_parts(tmp_path
     manifests."""
     import json
     from maceff_agentcad import cli
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     designs = tmp_path / "designs"
     asm = designs / "asm"
     out = 'image_size = 64\ndefault_views = ["iso"]\n'
@@ -377,6 +377,56 @@ def test_an_unknown_overlap_is_never_a_pass_and_a_mesh_part_is_refused(tmp_path,
 
 def test_an_offset_may_start_with_a_minus_sign(box, monkeypatch, capsys):
     from maceff_agentcad import cli
-    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda a, b, d: {})
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
     cli.main(["fit", str(box), str(box), "--offset", "-12.5,0,0", "--contact-mm", "-1"])
     assert "clearance 2.5 mm" in capsys.readouterr().out
+
+
+def test_the_outlines_of_a_triangulated_face_are_its_edge_and_its_holes():
+    from maceff_agentcad.fit import _outlines
+    # a square ring: outer corners 0 to 3, inner corners 4 to 7
+    ring = [t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))]
+    loops = {tuple(loop[loop.index(min(loop)):] + loop[:loop.index(min(loop))]) for loop in _outlines(ring)}
+    assert loops == {(0, 1, 2, 3), (4, 7, 6, 5)}                   # the hole the other way around
+    # two squares that touch in one corner: every edge once, no loop left open
+    touching = [(0, 1, 2), (0, 2, 3), (2, 4, 5), (2, 5, 6)]
+    assert sorted(v for loop in _outlines(touching) for v in loop) == [0, 1, 2, 2, 3, 4, 5, 6]
+    assert _outlines([]) == []
+
+
+def test_a_section_is_drawn_where_part_a_was_built(tmp_path):
+    """Without a mate its axes counted from the middle of part B, and said so nowhere."""
+    b3d = pytest.importorskip("build123d")
+    import numpy as np
+    from maceff_agentcad.fit import _section_paths
+    plate = b3d.Pos(0, 0, 20) * (b3d.Box(40, 30, 10) - b3d.Cylinder(4, 20))
+    x, y, z = np.eye(3)
+    ends = [p.get_extents() for p in _section_paths(plate, b3d, np.zeros(3), y, x, z, 0.01)]
+    assert sorted((round(e.x0, 3), round(e.x1, 3), round(e.y0, 3), round(e.y1, 3)) for e in ends) == [
+        (-20, -4, 15, 25), (4, 20, 15, 25)]
+    (flat,) = _section_paths(plate, b3d, 20 * z, z, x, y, 0.01)    # across the hole: one face, and the hole is in it
+    areas = [0.5 * float(np.sum(p[:-1, 0] * p[1:, 1] - p[1:, 0] * p[:-1, 1])) for p in flat.to_polygons()]
+    assert len(areas) == 2 and areas[0] * areas[1] < 0             # turning the other way, so it stays empty
+    assert abs(sum(areas)) == pytest.approx(40 * 30 - np.pi * 16, rel=1e-3)
+
+
+@pytest.mark.parametrize("axis", [(1, 0, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), (1, 1, 1), (-1, 1, -1)])
+def test_b_is_seen_in_both_views_and_leaves_to_its_own_side(tmp_path, axis):
+    """It was hidden behind A from three of the six sides, and went up whatever its axis."""
+    b3d = pytest.importorskip("build123d")
+    pytest.importorskip("pyvista")
+    import numpy as np
+    from matplotlib.image import imread
+    from maceff_agentcad.fit import _render_pair
+    a = b3d.Box(20, 20, 20)
+    b = b3d.Pos(*(12.0 * v for v in axis)) * b3d.Box(6, 6, 6)
+    made = _render_pair(a, b, tmp_path, ((0, 0, 0), (0, 1, 0), tuple(-v for v in axis)))      # whichever way the axis was declared
+    apart = {}
+    for name in ("assembled", "exploded"):
+        rgb = imread(made[name])[..., :3].astype(float)
+        blue = rgb[..., 2] - rgb[..., 0] > 0.15
+        grey = (rgb.max(axis=2) < 0.95) & ~blue
+        assert blue.sum() > 1000 and not (rgb[..., 0] - rgb[..., 2] > 0.15).any()              # red is the overlap's
+        middle = [np.array([ij.mean() for ij in np.nonzero(seen)]) for seen in (blue, grey)]
+        apart[name] = np.linalg.norm(middle[0] - middle[1]) / grey.sum() ** 0.5                 # in sizes of A as drawn
+    assert apart["exploded"] > 1.3 * apart["assembled"]
