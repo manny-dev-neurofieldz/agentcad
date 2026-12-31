@@ -387,6 +387,8 @@ def regenerate_from_project_dir(
         variant = project.add_variant(label, params)
         if n in findings_by_version:
             variant.findings = findings_by_version[n]
+        elif isinstance(record.get("findings"), list):              # a tag's: frozen with it
+            variant.findings = record["findings"]
 
         # Source
         if n in src_versions and "" in src_versions[n]["files"]:
