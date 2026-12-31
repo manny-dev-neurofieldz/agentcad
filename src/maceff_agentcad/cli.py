@@ -873,10 +873,25 @@ def cmd_session_finalize(args):
     if session.qc_failed:
         failed.append(session.name)
         print(f"  {session.project.banner}", file=sys.stderr)
+    own = Path(cfg.project_dir).resolve() if cfg.project_dir else None
+    before = {folder: _manifests(folder) for folder in [own, *(Path(f).resolve() for f, _ in cfg.part_projects())] if folder}
     _finalize_fits(cfg, session)
+    for folder in [f for f, held in before.items() if _manifests(f) != held]:      # their pages are older than the fits
+        if folder == own:
+            from maceff_agentcad.manifest import PrintManifest
+            session.project._manifest = PrintManifest.load(session.project.exports_dir / f"{session.name}.print.json")
+            session.project.generate_viewer()
+        else:
+            from maceff_agentcad.viewer import refresh
+            refresh(folder)
     if failed:
         print(f"finalize: held back or failed: {', '.join(failed)}", file=sys.stderr)
         return 1
+
+
+def _manifests(folder: Path) -> dict:
+    """What a project's print manifests hold, to see whether a fit changed them."""
+    return {p.name: p.read_bytes() for p in Path(folder).glob("exports/*.print.json")}
 
 
 def _finalize_fits(cfg, session):
@@ -2047,6 +2062,7 @@ def cmd_fit(args):
         # each part's record goes where the part is declared: the folder of its side of the mate,
         # or else the project holding its source
         homes = ((pose_info["a_declared_in"], pose_info["b_declared_in"]) if pose_info else (args.a, args.b))
+        from maceff_agentcad.viewer import refresh
         projects = [_here_or_project(p) for p in args.record] or [q for q in (fitmod.project_of(Path(h)) for h in homes) if q]
         if not projects:
             print("Warning: --record found no project (maceff-agentcad.toml) above either part; name one", file=sys.stderr)
@@ -2054,6 +2070,9 @@ def cmd_fit(args):
             written = fitmod.record_fit(project, record)
             if written:
                 print(f"recorded ({record['verdict']}) in {written}")
+                page = refresh(project)
+                if page:
+                    print(f"  its page rebuilt: {page}")
             else:
                 print(f"Warning: no print manifest under {project}/exports to record into (finalize it first)",
                       file=sys.stderr)

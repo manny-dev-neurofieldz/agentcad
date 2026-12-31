@@ -293,6 +293,17 @@ def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
     return by_version
 
 
+def refresh(project_dir: Path) -> Optional[Path]:
+    """Rebuild the page a project has, after its print manifest was changed from outside a finalize (a fit recorded in it);
+    None for a project that has no page, or nothing to make one from any more."""
+    if not (Path(project_dir) / "index.html").is_file():
+        return None
+    try:
+        return regenerate_from_project_dir(project_dir)
+    except RuntimeError:
+        return None
+
+
 def regenerate_from_project_dir(
     project_dir: Path,
     cfg: Optional["ProjectConfig"] = None,

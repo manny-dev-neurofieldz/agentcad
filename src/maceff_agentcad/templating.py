@@ -135,6 +135,11 @@ class Button:
         return f'<button onclick="{onclick}" class="{css_class}">{_esc(label)}</button>'
 
 
+def _short(value) -> str:
+    """A measured number as fit prints it (0.05, not 0.04999999999999982); anything else as it is."""
+    return f"{value:.4g}" if isinstance(value, (int, float)) and not isinstance(value, bool) else str(value)
+
+
 class VariantBuilder:
     """Builder for a single design variant section."""
 
@@ -275,9 +280,9 @@ class VariantBuilder:
                 ft = Table(["Mate", "Pair", "Verdict", "Interference mm^3", "Clearance mm", "Windows", "Recorded"],
                            css_class="print-table")
                 for f in fits:
-                    wins = ", ".join(f"{k} {v.get('min_mm', 'n/a')}" for k, v in (f.get("windows") or {}).items() if isinstance(v, dict))
+                    wins = ", ".join(f"{k} {_short(v.get('min_mm', 'n/a'))}" for k, v in (f.get("windows") or {}).items() if isinstance(v, dict))
                     ft.row(f.get("mate") or "", f"{f.get('a', '?')} / {f.get('b', '?')}", f.get("verdict") or "n/a",
-                           f"{f.get('interference_mm3', 'n/a')}", f"{f.get('clearance_mm', 'n/a')}", wins,
+                           _short(f.get("interference_mm3", "n/a")), _short(f.get("clearance_mm", "n/a")), wins,
                            f.get("recorded") or "")
                 print_html += "<h3>Fit</h3>" + ft.build()
 
