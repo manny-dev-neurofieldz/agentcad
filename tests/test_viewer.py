@@ -133,6 +133,13 @@ def test_the_page_is_as_wide_as_a_phone_and_its_part_is_in_view(tmp_path):
         for kind, zooms in (("touch", True), ("mouse", False)):
             page.evaluate(f"canvas.dispatchEvent(new PointerEvent('pointerdown', {{pointerType: '{kind}', pointerId: 1}}))")
             assert page.evaluate("controls.enableZoom") is zooms
+            # a trackpad pinch as Safari says it: ours after a mouse, the controls' own on a touch screen
+            far, near = page.evaluate("""() => {
+                camera.position.set(0, 0, 100); controls.target.set(0, 0, 0);
+                for (const [kind, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gesturechange', 2]])
+                    canvas.dispatchEvent(Object.assign(new Event(kind, {cancelable: true}), {scale}));
+                return [100, camera.position.length()]; }""")
+            assert near == pytest.approx(far if zooms else far / 2)
         browser.close()
 
 

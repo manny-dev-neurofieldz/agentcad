@@ -120,7 +120,7 @@ ${banner_html}
     <span class="view-btns">${view_buttons}</span>
     <button id="spin-btn" onclick="cycleSpin()">spin: off</button>
     <span class="hint touch">drag: orbit &middot; pinch: zoom &middot; two fingers: pan</span>
-    <span class="hint mouse">drag: orbit &middot; wheel: up/down &middot; shift+wheel: left/right &middot; ctrl+wheel: zoom &middot; right-drag: pan</span>
+    <span class="hint mouse">drag: orbit &middot; wheel: up/down &middot; shift+wheel: left/right &middot; ctrl+wheel or pinch: zoom &middot; right-drag: pan</span>
   </div>
   <div id="mesh-tree"></div>
   <canvas id="viewer-canvas"></canvas>
@@ -159,6 +159,13 @@ function initViewer() {
     camera.aspect = container.clientWidth / container.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+  // Safari on a Mac says a trackpad pinch in events of its own, and would magnify the page. On a touch screen the controls have it.
+  let pinched = 1;
+  for (const kind of ['gesturestart', 'gesturechange']) canvas.addEventListener(kind, e => {
+    e.preventDefault();
+    if (kind === 'gesturechange' && !controls.enableZoom) camera.position.sub(controls.target).multiplyScalar(pinched / e.scale).add(controls.target);
+    pinched = e.scale;
   });
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
