@@ -905,6 +905,9 @@ def printed_words(printed: Mapping[str, Any]) -> List[str]:
                 f"{kind}s as drawn" if off == 0 else f"{kind}s {abs(off):.2f} mm {'large' if off > 0 else 'small'}")
     lines = [f"as printed ({printed['printer'] or 'no printer named'}, {printed['material'] or 'no material named'}: "
              f"{way('hole')}, {way('outside')}; {printed['sizes']} size(s) measured):"]
+    if printed["disagree"]:
+        lines.append(f"  the {'s and the '.join(printed['disagree'])}s measured disagree: go by the sizes near this one "
+                     "(maceff_agentcad records measured)")
     if not printed["windows"]:
         lines.append("  no window was measured: name one with --mate or --window")
     for name, w in printed["windows"].items():

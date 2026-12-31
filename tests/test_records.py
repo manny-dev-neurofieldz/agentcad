@@ -410,6 +410,21 @@ def test_each_printer_and_material_misses_by_its_own_amount(library, capsys):
     assert "outsides come out as designed (1" in "\n".join(records.told_misses(records.misses(records.load(library))))
 
 
+def test_sizes_that_disagree_are_no_rule_for_the_next_one(library):
+    def told(designed, measured):
+        path = library / CLIP
+        text = (LIBRARY / CLIP).read_text()
+        path.write_text(text.replace("designed_mm = 6.0\nmeasured_mm = 6.05\n", "designed_mm = 10\nmeasured_mm = 10.05\n\n[[item.measured]]\n"
+                                     f'what = "length"\nkind = "outside"\ndesigned_mm = {designed}\nmeasured_mm = {measured}\n'))
+        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides" in x]
+        return line.strip()
+    warned = "; they disagree, so go by the sizes near yours"
+    assert told(200, 199.0) == "outsides come out 0.47 mm small (2 size(s), from -1.00 to +0.05)" + warned
+    assert told(50, 50.26).endswith(warned) and not told(50, 50.25).endswith(warned)            # 0.21 and 0.20 apart
+    assert told(20, 19.98).endswith(warned) and not told(20, 20.0).endswith(warned)
+    assert told(20, 19.956).startswith("outsides come out as designed (2")                      # not "0.00 mm large"
+
+
 @pytest.mark.parametrize("old, new, key, said", [
     ('kind = "outside"', 'kind = "peg"', "kind", "'peg' is not one of hole, outside, height (a peg or a width is an outside, a slot a hole)"),
     ('kind = "outside"\n', '', "kind", "missing one of hole, outside, height"),
@@ -444,6 +459,7 @@ def test_a_size_on_no_print_and_one_far_off_are_told(library, capsys):
 def test_a_hole_and_a_peg_each_take_half_their_miss_from_a_side(library):
     change = records.printed_change(library)
     assert (change["change_mm"], change["least_mm"], change["greatest_mm"]) == pytest.approx((-0.1, -0.105, -0.095))
+    assert change["disagree"] == []
     assert change["sizes"] == 3 and change["missing"] == []
     _edit(library / CLIP, 'kind = "outside"', 'kind = "height"')
     change = records.printed_change(library)
@@ -471,4 +487,6 @@ def test_a_fit_says_what_is_left_of_its_windows():
     assert said(0.102)[1][1].endswith("from -0.003 to 0.007: the tightest would bind")
     assert "no gap to take from" in said(0.0)[1][1] and "no gap to take from" in said(0.3, interference_mm3=2.0)[1][1]
     assert said(0.3, interference_mm3=None, interference_unresolved=True)[0]["peg"]["mean_mm"] == pytest.approx(0.2)     # seated
+    assert fit.printed_words(fit.as_printed({}, {**change, "disagree": ["hole", "outside"]}))[1] == (
+        "  the holes and the outsides measured disagree: go by the sizes near this one (maceff_agentcad records measured)")
     assert fit.printed_words(fit.as_printed({}, change))[1] == "  no window was measured: name one with --mate or --window"

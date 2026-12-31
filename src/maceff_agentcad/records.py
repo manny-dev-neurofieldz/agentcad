@@ -23,7 +23,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 from maceff_agentcad.nearkeys import near
 from maceff_agentcad.textfile import read_toml
@@ -577,9 +577,17 @@ def printed_change(where: Union[str, Path], printer: str = "", material: str = "
     return {"printer": groups[0]["printer"], "material": groups[0]["material"],
             "hole_mm": hole["mean_mm"], "outside_mm": outside["mean_mm"], "sizes": len(hole["sizes"]) + len(outside["sizes"]),
             "missing": [k for k in ("hole", "outside") if k not in by],
+            "disagree": [k for k in ("hole", "outside") if k in by and disagree(by[k])],
             "change_mm": (hole["mean_mm"] - outside["mean_mm"]) / 2.0,          # a size is across: each side has half
             "least_mm": (hole["least_mm"] - outside["greatest_mm"]) / 2.0,
             "greatest_mm": (hole["greatest_mm"] - outside["least_mm"]) / 2.0}
+
+
+def disagree(group: Mapping[str, Any]) -> bool:
+    """Whether a group's sizes missed by so different an amount that their mean is no guide to the next one: more than
+    0.2 mm apart, or some clearly large and some small. A long size shrinks by more than a short one."""
+    apart = group["greatest_mm"] - group["least_mm"]
+    return apart > 0.2 + 1e-9 or (apart > 0.05 + 1e-9 and group["least_mm"] < 0 < group["greatest_mm"])
 
 
 def told_misses(found: List[Dict[str, Any]]) -> List[str]:
@@ -590,10 +598,11 @@ def told_misses(found: List[Dict[str, Any]]) -> List[str]:
         if (g["printer"], g["material"]) != last:
             last = (g["printer"], g["material"])
             lines.append(f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}:")
-        off, n = round(g["mean_mm"], 3), len(g["sizes"])
+        off, n = round(g["mean_mm"], 2), len(g["sizes"])
         way = "as designed" if off == 0 else f"{abs(off):.2f} mm {'large' if off > 0 else 'small'}"
         spread = f", from {g['least_mm']:+.2f} to {g['greatest_mm']:+.2f}" if n > 1 else ""
-        lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})" + ("; one size is no rule" if n == 1 else ""))
+        lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})"
+                     + ("; one size is no rule" if n == 1 else "; they disagree, so go by the sizes near yours" if disagree(g) else ""))
         lines += [f"    {s['part']}, {s['what']}: designed {s['designed_mm']:g}, measured {s['measured_mm']:.2f}"
                   + (f" (mean of {s['readings']})" if s["readings"] > 1 else "") + f", {s['off_mm']:+.2f} ({s['job']})" for s in g["sizes"]]
     return lines
