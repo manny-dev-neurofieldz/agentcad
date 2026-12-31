@@ -83,7 +83,7 @@ def generate_html(project: "DesignProject", embed_mb: Optional[float] = None, cd
             else:
                 vb.param(key, value)
 
-        for view_name, img_path in sorted(v.renders.items()):
+        for view_name, img_path in sorted(v.renders.items(), key=lambda r: (r[0] != "iso", r[0])):       # the one that shows the part first
             vb.render(view_name, _link(base, img_path))
 
         if getattr(v, "findings", None) is not None:
@@ -273,7 +273,8 @@ def _load_session_banner(state_file: Path) -> Optional[str]:
 
 def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
     """Each iteration's findings, judged now from the measurements a session state file stored,
-    against the engine's current rules (what the session would say if it were loaded)."""
+    against the engine's current rules (what the session would say if it were loaded), then QC's of the last finalize."""
+    from maceff_agentcad.qc import with_tray
     from maceff_agentcad.report import rejudge, rules_of
     by_version: Dict[int, List[Dict]] = {}
     if not state_file.exists():
@@ -283,6 +284,10 @@ def _load_session_findings(state_file: Path, engine) -> Dict[int, List[Dict]]:
         for it, report in zip(iterations, rejudge(iterations, **rules_of(engine))):
             if report is not None:
                 by_version[int(it["number"])] = [f.to_dict() for f in report.findings]
+            kept = (it.get("metadata") or {}).get("qc_findings")
+            if kept:                                                 # as the last finalize judged them: QC isn't run here
+                number = int(it["number"])
+                by_version[number] = with_tray(by_version.get(number), kept)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"maceff_agentcad warning: session findings unreadable (viewer built without them): {e}", file=sys.stderr)
     return by_version
