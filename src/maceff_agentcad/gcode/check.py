@@ -32,8 +32,9 @@ from maceff_agentcad.textfile import read_toml
 #: Settings worth printing when a project declares no intent.
 KEY_SETTINGS = (
     "printer_settings_id", "print_settings_id", "filament_settings_id", "layer_height", "temperature",
-    "bed_temperature", "fill_density", "perimeters", "support_material", "support_material_buildplate_only",
-    "support_material_threshold", "support_material_style", "support_material_contact_distance", "brim_width",
+    "bed_temperature", "fill_density", "perimeters", "support_material", "support_material_auto",
+    "support_material_buildplate_only", "support_material_threshold", "support_material_style",
+    "support_material_contact_distance", "brim_width",
 )
 
 #: Never echoed: credentials and machine paths a slicer may store in its configuration.

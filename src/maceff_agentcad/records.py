@@ -231,7 +231,7 @@ class _Reader:
         for key in ("mates_with", "supersedes"):
             value = relations.get(key, [])
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                self.problem("error", path, f"[relations] {key}", "is a list of part slugs")
+                self.problem("error", path, f"[relations] {key}", "must be a list of part slugs")
                 value = []
             lists[key] = value
         superseded_by = relations.get("superseded_by", "")

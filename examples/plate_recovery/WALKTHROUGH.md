@@ -24,7 +24,7 @@ window middle_hole: p95 0.1, max 0.1
 # image: cmp_guess/overlay_z_0_outer_hole.png -> v1_outer_hole.png
 ```
 
-![Iteration 1: the outer hole, original black, rebuild red](../../docs/images/plate_recovery/v1_outer_hole.png)
+![Iteration 1: the outer hole, original grey, rebuild red](../../docs/images/plate_recovery/v1_outer_hole.png)
 
 **Looked at**: the rebuild's outer hole sits a millimetre inboard of the original's and is a little smaller. **Measured**: the first lines name both errors, since the two sources are exact: every hole is 0.2 mm too small, and the outer ones stand 1 mm too far in. The loop-count gate passes, 4 loops against 4, because every hole is there; the windows give the same errors as distances: the middle hole, which the pitch does not move, is off by 0.1 mm (the radius alone); the outer hole by 1.1 (the radius and the pitch).
 

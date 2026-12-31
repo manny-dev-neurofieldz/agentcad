@@ -594,6 +594,11 @@ def test_each_window_gets_a_zoomed_overlay(shifted_plate, tmp_path, monkeypatch)
 
     def spy(self, *args, **kwargs):
         limits.append((tuple(self.axes[0].get_xlim()), tuple(self.axes[0].get_ylim())))
+        self.canvas.draw()
+        legend, axes = self.axes[0].get_legend().get_window_extent(), self.axes[0].xaxis.get_tightbbox()
+        assert legend.y1 < axes.y0, "the legend lies on the axis or on the part"
+        widths = [line.get_linewidth() for line in self.axes[0].lines]
+        assert widths[0] > 2 * widths[-1], "where the two agree, the candidate's line hides the original's"
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(mf.Figure, "savefig", spy)

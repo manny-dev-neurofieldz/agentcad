@@ -292,7 +292,7 @@ def test_the_picture_draws_the_bands_of_a_part_whose_stl_could_not_be_read_and_s
     meshes = {str(tmp_path / "ledge.stl"): "no triangles in it"}           # as the judging leaves an unreadable STL
     cli._supports_png(tmp_path / "s.png", bands, sp.load_placement(p), meshes, tmp_path,
                       {id(b): (None, None, None, None, "could not be read") for b in bands})
-    assert drawn == ["band"] * len(bands), drawn
+    assert drawn == ["band"] * 2 * len(bands), drawn
 
 
 def test_the_picture_reads_no_stl_the_judging_already_read(tmp_path, monkeypatch):
@@ -328,7 +328,7 @@ def test_the_picture_colours_each_band_by_the_region_already_judged_and_judges_n
     from maceff_agentcad import cli
     f, p = _ledge_plate(tmp_path, (60.0, 60.0))         # the contact sits on nothing the rays can wall in
     bands = sp.find_contacts(gm.parse(TEXT), contact_distance=0.25)
-    colours = []
+    colours, said = [], []
 
     class Plotter:
         def __init__(self, *args, **kwargs):
@@ -336,6 +336,9 @@ def test_the_picture_colours_each_band_by_the_region_already_judged_and_judges_n
 
         def add_points(self, cells, color=None, **kwargs):
             colours.append(color)
+
+        def add_text(self, text, color=None, **kwargs):
+            said.append((color, text))
 
         def __getattr__(self, name):
             return lambda *args, **kwargs: None
@@ -346,11 +349,12 @@ def test_the_picture_colours_each_band_by_the_region_already_judged_and_judges_n
     monkeypatch.setattr(sp, "band_enclosure", judged_again)
     regions = {id(b): (None, None, "cavity", {"cavity": 9}, None) for b in bands}
     cli._supports_png(tmp_path / "s.png", bands, sp.load_placement(p), {}, tmp_path, regions)
-    assert bands and colours == ["red"] * len(bands), colours
+    assert bands and colours == ["red"] * 2 * len(bands), colours          # from each of two corners
+    assert said == [("red", "supports here: walled in, hard to remove")]                    # only the colours used
     regions = {id(b): (None, None, "outside", {"outside": 9}, None) for b in bands}
     colours.clear()
     cli._supports_png(tmp_path / "s.png", bands, sp.load_placement(p), {}, tmp_path, regions)
-    assert colours == ["seagreen"] * len(bands), colours
+    assert colours == ["seagreen"] * 2 * len(bands), colours
 
 
 def test_each_band_is_coloured_by_its_own_region_and_one_not_checked_is_grey(tmp_path, monkeypatch):
@@ -380,7 +384,7 @@ def test_each_band_is_coloured_by_its_own_region_and_one_not_checked_is_grey(tmp
                id(bands[1]): (None, None, "cavity", {"cavity": 9}, None),
                id(bands[2]): (None, None, None, None, "its STL could not be read: no region check")}
     cli._supports_png(tmp_path / "s.png", bands, sp.load_placement(p), {}, tmp_path, regions)
-    assert colours == ["seagreen", "red", "darkgray", "orange"], colours
+    assert colours[::2] == colours[1::2] == ["seagreen", "red", "darkgray", "orange"], colours
 
 
 # --- places, copies and the STL that was placed -------------------------------------------------------------
