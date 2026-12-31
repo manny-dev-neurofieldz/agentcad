@@ -373,3 +373,82 @@ def test_no_value_of_another_kind_in_a_record_ends_in_a_traceback(library, monke
         for new in other:
             path.write_text(json.dumps(changed(data, at, new)))
             read_all()
+
+
+# --- sizes measured on prints -------------------------------------------------------------------
+
+BRACKET, CLIP = "print_jobs/2026-01-05_mk4_pla_bracket/job.toml", "print_jobs/2026-02-01_mk4_pla_clip/job.toml"
+
+
+def test_the_prints_say_by_how_much_they_missed(capsys):
+    holes, outsides = records.misses(records.load(LIBRARY))
+    assert (holes["printer"], holes["material"], holes["kind"]) == ("MK4", "PLA", "hole")
+    assert [s["measured_mm"] for s in holes["sizes"]] == pytest.approx([6.04, 3.26])         # three readings are one size
+    assert (holes["mean_mm"], holes["least_mm"], holes["greatest_mm"]) == pytest.approx((-0.15, -0.16, -0.14))
+    assert outsides["kind"] == "outside" and outsides["mean_mm"] == pytest.approx(0.05)
+    assert _cli(["records", "measured", str(LIBRARY)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("MK4, PLA:\n  holes come out 0.15 mm small (2 size(s), from -0.16 to -0.14)\n"
+                          "    bracket, middle hole, across x: designed 6.2, measured 6.04 (mean of 3), -0.16 (2026-01-05_mk4_pla_bracket)\n")
+    assert "outsides come out 0.05 mm large (1 size(s)); one size is no rule" in out
+    assert _cli(["records", "measured", str(LIBRARY / CLIP), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["schema"] == "maceff_agentcad.measured/1" and [g["kind"] for g in data["groups"]] == ["outside"]
+    assert _cli(["records", "check", str(LIBRARY), "--as-of", "2026-03-11"]) == 0
+    assert "3 size(s) measured on prints" in capsys.readouterr().out
+
+
+def test_each_printer_and_material_misses_by_its_own_amount(library, capsys):
+    _edit(library / CLIP, 'material = "PLA"', 'material = " petg "')
+    _edit(library / BRACKET, 'printer = "MK4"', 'printer = "mk4"')               # the same printer, worded otherwise
+    found = records.load(library)
+    assert [(g["material"], g["kind"]) for g in records.misses(found)] == [("petg", "outside"), ("PLA", "hole")]
+    assert [g["kind"] for g in records.misses(found, "MK4", "PETG")] == ["outside"]
+    assert _cli(["records", "measured", str(library), "--material", "ABS"]) == 2
+    assert "there are: MK4, petg; mk4, PLA" in capsys.readouterr().err
+    _edit(library / CLIP, "measured_mm = 6.05", "measured_mm = 6")
+    assert "outsides come out as designed (1" in "\n".join(records.told_misses(records.misses(records.load(library))))
+
+
+def test_sizes_that_disagree_are_no_rule_for_the_next_one(library):
+    def told(designed, measured):
+        path = library / CLIP
+        text = (LIBRARY / CLIP).read_text()
+        path.write_text(text.replace("designed_mm = 6.0\nmeasured_mm = 6.05\n", "designed_mm = 10\nmeasured_mm = 10.05\n\n[[item.measured]]\n"
+                                     f'what = "length"\nkind = "outside"\ndesigned_mm = {designed}\nmeasured_mm = {measured}\n'))
+        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides" in x]
+        return line.strip()
+    warned = "; they disagree, so go by the sizes near yours"
+    assert told(200, 199.0) == "outsides come out 0.47 mm small (2 size(s), from -1.00 to +0.05)" + warned
+    assert told(50, 50.26).endswith(warned) and not told(50, 50.25).endswith(warned)            # 0.21 and 0.20 apart
+    assert told(20, 19.98).endswith(warned) and not told(20, 20.0).endswith(warned)
+    assert told(20, 19.956).startswith("outsides come out as designed (2")                      # not "0.00 mm large"
+
+
+@pytest.mark.parametrize("old, new, key, said", [
+    ('kind = "outside"', 'kind = "peg"', "kind", "'peg' is not one of hole, outside, height"),
+    ('kind = "outside"\n', '', "kind", "missing one of hole, outside, height"),
+    ('what = "tab width"', 'what = ""', "what", "says in words"),
+    ("designed_mm = 6.0", "designed_mm = 0", "designed_mm", "a number of mm over 0"),
+    ("measured_mm = 6.05", "measured_mm = []", "measured_mm", "or a list of them"),
+    ("measured_mm = 6.05", 'measured_mm = "6.05"', "measured_mm", "or a list of them"),
+    ("measured_mm = 6.05", "measured_mm = [6.05, true]", "measured_mm", "or a list of them")])
+def test_a_measured_size_that_cannot_be_read_is_an_error_and_left_out(library, capsys, old, new, key, said):
+    _edit(library / CLIP, old, new)
+    [(severity, path, where, message)] = _problems(library)
+    assert (severity, path, where) == ("error", CLIP, f"[[item]] 1 measured 1 {key}") and said in message
+    assert _cli(["records", "measured", str(library)]) == 0
+    told = capsys.readouterr()
+    assert "outsides" not in told.out and "1 error(s), and a size that can't be read is left out" in told.err
+
+
+def test_a_size_on_no_print_and_one_far_off_are_told(library, capsys):
+    _edit(library / CLIP, "measured_mm = 6.05", "measured_mm = [6.05, 60.5]")
+    assert _problems(library) == [("warning", CLIP, "[[item]] 1 measured 1 measured_mm",
+                                   "60.5 is far from the 6 designed: a slip, or another size?")]
+    _edit(library / BRACKET, 'date_printed = "2026-01-05"\nverdict = "success"', 'date_printed = ""')
+    assert any(p[2] == "[[item]] 1 measured" and "date_printed is empty" in p[3] for p in _problems(library, "error"))
+    _edit(library / CLIP, "[[item.measured]]", "[item.measured]")
+    assert any("two brackets" in p[3] for p in _problems(library, "error"))
+    assert _cli(["records", "measured", str(library / "parts/clip/part.toml")]) == 2
+    assert "no job under" in capsys.readouterr().err

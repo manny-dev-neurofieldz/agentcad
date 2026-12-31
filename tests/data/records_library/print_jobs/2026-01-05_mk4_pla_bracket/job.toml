@@ -8,6 +8,18 @@ part = "bracket"
 stl = "bracket.stl"
 quantity = 1
 
+[[item.measured]]
+what = "middle hole, across x"
+kind = "hole"
+designed_mm = 6.2
+measured_mm = [6.02, 6.06, 6.04]
+
+[[item.measured]]
+what = "screw hole"
+kind = "hole"
+designed_mm = 3.4
+measured_mm = 3.26
+
 [outcome]
 result = "Printed clean; the clip seats."
 date_printed = "2026-01-05"

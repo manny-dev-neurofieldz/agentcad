@@ -371,13 +371,15 @@ which sources (each with its SHA-256).
 maceff_agentcad records check LIBRARY/             # every record under a folder: types, dates, verdicts, references
 maceff_agentcad records check parts/x/part.toml    # one record, its own fields only
 maceff_agentcad records check LIBRARY/ --json      # the whole reading (schema maceff_agentcad.records/1)
+maceff_agentcad records measured LIBRARY/          # by how much prints missed their design, per printer and material
 maceff_agentcad duties LIBRARY/                    # the work the records say is owed, with its evidence
 maceff_agentcad duties LIBRARY/ --as-of 2026-03-11 --json
 ```
 
 The check exits 1 on an error (a missing or malformed structured field, a verdict that contradicts the print
 date) and reports warnings (a part the library does not know, a fit recorded on one side only) without
-failing. It never edits a record. `maceff_agentcad duties` lists the work those fields say is owed: a printed job
+failing. It never edits a record. `maceff_agentcad records measured` sums up the sizes read off prints (`[[item.measured]]` in a
+`job.toml`): how much smaller holes and larger pegs come out than drawn. `maceff_agentcad duties` lists the work those fields say is owed: a printed job
 with no verdict (or a pending one), a job past its planned day that has not printed, and a fit whose
 sources have changed since it was recorded (or that recorded none). Each duty has a stable key, so a tool
 that files duties elsewhere can match one it filed before. `maceff_agentcad policy read records` has the contract.
