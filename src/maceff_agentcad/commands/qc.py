@@ -195,8 +195,13 @@ def cmd_poses(args):
 def cmd_printers(args):
     from maceff_agentcad import printers
     from maceff_agentcad.config import ProjectConfig
+    from maceff_agentcad.textfile import FileError
 
-    cfg = ProjectConfig.discover(Path.cwd())
+    try:
+        cfg = ProjectConfig.discover(Path.cwd())
+    except (FileError, OSError) as e:                       # the other printers are known without this folder's project
+        print(f"Warning: {e}; the printers of this project are not listed", file=sys.stderr)
+        cfg = None
     reg = printers.registry(cfg)
     if args.json:
         print(json.dumps([p.to_dict() for p in reg.values()], indent=2))
