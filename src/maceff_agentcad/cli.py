@@ -1634,7 +1634,8 @@ def _supports_report(args, read):
     if args.json:
         print(json.dumps([dict(b.__dict__, object_frame=regions[id(b)][0], region=regions[id(b)][2],
                                region_votes=regions[id(b)][3], region_note=regions[id(b)][4],
-                               open_below_mm=regions[id(b)][5] and round(regions[id(b)][5], 1)) for b in bands],
+                               open_below_mm=regions[id(b)][5] and round(regions[id(b)][5], 1),
+                               sealed=regions[id(b)][6]) for b in bands],
                          indent=2))
         if args.png:
             _supports_png(Path(args.png), bands, placement, meshes, stl_root, regions)
@@ -1654,10 +1655,13 @@ def _supports_report(args, read):
     for b in sorted(bands, key=lambda b: -b.area_mm2):
         print(f"  {b.sentence()}")
         if args.placement:
-            o, _, where, votes, why, wide = regions[id(b)]
+            o, _, where, votes, why, wide, sealed = regions[id(b)]
             print("      in its STL frame: " + (f"x {o['x'][0]:.1f}..{o['x'][1]:.1f}, y {o['y'][0]:.1f}..{o['y'][1]:.1f}, "
                                                  f"z {o['z'][0]:.1f}..{o['z'][1]:.1f}" if o else "placement unknown"))
-            if where == "cavity":
+            if where == "cavity" and sealed:
+                print(f"      ERROR: a closed room with no opening at all: supports here can never come out; block them (a "
+                      f"support blocker volume), give the room an opening, or re-orient. Votes {votes}")
+            elif where == "cavity":
                 what = f"open only towards the bed, {wide:.0f} mm wide" if wide else "a bore or pocket"
                 print(f"      ERROR: walled in on every side ({what}): supports here are hard to remove "
                       f"and foul the fit; block them (a support blocker volume) or re-orient. Votes {votes}")
@@ -1715,10 +1719,10 @@ def _placed_mesh(label, placement, stl_root, meshes):
 
 
 def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
-    """[(band, (object frame, None, region, votes, why, width))] for the places supports touch, the one judgment behind
+    """[(band, (object frame, None, region, votes, why, width, sealed))] for the places supports touch, the one judgment behind
     the text, the JSON, the picture and the toolpath page. The region is "outside", "below" or "cavity" by rays across
     the placed STL: open to a side; walled in along the bed but open towards it, wide enough (``supports.WIDE``) for its
-    supports to come out; or walled in, with the ``width`` of its opening towards the bed where it has one. It is None
+    supports to come out; or walled in, with the ``width`` of its opening towards the bed where it has one, or ``sealed`` in a room with no opening at all. It is None
     when it cannot be checked, and then ``why`` says what stopped it. Without a placement file nothing was asked, and
     ``why`` is None.
 
@@ -1750,6 +1754,8 @@ def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
             if 2 * sum(supports.free_below(c, mesh, axes) for c in some) > len(some):
                 wide = sorted(down.width(c) for c in some)[len(some) // 2]
                 where = "below" if wide >= supports.WIDE else "narrow"
+            elif 2 * sum(mesh.sealed(c, axes[2]) for c in some) > len(some):
+                where = "sealed"
         judged.setdefault((s.object, where), []).append((s, votes, wide))
     out = []
     for (label, where), found in judged.items():
@@ -1759,8 +1765,8 @@ def _judged_bands(parsed, contact_distance, placement, stl_root, meshes):
             own = [(v, w) for s, v, w in found if v and cells.issuperset(s.cells or [])]
             votes, widths = [v for v, _ in own], sorted(w for _, w in own if w)
             total = {k: sum(v.get(k, 0) for v in votes) for k in sorted({k for v in votes for k in v})}
-            out.append((b, (supports.in_object_frame(b, placement), None, "cavity" if where == "narrow" else where,
-                            total or None, why, widths[len(widths) // 2] if widths else None)))
+            out.append((b, (supports.in_object_frame(b, placement), None, "cavity" if where in ("narrow", "sealed") else where,
+                            total or None, why, widths[len(widths) // 2] if widths else None, where == "sealed")))
     return out
 
 

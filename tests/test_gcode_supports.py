@@ -578,7 +578,7 @@ def test_a_wide_cup_on_its_rim_is_open_below_and_the_room_beside_it_stays_an_err
     r = _supports(f, "--placement", p)
     assert r.returncode == 1 and r.stdout.count("ERROR") == 1, r.stdout + r.stderr
     assert "open towards the bed, 40 mm wide: supports here come out from below" in r.stdout
-    assert "ERROR: walled in on every side (a bore or pocket)" in r.stdout
+    assert "ERROR: a closed room with no opening at all: supports here can never come out" in r.stdout
     bands = json.loads(_supports(f, "--placement", p, "--json").stdout)
     assert sorted((b["region"], b["open_below_mm"]) for b in bands) == [("below", 40.0), ("cavity", None)]
     f, p = _plate(tmp_path, CUP_AND_ROOM, [(-25, 7.5, 0)])
@@ -589,6 +589,34 @@ def test_a_counterbore_is_an_error_that_says_how_wide_it_is(tmp_path):
     f, p = _plate(tmp_path, "Pos(0,0,10)*Box(30,30,20) - Cylinder(3,60) - Pos(0,0,2.5)*Cylinder(7,5)", [(3.5, 6.2, 0)], z=4.65)
     r = _supports(f, "--placement", p)
     assert r.returncode == 1 and "ERROR: walled in on every side (open only towards the bed, 14 mm wide)" in r.stdout, r.stdout
+
+
+ROOM = "Pos(0,0,10)*Box(30,30,20) - Pos(0,0,10)*Box(16,16,12)"
+
+
+@pytest.mark.parametrize("program, sealed", [
+    (ROOM, True),
+    (ROOM + " - Pos(12,0,8)*Box(20,1,1)", False),                               # a slot through its wall
+    (ROOM + " + Pos(4,4,8)*Box(3,3,3)", True),                                  # with a loose block inside
+    ("Pos(0,0,10)*Box(30,30,20) - Pos(0,0,13)*Box(16,16,6) - Pos(20,0,11)*Box(30,16,2)", None),    # open to a side
+    ("Pos(0,0,10)*Box(30,30,20) - Pos(0,0,8)*Box(16,16,16)", False)])           # a pocket open to the bed
+@pytest.mark.parametrize("inside_out", [False, True])
+def test_a_room_with_no_opening_is_told_from_one_that_has_any(tmp_path, program, sealed, inside_out):
+    """Hard to remove and never to be removed are two things. An STL whose triangles all face the wrong way has the same rooms."""
+    import json
+    pv = pytest.importorskip("pyvista")
+    f, p = _plate(tmp_path, program, [(-6, 6, y) for y in (0, 2.4)], z=15.8 - 0.35)
+    if inside_out:
+        stl = tmp_path / "ledge.stl"
+        mesh = pv.read(stl)
+        mesh.faces = mesh.faces.reshape(-1, 4)[:, [0, 1, 3, 2]].ravel()
+        mesh.save(stl)
+        _sidecar(tmp_path, stl, at=0.0)                                          # it holds the STL's checksum
+    r = _supports(f, "--placement", p)
+    band, = json.loads(_supports(f, "--placement", p, "--json").stdout)
+    assert ("can never come out" in r.stdout) is bool(sealed) is band["sealed"], r.stdout + r.stderr
+    if sealed is not None:
+        assert band["region"] == "cavity" and r.returncode == 1, r.stdout
 
 
 @pytest.mark.parametrize("json_too", [False, True])
