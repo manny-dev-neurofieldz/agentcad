@@ -1502,10 +1502,16 @@ def cmd_gcode_check(args):
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
+#: What a contact's colour in the picture of ``gcode supports --png`` says, by the judged region.
+CONTACT_COLOURS = {"outside": ("seagreen", "open to a side"), "below": ("orange", "wide, open only to the bed"),
+                   "cavity": ("red", "walled in, hard to remove"), None: ("darkgray", "not checked")}
+
+
 def _supports_png(out, bands, placement, meshes, stl_root, regions):
     """Parts (translucent, placed on the bed) with contact cells: green on an outer surface, orange in a wide cavity
     that opens towards the bed, red in any other cavity, grey where no region was checked (no placement, no STL, an STL
     that could not be read, a part that isn't where it was placed, no pyvista for the rays).
+    Drawn from two opposite corners, since a band may lie behind another, with the colours it uses named in a legend.
     ``regions`` is the judgment the text and the JSON print (``_judged_bands``, by the band's id): the picture colours
     from it and judges nothing again, so the three outputs cannot disagree."""
     import numpy as np
@@ -1513,8 +1519,14 @@ def _supports_png(out, bands, placement, meshes, stl_root, regions):
 
     from maceff_agentcad.gcode import supports
 
-    pl = pv.Plotter(off_screen=True, window_size=(1000, 800))
-    placed = set()
+    pl = pv.Plotter(off_screen=True, window_size=(1600, 800), shape=(1, 2), border=False)
+    placed, used = set(), {}
+
+    def add(kind, *args, **kwargs):
+        for side in (0, 1):
+            pl.subplot(0, side)
+            getattr(pl, kind)(*args, **kwargs)
+
     for b in bands:
         p = supports.entry(placement, b.object)
         cells = np.array(b.cells or [], float)
@@ -1526,12 +1538,18 @@ def _supports_png(out, bands, placement, meshes, stl_root, regions):
             if key not in meshes:                   # judged bands left their STLs here: read each once
                 meshes[key] = pv.read(key)
             if b.object not in placed and not isinstance(meshes[key], str):    # a string: it could not be read
-                pl.add_mesh(meshes[key].transform(p["transform"], inplace=False), color="lightsteelblue", opacity=0.35)
+                add("add_mesh", meshes[key].transform(p["transform"], inplace=False), color="lightsteelblue", opacity=0.35)
                 placed.add(b.object)
-        colour = {"cavity": "red", "below": "orange", "outside": "seagreen"}.get(regions[id(b)][2], "darkgray")
-        pl.add_points(cells, color=colour, point_size=6, render_points_as_spheres=True)
-    pl.add_axes()
-    pl.camera_position = "iso"
+        colour, says = CONTACT_COLOURS.get(regions[id(b)][2], CONTACT_COLOURS[None])
+        used[says] = colour
+        add("add_points", cells, color=colour, point_size=6, render_points_as_spheres=True)
+    for side, corner in enumerate(((1, 1, 1), (-1, -1, 1))):
+        pl.subplot(0, side)
+        pl.add_axes()
+        pl.view_vector(corner, viewup=(0, 0, 1))
+    pl.subplot(0, 0)
+    for n, (says, colour) in enumerate(used.items()):
+        pl.add_text("supports here: " + says, position=(10, 770 - 24 * n), font_size=10, color=colour)
     out.parent.mkdir(parents=True, exist_ok=True)
     pl.screenshot(str(out))
 
@@ -2344,7 +2362,7 @@ def _register_gcode(sub, groups):
     pg.add_argument("--min-area", type=float, default=1.0, help="Hide bands smaller than this (mm2, default 1)")
     pg.add_argument("--placement", default=None, help="Placement sidecar (maceff_agentcad.placement/1 or /2): bands in each STL's frame")
     pg.add_argument("--stl-root", default=None, help="Folder the sidecar's STL paths are relative to (default: the sidecar's)")
-    pg.add_argument("--png", default=None, help="Render the parts with contact cells (green outside, red in a cavity, grey not checked)")
+    pg.add_argument("--png", default=None, help="Render the parts from two corners, with contact cells (green open to a side, orange open only to the bed, red walled in, grey not checked)")
     pg.add_argument("--json", action="store_true", help="Bands as JSON")
     _requires(pg, "--stl-root", "--placement")
     pg.set_defaults(func=cmd_gcode_supports)
