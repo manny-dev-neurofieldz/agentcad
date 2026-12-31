@@ -8,6 +8,12 @@ part = "clip"
 stl = "clip.stl"
 quantity = 4
 
+[[item.measured]]
+what = "tab width"
+kind = "outside"
+designed_mm = 6.0
+measured_mm = 6.05
+
 [outcome]
 result = "Printed; not tried in the bracket yet."
 date_printed = 2026-02-01
