@@ -239,7 +239,7 @@ def test_a_tags_page_shows_the_findings_frozen_with_it(tmp_path):
     s.config.qc = {"pose": {"up": [1, 0, 0]}}                        # what is asked of the part later is nothing to a tag
     s.finalize()
     assert rules(before) == ([], True)
-    assert rules(after)[0] == ["build_volume"]
+    assert rules(after)[0] == ["build_volume", "tips_over"]
     record = json.loads((before / "TAG.json").read_text())           # a tag from before: nothing is claimed of it
     del record["findings"]
     (before / "TAG.json").write_text(json.dumps(record))

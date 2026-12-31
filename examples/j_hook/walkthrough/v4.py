@@ -25,9 +25,10 @@ def build(wire_d=5.0, drop=25.0, reach=30.0, lip=12.0, bend_r=6.0, peg_d=6.2, pe
     peg = Pos(0, 0, peg_len / 2 - 0.5) * Cylinder(peg_d / 2, peg_len + 1)
     peg = chamfer(peg.edges().group_by(Axis.Z)[-1], min(1.0, peg_d / 4))
     # Printed as modelled, peg up. Two overhangs remain, both named: the round underside of the bend, and the
-    # underside of the peg's collar where it meets the wire. Laying the hook on its side was tried and is worse.
+    # underside of the peg's collar where it meets the wire. So is the narrow strip that it stands on. Laying the hook on its side was tried and is worse.
     suppress("max_overhang", box=(-wire_d, -wire_d, -drop - wire_d, reach + wire_d, wire_d, -drop + bend_r),
              why="the round underside of the bend; printed with supports under the bend")
     suppress("max_overhang", box=(-peg_d / 2, -peg_d / 2, -1.5, peg_d / 2, peg_d / 2, 0),
              why="the peg's collar over the wire; a 0.6 mm ledge round the wire")
+    suppress("tips_over", why="stands on the round of the bend; the supports under the bend hold it upright")
     return hook + peg

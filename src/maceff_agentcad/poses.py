@@ -90,7 +90,8 @@ def compare(mesh, poses: Sequence[Mapping[str, Any]], printer, limits: Mapping[s
             layer: float = 0.2, tol: float = 0.05) -> List[Dict[str, Any]]:
     """For each pose of ``mesh`` (as the program built it): its height and whether it fits ``printer``, the area
     the first layer covers, the area that overhangs past the limit and is no bridge, the longest bridge, and how many pieces
-    start in the air. For each of ``features`` (``qc.Annotated.features``) the areas in its box, the overhang by its own limit if it has one."""
+    start in the air, and by how many degrees the least steady body on the bed can lean before it tips (``qc.measure_standing``,
+    without a brim; None where nothing has a foot). For each of ``features`` (``qc.Annotated.features``) the areas in its box, the overhang by its own limit if it has one."""
     import numpy as np
     limit = float(limits["max_overhang_deg"][0])
     shares = [(f, share_in_box(mesh.tri, f["box"], tol), float(f.get("limits", {}).get("max_overhang_deg", limit)))
@@ -107,6 +108,7 @@ def compare(mesh, poses: Sequence[Mapping[str, Any]], printer, limits: Mapping[s
         bridged = qc.measure_bridges(part, layer)
         hangs = ~bottom & ~bridged["mask"]
         over = hangs & (angle > limit + qc.ANGLE_TOL)
+        standing = qc.measure_standing(part, layer)
         rows.append({
             "pose": dict(pose), "name": name_of(pose), "height_mm": float(part.hi[2] - part.lo[2]),
             "fits": qc.check_build_volume(mesh.tri.reshape(-1, 3), printer, dict(pose)).severity != "error",
@@ -114,6 +116,7 @@ def compare(mesh, poses: Sequence[Mapping[str, Any]], printer, limits: Mapping[s
             "worst_deg": float(angle[over].max()) if over.any() else None,
             "longest_bridge_mm": bridged["bridges"][0]["span_mm"] if bridged["bridges"] else None,
             "air_starts": len(qc.measure_air_starts(part, layer)),
+            "tips_at_deg": standing[0]["leans_deg"] if standing else None,
             "features": [{"name": f["name"], "bed_mm2": float((on_bed * share).sum()),
                           "overhang_mm2": float((area * share)[hangs & (angle > own + qc.ANGLE_TOL)].sum())}
                          for f, share, own in shares],
