@@ -384,3 +384,74 @@ def test_many_bubbles_are_five_findings_and_a_count():
     rooms = [{"at": [k, 0, 0], "size_mm": [2, 2, 2], "volume_mm3": 8.0 - k / 2} for k in range(16)]
     found = [f for f, *_ in qc.check_rooms(rooms, qc.QCSettings(), qc.Annotated.from_records(None), 0.05)]
     assert len(found) == 5 and found[-1].message.endswith("; and 10 smaller one(s)") and "smaller" not in found[0].message
+
+
+# --- a part that tips over ------------------------------------------------------------------------------
+
+def _standing(tmp_path, shape, printer="mk4", cfg=None, **table):
+    rep = qc.run(cfg, _mesh(tmp_path, shape), qc.QCSettings.from_table(table), printer_override=printer)
+    return [f for f in rep["findings"] if f["rule"] == "tips_over"], rep
+
+
+def _project(tmp_path, text):
+    from maceff_agentcad.config import ProjectConfig
+    (tmp_path / "maceff-agentcad.toml").write_text(text)
+    return ProjectConfig.load(tmp_path / "maceff-agentcad.toml")
+
+
+def test_a_tall_part_on_a_small_foot_tips_over(tmp_path):
+    [found], rep = _standing(tmp_path, block(10, 10, 100))
+    assert found["severity"] == "warning" and found["found"] == "5.7 deg"
+    assert "100.0 mm tall and stands on 10.0 x 10.0 mm: a lean of 5.7 degrees tips it over" in found["message"]
+    [body] = rep["sampled"]["standing"]
+    assert body["leans_deg"] == pytest.approx(math.degrees(math.atan2(5, 50))) and body["verdict"] == "tips over"
+    assert body["centre_of_mass"] == pytest.approx([0, 0, 50], abs=1e-6)
+    assert _standing(tmp_path, block(10, 10, 60))[0] == []                             # 9.5 degrees
+    assert _standing(tmp_path, block(10, 10, 100), pose={"up": [1, 0, 0]})[0] == []   # laid down
+    assert _standing(tmp_path, block(10, 10, 100), severity={"tips_over": "error"})[0][0]["severity"] == "error"
+    assert _standing(tmp_path, block(10, 10, 100), severity={"tips_over": "off"})[0] == []
+
+
+def test_a_weight_past_its_foot_hangs_on_the_grip_alone(tmp_path):
+    b = _b3d()
+    flag = block(6, 6, 30) + b.Pos(17, 0, 27) * b.Box(40, 6, 6)
+    [found], _ = _standing(tmp_path, flag)
+    assert "outside that, so only its grip on the bed holds it up" in found["message"] and found["found"].startswith("-")
+
+
+def test_legs_count_as_the_table_between_them_and_bodies_one_by_one(tmp_path):
+    b = _b3d()
+    table = b.Pos(0, 0, 61) * b.Box(60, 60, 4)
+    for x, y in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+        table += b.Pos(26 * x, 26 * y, 30) * b.Box(4, 4, 60)
+    assert _standing(tmp_path, table)[0] == []
+    pins = b.Compound([b.Pos(x, 0, 30) * b.Cylinder(3, 60) for x in (0, 40)] + [b.Pos(80, 0, 5) * b.Box(20, 20, 10)])
+    found, rep = _standing(tmp_path, pins)
+    assert len(found) == 2 and [s["verdict"] for s in rep["sampled"]["standing"]] == ["tips over"] * 2 + ["stands"]
+    ring = b.Pos(0, 0, 30) * (b.Cylinder(8, 60) - b.Cylinder(6, 60)) + b.Pos(0, 0, 30) * b.Cylinder(3, 60)
+    assert _standing(tmp_path, ring)[0] == []                                          # a pin in a tube: taken as one
+
+
+def test_a_hollow_moves_the_centre_of_mass(tmp_path):
+    b = _b3d()
+    bottle = block(20, 20, 60) - b.Pos(0, 0, 15) * b.Box(16, 16, 26)
+    [body] = _standing(tmp_path, bottle)[1]["sampled"]["standing"]
+    solid, room = 20 * 20 * 60, 16 * 16 * 26
+    assert body["centre_of_mass"][2] == pytest.approx((solid * 30 - room * 15) / (solid - room), abs=1e-4)
+
+
+@pytest.mark.parametrize("table, said", [
+    ("[slice]\nbrim_width = 5\n", False), ("[slice.prusaslicer]\nbrim_width = 5\n", False),
+    ("[slice]\nbrim_width = { value = 5, why = \"tall\" }\n", False), ("[slice]\nraft_layers = 2\n", False),
+    ("[print]\nsupports = true\n", False),
+    ("[slice]\nbrim_width = 1\n", True), ("[slice]\nbrim_width = 5\nbrim_type = \"no_brim\"\n", True), ("", True)])
+def test_a_planned_brim_raft_or_supports_hold_it(tmp_path, table, said):
+    found, _ = _standing(tmp_path, block(10, 10, 100), cfg=_project(tmp_path, table))
+    assert bool(found) == said and ("a 1 mm brim" in str(found)) == ("= 1\n" in table)
+
+
+def test_a_resin_print_hangs_and_does_not_tip(tmp_path):
+    found, rep = _standing(tmp_path, block(10, 10, 100), printer="form3")
+    assert found == [] and "tips_over" not in rep["not_measured"]
+    found, rep = _standing(tmp_path, block(10, 10, 100), printer="form3", severity={"tips_over": "error"})
+    assert found == [] and "filament prints only" in rep["not_measured"]["tips_over"]

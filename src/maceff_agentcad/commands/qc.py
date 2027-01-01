@@ -177,13 +177,14 @@ def cmd_poses(args):
         print(json.dumps({"iteration": it.number, "printer": printer.name, "max_overhang_deg": limit, "poses": rows}, indent=2))
         return 0
     print(f"{session.name} v{it.number} on {printer.label}: overhang is the area past {limit:g} deg from vertical "
-          f"({source}), bridges left out; the first pose is the part's own")
-    head = ("pose", "height mm", "on the bed mm2", "overhang mm2", "worst deg", "longest bridge mm", "starts in the air")
+          f"({source}), bridges left out; the first pose is the part's own; it tips when leaned that far, a brim not counted (negative: "
+          "it is out of balance as it stands)")
+    head = ("pose", "height mm", "on the bed mm2", "overhang mm2", "worst deg", "longest bridge mm", "starts in the air", "tips at deg")
     lines = [head] + [(row["name"], f"{row['height_mm']:.1f}" + ("" if row["fits"] else " (too large)"),
                        f"{row['bed_mm2']:.0f}", f"{row['overhang_mm2']:.0f}",
                        "-" if row["worst_deg"] is None else f"{row['worst_deg']:.0f}",
                        "-" if row["longest_bridge_mm"] is None else f"{row['longest_bridge_mm']:.1f}",
-                       str(row["air_starts"])) for row in rows]
+                       str(row["air_starts"]), "-" if row["tips_at_deg"] is None else f"{row['tips_at_deg']:.0f}") for row in rows]
     widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
     for line, row in zip(lines, [None] + rows):
         print("  " + "  ".join(cell.ljust(w) if i == 0 else cell.rjust(w) for i, (cell, w) in enumerate(zip(line, widths))))
@@ -228,7 +229,7 @@ def register(subparsers, groups):
     _requires(pq, "--max-runs", "--fixes")      # None until given, so the default never counts as given
     pq.set_defaults(func=cmd_qc)
 
-    po = subparsers.add_parser("poses", help="Compare print poses: overhang, bridges, bed area and height, per declared feature")
+    po = subparsers.add_parser("poses", help="Compare print poses: overhang, bridges, bed area, height and how steady the part stands, per declared feature")
     po.add_argument("project", help="Project name (folder under designs_dir) or path")
     po.add_argument("--up", action="append", metavar="DIR",
                     help="Compare the part's own pose with this one: the part's direction that points up, an axis (z, -z) or "
