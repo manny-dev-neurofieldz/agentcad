@@ -31,7 +31,7 @@ class _Hole:
         self.near, self.across, self.word = bool(says), (drawn if rod is None else rod) + change, says[0] if says else ""
         self.says = says[1] if says else ""
         takes = [w for w in says if w.startswith("takes an insert")]
-        wider = [w for w in says if " wider than an insert " in w and " pocket " not in w]
+        wider = [w for w in says if hw._off_an_insert(w) and " pocket " not in w]
         # a hole a little wide for an insert is most often the plain hole of a larger screw, unless it ends in the part
         insert = takes or (wider if False in hole["open"] else [])
         round_ones = [p for p in hole["steps"] if p["kind"] == "cylinder"]

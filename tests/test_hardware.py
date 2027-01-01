@@ -195,6 +195,19 @@ def test_a_hole_drawn_wider_for_an_insert_names_the_insert(b):
     assert over[1:] == ["its 4.20 pocket is 0.20 wider than an insert 4.6 wide wants (4)"]
 
 
+@pytest.mark.parametrize("change, wide, told", [(-0.15, 4.0, "0.15 narrower as printed than an insert 4.6 wide wants (4)"), (-0.3, 4.0, "0.30 narrower as printed"),
+                                                (-0.15, 4.4, "0.15 narrower as printed than an insert 5 wide wants (4.4)"), (0.0, 3.85, None), (-0.05, 4.0, "takes an insert"),
+                                                (-0.15, 3.4, None), (-0.15, 3.7, None)])
+def test_an_insert_s_hole_that_prints_small_is_told_as_one(b, change, wide, told):
+    """4.0 printed 3.85 was told as an M3's plain hole with 0.85 of play."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(60, 60, 10) - _bore(b, wide, 3, 10)
+    says = hardware.in_part("M3", read_holes(shape), {**SMALL, "hole_mm": change})["holes"][0]["says"]
+    assert any(told in w for w in says[1:]) if told else not any("insert" in w for w in says[1:])
+    suits = [f for h in hardware.every_size(read_holes(shape), {**SMALL, "hole_mm": change})["holes"] for f in h["fits"] if f["size"] == "M3"]
+    assert bool(suits) is (wide < 3.8 or told is not None and wide < 4.4)            # an M4 passes the last, which then isn't told as an insert's
+
+
 def test_a_pocket_over_a_thread_hole_says_its_heads_too(b):
     found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 3.5) * b.Cylinder(3, 3))["holes"][0]
     assert found["verdict"] == "thread"
