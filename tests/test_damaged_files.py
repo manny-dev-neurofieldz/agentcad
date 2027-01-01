@@ -88,7 +88,7 @@ def test_a_step_file_with_a_stretch_missing_is_refused_wherever_it_is(tmp_path):
     b3d.export_step(b3d.Compound([b3d.Pos(10 * i) * b3d.Box(1, 2, 3 + i) for i in range(4)]), str(whole))
     lines = whole.read_bytes().splitlines(True)
     data = next(i for i, line in enumerate(lines) if line.startswith(b"DATA")) + 1
-    whole.put_bytes(b"".join([*lines[:data], b"/* it's #999999 */\n", *lines[data:]]))
+    whole.write_bytes(b"".join([*lines[:data], b"/* it's #999999 */\n", *lines[data:]]))
     assert len(load_shape(whole).solids()) == 4
     for at in range(data + 5, len(lines) - 30, (len(lines) - data) // 16):
         bad.write_bytes(b"".join(lines[:at] + lines[at + 20:]))
