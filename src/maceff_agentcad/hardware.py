@@ -31,6 +31,9 @@ TABLE: Dict[str, Dict[str, Any]] = {
                countersunk=(17.92, 4.96), nut=(13.0, 6.8), washer=(16.0, 1.8), insert=((10.2, 9.7, 4.5, (12.7,)),)),
 }
 
+#: What of ``records.printed_change`` a record of these sizes keeps.
+_PRINTED = ("printer", "material", "xy_size_compensation", "left_out", "hole_mm", "disagree")
+
 #: What a nut's pocket has over the nut, across the flats: the nut drops in and doesn't turn.
 NUT_PLAY_MM = 0.2
 #: How far from its size (mm) a hole still counts as that size.
@@ -99,11 +102,13 @@ def sizes(name: str, printed: Optional[Mapping[str, Any]] = None) -> Dict[str, A
         if printed is not None:
             row["draw_mm"] = round(row["mm"] - printed["hole_mm"], 2)
     return {"schema": "maceff_agentcad.hardware/1", "size": size, "pitch_mm": t["pitch"], "rows": rows,
-            **({"printed": {k: printed[k] for k in ("printer", "material", "hole_mm", "disagree")}} if printed is not None else {})}
+            **({"printed": {k: printed.get(k) for k in _PRINTED}} if printed is not None else {})}
 
 
 def told(found: Mapping[str, Any]) -> List[str]:
     """``sizes`` as lines of text."""
+    from maceff_agentcad.records import told_left_out
+
     printed = found.get("printed")
     lines = [f"{found['size']} (pitch {found['pitch_mm']:g}), mm across:"]
     for row in found["rows"]:
@@ -112,6 +117,7 @@ def told(found: Mapping[str, Any]) -> List[str]:
         lines.append(f"  {row['what']:<29} {row['mm']:>5.2f}{deep}{draw}   ({row['source']})")
     if printed:
         lines.append(f"drawn for {_whose(printed)}")
+        lines += told_left_out(printed)
         if "hole" in printed["disagree"]:
             lines.append("  the holes measured disagree: go by the sizes near this one (maceff_agentcad records measured)")
     else:
@@ -223,17 +229,20 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
                      "verdict": verdict, "says": says})
     return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),
-            **({"printed": {k: printed[k] for k in ("printer", "material", "hole_mm", "disagree")}} if printed is not None else {})}
+            **({"printed": {k: printed.get(k) for k in _PRINTED}} if printed is not None else {})}
 
 
 def _whose(printed: Mapping[str, Any]) -> str:
+    from maceff_agentcad.records import whose
+
     off = round(printed["hole_mm"], 2)
-    who = f"{printed['printer'] or 'no printer named'}, {printed['material'] or 'no material named'}"
-    return f"{who}: its holes come out {abs(off):.2f} mm {'large' if off > 0 else 'small'} on average"
+    return f"{whose(printed)}: its holes come out {abs(off):.2f} mm {'large' if off > 0 else 'small'} on average"
 
 
 def told_in_part(found: Mapping[str, Any]) -> List[str]:
     """``in_part`` as lines of text."""
+    from maceff_agentcad.records import told_left_out
+
     printed = found.get("printed")
     lines = [f"{found['size']} in the holes near its size, {'as printed' if printed else 'as drawn'}:"] if found["holes"] else \
             [f"no hole of this part is near {found['size']}"]
@@ -248,6 +257,7 @@ def told_in_part(found: Mapping[str, Any]) -> List[str]:
         lines.append(f"not near {found['size']}: {len(found['others'])} other hole(s), {said} across")
     if printed:
         lines.append(f"judged for {_whose(printed)}")
+        lines += told_left_out(printed)
         if "hole" in printed["disagree"]:
             lines.append("  the holes measured disagree: go by the sizes near this one (maceff_agentcad records measured)")
     elif found["holes"]:

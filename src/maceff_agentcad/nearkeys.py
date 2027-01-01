@@ -34,7 +34,7 @@ KNOWN: Dict[str, Any] = {
     "mates": {ANY: {**_keys("window", "nominal_mm", "tol_mm", "parts", "counterpart", "dimensions", "insertion"),
                     "axis": _DATUM, "rim_plane": _DATUM, "key_line": _DATUM}},
     # a job record
-    "job": _keys("date"),
+    "job": _keys("date", "xy_size_compensation"),
     "item": {**_keys("part", "stl", "quantity", "verdict"), "pose": _POSE,
              "measured": _keys("what", "kind", "designed_mm", "measured_mm")},
     "stage": _keys("base_config"),

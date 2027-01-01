@@ -6,6 +6,7 @@ date = ""                     # the day you staged it, as 2026-01-31
 printer = ""                  # the same word in every record of this printer
 material = ""                 # PLA, PETG, ...
 settings = ""                 # nozzle, layer height, slicer profile: another setting gives another miss
+xy_size_compensation = ""     # PrusaSlicer's XY size compensation it was sliced with, as 0.0 or -0.05
 
 [outcome]
 date_printed = ""
