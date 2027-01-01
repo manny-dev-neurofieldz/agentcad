@@ -441,6 +441,95 @@ def test_a_slot_is_judged_as_printed(b):
     assert all("5.55 wide" in s[1] and "takes the nut with 0.05 of play" in s[1] for s in says)
 
 
+@pytest.mark.parametrize("name, mm", [("M3", None), ("M3x12", 12), ("m3X0.5", None), ("M3x0.5x12", 12), ("M8x1.25", None), ("3 x 12", 12), ("M2x2", 2)])
+def test_the_length_in_a_name_is_not_its_pitch(name, mm):
+    assert hardware.length(name) == mm
+
+
+@pytest.mark.parametrize("name", ["M3xlong", "M3x1x2x3", "M3x-4", "M3x0", "M3xnan", "M3x"])
+def test_a_length_that_cannot_be_read_is_refused(name):
+    with pytest.raises(ValueError, match="M3x12"):
+        hardware.length(name)
+
+
+def _long(b, name, *tools, over=0.0, turn=(0, 0, 0)):
+    """What is said of a screw's length, hole by hole, in a block from 0 to 10 with these cut out."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(20, 20, 10)
+    for tool in tools:
+        shape = shape - tool
+    found = hardware.in_part(name, read_holes(b.Rot(*turn) * shape), over=over)
+    return [[w for w in h["says"] if " long, with " in w] for h in found["holes"]]
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (180, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("top", [10, 6.7])                 # a hole open from end to end, and one behind two printed bridges
+@pytest.mark.parametrize("name, words", [
+    ("M3x8", "8 long, with its head in the 6.20 pocket, it goes through the nut, 1.00 past it"),
+    ("M3x7", "7 long, with its head in the 6.20 pocket, it goes through the nut, 0.00 past it"),
+    ("M3x6", "6 long, with its head in the 6.20 pocket, it ends 1.00 short of the nut's far side"),
+    ("M3x4", "4 long, with its head in the 6.20 pocket, it doesn't reach the nut: 3.00 short of its far side")])
+def test_a_screw_is_followed_from_its_pocket_to_its_nut(b, turn, top, name, words):
+    low = 0 if top == 10 else 2.6
+    assert _long(b, name, _bore(b, 3.4, low, top), _bore(b, 6.2, 7, 10), _hex(b, 5.7, 0, 2.4), turn=turn) == [[words]]
+
+
+def test_a_screw_on_another_part_is_shorter_by_it(b):
+    nut = (_bore(b, 3.4, 0, 10), _hex(b, 5.7, 0, 2.4))
+    assert _long(b, "M3x12", *nut, over=3) == [["12 long, with its head on 3 of another part, it ends 1.00 short of the nut's far side"]]
+    assert _long(b, "M3x12", *nut) == [["12 long, with its head on the face, it goes through the nut, 2.00 past it"]]
+    # the other part covers the pocket: the head isn't in it
+    assert _long(b, "M3x12", _bore(b, 3.4, 0, 10), _bore(b, 6.2, 7, 10), over=3) == [
+        ["12 long, with its head on 3 of another part, it ends 1.00 inside the hole"]]
+
+
+@pytest.mark.parametrize("name, words", [("M3x6", "has 6.00 of its thread in the hole"), ("M3x12", "is 4.00 too long: it meets material before its head sits")])
+@pytest.mark.parametrize("point", [False, True])
+def test_a_screw_in_its_own_thread_stops_at_the_bottom(b, name, words, point):
+    """A blind hole 8 deep, flat or with a drill's point, which has no room for the screw's end."""
+    tools = [_bore(b, 2.5, 2, 10)] + [b.Pos(0, 0, 1.625) * b.Rot(180, 0, 0) * b.Cone(1.25, 0, 0.75)] * point
+    assert _long(b, name, *tools) == [[f"{name[3:]} long, with its head on the face, it {words}"]]
+
+
+def test_a_screw_below_a_wider_mouth_has_less_thread_in_the_hole(b):
+    tools = (_bore(b, 2.5, 0, 10), _bore(b, 3.4, 8, 10))
+    assert "6 long, with its head on the face, it has 4.00 of its thread in the hole" in _long(b, "M3x6", *tools)[0]
+    assert any("doesn't reach the hole for its thread: 0.50 short" in w for w in _long(b, "M3x1.5x2", _bore(b, 2.5, 0, 10), _bore(b, 3.4, 7.5, 10))[0])
+
+
+def test_a_screw_through_a_nuts_slot_meets_what_lies_beyond(b):
+    slot = _side_slot(b, 5.7, 2.7, None)
+    open_ended = _long(b, "M3x12", _bore(b, 3.4, 0, 10), slot)
+    assert open_ended[0] == ["12 long, with its head on the face, it goes through the nut, 6.30 past it"]
+    blind = _long(b, "M3x12", _bore(b, 3.4, 2, 10), slot)
+    assert sorted(blind) == [[], ["12 long, with its head on the face, it is 4.00 too long: it meets material before its head sits"]]
+
+
+def test_a_countersunk_screws_length_begins_at_its_top(b):
+    tools = (_bore(b, 3.4, 0, 10), b.Pos(0, 0, 9.17) * b.Cone(1.7, 3.36, 1.66))
+    assert _long(b, "M3x12", *tools) == [["12 long, with a countersunk head, it stands 2.00 out at the far side"]]
+    assert _long(b, "M3x8", *tools) == [["8 long, with a countersunk head, it ends 2.00 inside the hole"]]
+
+
+def test_a_screw_that_binds_is_not_followed(b):
+    assert _long(b, "M3x12", _bore(b, 3.05, 0, 10)) == [[]]
+
+
+def test_over_needs_a_length_and_a_part(capsys, tmp_path, b):
+    step = tmp_path / "block.step"
+    b.export_step(b.Box(20, 20, 10) - b.Cylinder(1.7, 10), str(step))
+    code, out, err = _run(capsys, "M3x12", "--part", step, "--over", "3", "--json")
+    found = json.loads(out)
+    assert code == 0 and (found["size"], found["length_mm"], found["over_mm"]) == ("M3", 12, 3)
+    assert found["holes"][0]["says"][-1] == "12 long, with its head on 3 of another part, it ends 1.00 inside the hole"
+    for given, words in ((("M3", "--part", step, "--over", "3"), "M3x12"), (("M3x12", "--part", step, "--over", "-1"), "--over"),
+                         (("M3xlong",), "M3x12")):
+        code, out, err = _run(capsys, *given)
+        assert code == 2 and words in err, given
+    code, out, err = _run(capsys, "M3x12")
+    assert code == 0 and out.startswith("M3x12: the length changes none of these sizes")
+
+
 def test_a_thread_holes_own_mouth_is_no_pocket(b):
     found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 4) * b.Cylinder(1.7, 2))["holes"][0]
     assert found["says"] == ["its thread can be cut here (2.5 wanted)"]

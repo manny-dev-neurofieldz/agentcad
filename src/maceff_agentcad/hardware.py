@@ -47,6 +47,8 @@ NEAR_MM = 0.05
 INSERT_LESS_MM = 0.1
 #: How much wider than an insert asks for a hole may be and still be told beside it: about what a print takes away again.
 INSERT_MORE_MM = 0.3
+#: A single number behind the size below this (mm) is the thread's pitch, from this on the screw's length.
+PITCH_BELOW_MM = 2.0
 #: What is said once of a hole whose pocket lies behind a thin layer (``holes.BRIDGE_MM``).
 BRIDGED = "material that thin can be a layer printed as a bridge, to be drilled through after the print"
 #: How far past a screw's narrowest and widest hole (mm) a hole is still judged for it.
@@ -67,6 +69,19 @@ def find(name: str) -> str:
     if said not in TABLE:
         raise ValueError(f"no hardware size {name!r}; there are: {', '.join(TABLE)}")
     return said
+
+
+def length(name: str) -> Optional[float]:
+    """The screw's length in a size as it is written: 12 for ``M3x12`` and ``M3x0.5x12``, None for ``M3`` and for
+    ``M3x0.5``, whose number is the pitch. A ``ValueError`` where it can't be read."""
+    said = [s.strip() for s in str(name).strip().upper().replace(",", ".").split("X")[1:]]
+    try:
+        numbers = [float(s) for s in said]
+    except ValueError:
+        numbers = [math.nan]
+    if not all(0 < n < math.inf for n in numbers) or len(numbers) > 2:
+        raise ValueError(f"{name!r}: write a screw as M3, M3x12 or M3x0.5x12 (thread, pitch, length in mm)")
+    return numbers[-1] if len(numbers) == 2 or numbers and numbers[0] >= PITCH_BELOW_MM else None
 
 
 def sizes(name: str, printed: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -169,19 +184,26 @@ def _below(mm: float) -> str:
     return "flush" if abs(mm) < NEAR_MM else f"{mm:.2f} below the face" if mm > 0 else f"standing {-mm:.2f} out"
 
 
-def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> List[str]:
-    """What the wider steps of a hole take: a head in a round pocket, a countersunk one in a cone that opens outward."""
-    out, play = [], max(across - t["d"], 0.0)         # a screw in its own thread stays in the middle
+def _joined(hole: Mapping[str, Any], narrow: Mapping[str, Any]) -> Tuple[Mapping[str, Any], Dict[int, float]]:
+    """The hole as it is once the thin layers before its pockets are drilled through, and by ``id`` which steps lay behind how much."""
     skins: Dict[int, float] = {}
     for b in hole.get("behind") or []:
         over = b["hole"]
         if narrow is not hole["steps"][-1 if b["above"] else 0]:
             continue
-        # the hole as it is once the thin layer is drilled through
         skins.update({id(p): b["skin"] for p in over["steps"]})
         hole = {**hole, "steps": sorted([*hole["steps"], *over["steps"]], key=lambda p: p["low"]), "low": min(hole["low"], over["low"]),
                 "high": max(hole["high"], over["high"]),
                 "open": [hole["open"][0], over["open"][1]] if b["above"] else [over["open"][0], hole["open"][1]]}
+    return hole, skins
+
+
+def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """What the wider steps of a hole take: a head in a round pocket, a countersunk one in a cone that opens outward.
+    And where those heads sit: from which end (``above``), and how deep below its face a screw's length begins."""
+    out, play = [], max(across - t["d"], 0.0)         # a screw in its own thread stays in the middle
+    hole, skins = _joined(hole, narrow)
+    seats: List[Dict[str, Any]] = []
     for p in hole["steps"]:
         if p is narrow:
             continue
@@ -206,6 +228,7 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
                     took.append(f"a {head} head, {_below(deep - t[head][1])}{rubs}")
             least = min(t[h][0] for h in ("socket", "button") if t[h])
             if took:
+                seats.append({"above": above, "deep": deep, "head": f"with its head in the {wide:.2f} pocket"})
                 out.append(f"its {wide:.2f} pocket{past} takes {'; '.join(took)}")
             elif not inserts:
                 out.append(f"its {wide:.2f} pocket{past} takes no head: the smallest is {least:g} across")
@@ -220,9 +243,11 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
                 continue
             angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
             sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
+            if abs(angle - 90) < 2:
+                seats.append({"above": above, "deep": sunk, "head": "with a countersunk head"})
             out.append(f"its {wide:.2f} countersink takes a countersunk head, {_below(sunk)}" if abs(angle - 90) < 2 else
                        f"its countersink is {angle:.3g} degrees: a metric countersunk head is 90")
-    return out
+    return out, seats
 
 
 def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
@@ -261,16 +286,87 @@ def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
     return out
 
 
-def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, Any]]:
+    """Where the nut lies that a hole's pockets, slots and channels take: at which end (``above``), and where along the axis
+    it begins, on the screw's side."""
+    flats, thick = TABLE[size]["nut"]
+    sharp = flats / math.cos(math.pi / 6)
+    out = []
+    for x in hole.get("hexagons") or []:
+        if x["flats"] + change >= flats:
+            out.append({"above": x["floor"] >= hole["high"] - 1e-3, "at": x["floor"]})
+    for x in hole.get("nut_slots") or []:
+        wide, high = x["width"] + change, x["high"] - x["low"]
+        if flats <= wide <= sharp + REACH_MM and x["room"] + change >= flats and high >= (thick if x["roof"] else thick / 2):
+            above = x["low"] >= hole["high"] - 1e-3
+            out.append({"above": above, "at": x["low"] if above else x["high"]})
+    return out
+
+
+def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, verdict: str) -> List[str]:
+    """How far a screw this long gets in a hole it passes or cuts its thread in, by where its head can sit: in the hole's own
+    pocket or on its face, with ``over`` of another part under it."""
+    if verdict not in ("passes", "wide", "thread"):
+        return []
+    t, nuts = TABLE[size], _nuts(size, hole, change) if verdict != "thread" else []
+    seats = _heads(t, 2 * narrow["r_low"] + change, hole, narrow, change)[1]
+    whole, _ = _joined(hole, narrow)
+    filled = [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
+    ends = [above for above in (True, False) if whole["open"][1 if above else 0] is not False and above not in filled]
+    if over or not any(s["above"] in ends for s in seats):
+        face = f"with its head on {over:g} of another part" if over else "with its head on the face"
+        seats = [{"above": above, "deep": -over, "head": face} for above in ends]
+    out = []
+    for seat in seats:
+        above = seat["above"]
+        if above not in ends:
+            continue
+        face, way = (whole["high"], -1.0) if above else (whole["low"], 1.0)
+
+        def into(at):
+            return (at - face) * way
+
+        tip, stop = seat["deep"] + long, hole["stops"][0 if above else 1]
+        last = whole["steps"][0 if above else -1]
+        if stop is not None and last["kind"] == "cone" and whole["open"][0 if above else 1] is False:
+            stop = last["high"] if above else last["low"]          # the drill's point has no room for the screw's end
+        nut = next((n for n in nuts if n["above"] is not above), None)
+        start = into(narrow["high"] if above else narrow["low"])
+        end = into(whole["low"] if above else whole["high"])
+        if stop is not None and tip > into(stop) + NEAR_MM:
+            what = f"is {tip - into(stop):.2f} too long: it meets material before its head sits"
+        elif nut:
+            past = tip - into(nut["at"]) - t["nut"][1]
+            what = f"goes through the nut, {max(past, 0):.2f} past it" if past >= -1e-6 else \
+                f"ends {-past:.2f} short of the nut's far side" if -past < t["nut"][1] else f"doesn't reach the nut: {-past:.2f} short of its far side"
+        elif verdict == "thread":
+            held = min(tip - start, narrow["high"] - narrow["low"])
+            what = f"has {held:.2f} of its thread in the hole" if held > 0 else f"doesn't reach the hole for its thread: {-held:.2f} short"
+        elif stop is not None and abs(into(stop) - end) < NEAR_MM:
+            what = f"ends {max(end - tip, 0):.2f} above the bottom"
+        else:
+            what = f"stands {tip - end:.2f} out at the far side" if tip >= end else f"ends {end - tip:.2f} inside the hole"
+        words = f"{long:g} long, {seat['head']}, it {what}"
+        if words not in out:
+            out.append(words)
+    return out
+
+
+def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None, over: float = 0.0) -> Dict[str, Any]:
     """What a screw of this size does in each hole of a part (``holes.read_holes``): in those near its size, whether it
     passes, binds or can cut its thread, and what the wider steps take. With ``printed`` the holes are judged as they come
-    out of the printer. ``others`` are the widths of the holes that are not near it, so that none is left out unsaid."""
+    out of the printer. ``others`` are the widths of the holes that are not near it, so that none is left out unsaid. A length in the name (``M3x12``) is followed from where the head sits, on
+    ``over`` mm of another part where there is one."""
     from maceff_agentcad.holes import alike
 
-    size = find(name)
+    size, long = find(name), length(name)
+    if not 0 <= over < math.inf:
+        raise ValueError(f"--over {over:g}: the thickness of what lies under the head, in mm, can't be less than 0")
+    if over and long is None:
+        raise ValueError(f"--over {over:g} says what lies under the head of a screw of some length: name that too, as {size}x12")
     t, change = TABLE[size], printed["hole_mm"] if printed is not None else 0.0
     least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
-    near, others, over = [], [], []
+    near, others, with_it = [], [], []
 
     def judged(h):
         """The hole's width as drawn, and what is to be said of it with the verdict first; nothing for one not near the size."""
@@ -284,8 +380,9 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if narrow:
             blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            more = _heads(t, across, h, narrow, change) + _nut(size, h, change)
+            more = _heads(t, across, h, narrow, change)[0] + _nut(size, h, change)
             says += more + [BRIDGED] * any(" of material, " in w for w in more)
+            says += _reach(size, long, over, h, narrow, change, says[0]) if long else []
         return drawn, says
 
     # a cone by itself has no width to pass
@@ -296,11 +393,11 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if says:
             near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(drawn + change, 3),
                          "verdict": says[0], "says": says[1:]})
-            over += [id(b["hole"]) for h in same for b in h.get("behind") or []]
+            with_it += [id(b["hole"]) for h in same for b in h.get("behind") or []]
         else:
             others += [(id(h), round(drawn, 3)) for h in same]
-    others = [mm for i, mm in others if i not in over]         # a pocket told with its hole isn't told again
-    return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),
+    others = [mm for i, mm in others if i not in with_it]         # a pocket told with its hole isn't told again
+    return {"schema": "maceff_agentcad.hardware.part/1", "size": size, **({"length_mm": long, "over_mm": over} if long else {}), "holes": near, "others": sorted(others),
             **({"printed": {k: printed.get(k) for k in _PRINTED}} if printed is not None else {})}
 
 
