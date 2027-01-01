@@ -364,6 +364,7 @@ Commands: `maceff_agentcad fit`, `maceff_agentcad hardware`
 **3.3 Screws Through Both Parts**
 - Do the screw holes of two parts line up, and does every screw of a pattern go in at once?
 - How long must the screw be that holds them together?
+- How does a mate say which screws hold it and how many, and when does that fail the fit?
 
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?

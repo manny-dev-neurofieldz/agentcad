@@ -156,12 +156,13 @@ def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
     return next((m.at(n["at"]) for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up)), None)
 
 
-def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str]]:
-    """Whether the head lies on the upper end, and what the screw's length has to be, or what one of a given length does."""
+def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str], bool]:
+    """Whether the head lies on the upper end; what the screw's length has to be, or what one of a given length does; and whether
+    it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole), and not too long."""
     t, thick = hw.TABLE[size], hw.TABLE[size]["nut"][1]
     holders = [m for m in members if m.role in ("thread", "insert")]
     if len({m.part for m in holders}) > 1:
-        return True, [HELD_TWICE]
+        return True, [HELD_TWICE], False
     first, last = members[0], members[-1]
     if holders:
         holds = holders[0]
@@ -195,7 +196,7 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     most = min(stops, default=math.inf)
     if holds is None:
         pocket = nuts[not up]
-        least = into(far if pocket is None else pocket) + thick
+        least = needs = into(far if pocket is None else pocket) + thick
         what = f"{least:.2f} to go through a nut {'on the face' if pocket is None else 'in the pocket'} of part {end.part} ({least - thick:.2f} clamped, the nut {thick:g})"
 
         def does(v):
@@ -204,6 +205,7 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     else:
         step = holds.narrow
         near, ends = sorted((into(holds.at(step["low"])), into(holds.at(step["high"])))) if step else (into(holds.high if up else holds.low), into(holds.low if up else holds.high))
+        needs = min(near + thick, ends)
         name = "insert" if holds.role == "insert" else "thread"
         what = f"{near:.2f} clamped, to where its {name} begins in part {holds.part}, {min(ends, most):.2f} to the end of that hole"
 
@@ -214,10 +216,11 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
         fits = [v for v in USUAL if near + t["d"] - 1e-6 <= v <= min(most, ends + t["d"])][-2:]
     begin = f"with {seated}"
     if long is not None:
-        return up, [f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))]
+        return up, [f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
+            needs - 1e-6 <= long <= most + hw.NEAR_MM
     limit = f", {most:.2f} at most" if most < math.inf and holds is None else ""
     usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else "; no usual length fits" if most < math.inf else ""
-    return up, [f"length, {begin}: {what}{limit}{usual}"]
+    return up, [f"length, {begin}: {what}{limit}{usual}"], needs <= most + hw.NEAR_MM
 
 
 def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:
@@ -235,13 +238,13 @@ def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) ->
         if other.low - one.high > hw.NEAR_MM:
             says.append(f"{other.low - one.high:.2f} of room between the parts" if one.part != other.part else
                         f"{other.low - one.high:.2f} between the two holes of part {one.part}")
-    up = True
+    up, holds = True, False
     if verdict == "through":
-        up, more = _length(size, members, solids, long)
+        up, more, holds = _length(size, members, solids, long)
         says += more
         verdict = "held twice" if more == [HELD_TWICE] else verdict
     says = [f"part {m.part}: {_shape_words(m.hole)}: {m.says}" for m in (members[::-1] if up else members)] + says      # the head's side first
-    return {"at": _on(members[0], d), "axis": d, "verdict": verdict, "out_of_line_mm": round(apart, 3), "says": says,
+    return {"at": _on(members[0], d), "axis": d, "verdict": verdict, "holds": holds, "out_of_line_mm": round(apart, 3), "says": says,
             "parts": [m.part for m in members], "widths_mm": [round(m.across, 3) for m in members]}
 
 
@@ -337,6 +340,26 @@ def screws(a, b, name: str, hole_mm: float = 0.0, over: Any = None) -> Dict[str,
                 free += 1
     return {"size": size, **({"length_mm": long} if long else {}), "places": places + alone, "elsewhere": free,
             "together": _together(size, [g for g in groups if len({m.part for m in g}) == 2])}
+
+
+def named(found: Mapping[str, Any]) -> str:
+    return found["size"] + (f"x{found['length_mm']:g}" if "length_mm" in found else "")
+
+
+def judge(found: Dict[str, Any], wanted: int) -> Dict[str, Any]:
+    """``screws`` with a verdict: ``pass`` where at least ``wanted`` places take the screw, as the parts stand, and hold it."""
+    found["wanted"], found["taken"] = wanted, sum(1 for p in found["places"] if p.get("holds"))
+    found["verdict"] = "pass" if found["taken"] >= wanted else "fail"
+    return found
+
+
+def judged(found: Mapping[str, Any]) -> str:
+    """The verdict of ``judge`` in a line."""
+    if found["verdict"] == "unmeasured":
+        return f"{found['wanted']} x {named(found)}: UNMEASURED: {found['note']}"
+    one = found["taken"] < 2
+    return f"{found['wanted']} x {named(found)}: {found['verdict'].upper()}: {found['taken'] or 'no'} " + \
+        ("place takes and holds it" if one else "places take and hold it")
 
 
 def told(found: Mapping[str, Any]) -> List[str]:

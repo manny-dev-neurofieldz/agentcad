@@ -31,7 +31,7 @@ KNOWN: Dict[str, Any] = {
     "engine": None,
     "qc": {"gate": None, "printer": None, "limits": _LIMITS, "severity": _keys(*qc.RULES), "pose": _POSE},
     "printers": {ANY: _keys("process", "build_volume", "label", "nozzle_mm", "nozzle_hardened", "nozzle_high_flow", "model")},
-    "mates": {ANY: {**_keys("window", "nominal_mm", "tol_mm", "parts", "counterpart", "dimensions", "insertion"),
+    "mates": {ANY: {**_keys("window", "nominal_mm", "tol_mm", "parts", "counterpart", "dimensions", "insertion", "screw", "screws"),
                     "axis": _DATUM, "rim_plane": _DATUM, "key_line": _DATUM}},
     # a job record
     "job": _keys("date", "xy_size_compensation"),

@@ -12,6 +12,8 @@ without a hand-written transform:
 - ``insertion``: the direction one body travels to assemble;
 - ``dimensions``: named sizes, each with the datum it counts from.
 
+``screw`` and ``screws`` say which metric screw holds the two together, and how many.
+
 Each vector is three numbers. Directions and normals are normalised on load,
 and a zero vector is an error that names the mate and the key.
 """
@@ -50,6 +52,7 @@ class Mate:
     rim_plane: Optional[Datum] = None
     key_line: Optional[Datum] = None
     insertion: Optional[Vec] = None
+    screw: Optional[Tuple[str, int]] = None         # its name, M3x12, and how many
     dimensions: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     @property
@@ -78,6 +81,23 @@ def _datum(name: str, key: str, value) -> Datum:
                  _vector(name, f"{key}.direction", direction, unit=True))
 
 
+def screw_of(name: str, entry: Dict[str, Any]) -> Optional[Tuple[str, int]]:
+    """The screw a ``[mates.<name>]`` table says holds the pair, and how many of them; None where it names none."""
+    if "screw" not in entry and "screws" not in entry:
+        return None
+    screw, many = entry.get("screw"), entry.get("screws")
+    if not isinstance(screw, str):
+        raise MateError(f'mate {name}: screw must name a metric screw, "M3" or "M3x12"' + (f", got {screw!r}" if "screw" in entry else ", and screws how many"))
+    if isinstance(many, bool) or not isinstance(many, int) or many < 1:
+        raise MateError(f"mate {name}: screws must say how many {screw} hold the pair, 1 or more" + (f", got {many!r}" if "screws" in entry else ""))
+    from maceff_agentcad import hardware
+    try:
+        hardware.find(screw), hardware.length(screw)
+    except ValueError as e:
+        raise MateError(f"mate {name}: screw: {e}") from None
+    return screw, many
+
+
 def parse(name: str, entry: Dict[str, Any]) -> Mate:
     """One ``[mates.<name>]`` table as a Mate."""
     def number(key: str) -> Optional[float]:
@@ -92,7 +112,7 @@ def parse(name: str, entry: Dict[str, Any]) -> Mate:
         raise MateError(f"mate {name}: window must be x0,y0,z0,x1,y1,z1, got {entry['window']!r}") from None
     mate = Mate(name=name, window=window, nominal_mm=number("nominal_mm"), tol_mm=number("tol_mm"),
                 parts=list(entry["parts"]) if "parts" in entry else None,
-                counterpart=entry.get("counterpart"),
+                counterpart=entry.get("counterpart"), screw=screw_of(name, entry),
                 dimensions=dict(entry.get("dimensions") or {}))
     if mate.window is not None:
         if len(mate.window) != 6 or not all(math.isfinite(v) for v in mate.window):

@@ -35,7 +35,7 @@ import math
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from maceff_agentcad.textfile import said
 
@@ -994,7 +994,8 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         sweep_axis: Optional[str] = None, sweep_travel: float = 10.0, sweep_steps: int = 10,
         sample_step: Optional[float] = None, contact_mm: Optional[float] = 0.05,
         out_dir: Optional[Path] = None, frame: Optional[Sequence[Sequence[float]]] = None,
-        screw: Optional[str] = None, hole_mm: float = 0.0) -> Dict[str, Any]:
+        screw: Optional[str] = None, screw_count: Optional[int] = None, hole_mm: float = 0.0,
+        mate_screws: Optional[Mapping[str, Tuple[str, int]]] = None) -> Dict[str, Any]:
     for source in (a_source, b_source):
         if not Path(source).is_file():
             raise FileNotFoundError(f"{source} is not a file: a part is a build123d program, a STEP file or an STL")
@@ -1010,11 +1011,14 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
     }
     meshes = {side: part.summary() for side, part in (("a", a), ("b", b)) if _is_mesh(part)}
     if screw is not None:
-        from maceff_agentcad.screws import screws
+        from maceff_agentcad.screws import judge, screws
         if meshes:
-            raise ValueError(f"--screw {screw}: part {' and '.join(s.upper() for s in meshes)} is a mesh, which has no holes that can be measured "
-                             "exactly; give its STEP file or program")
+            raise ValueError(f"--screw {screw}{f' --screws {screw_count}' if screw_count is not None else ''}: {_no_holes(meshes)}; give its STEP file or program")
         result["screws"] = screws(a, b, screw, hole_mm)
+        if screw_count is not None:
+            judge(result["screws"], screw_count)
+    if mate_screws:
+        result["mate_screws"] = {name: _declared_screws(a, b, size, many, hole_mm, meshes) for name, (size, many) in mate_screws.items()}
     from maceff_agentcad.probe import loose_faces
     loose = {side: n for side, part in (("a", a), ("b", b_shape)) if not _is_mesh(part) and (n := loose_faces(part))}
     if loose:
@@ -1074,6 +1078,30 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
 
 PENETRATION_RGB = (224, 0, 0)       # the colour that marks overlapping material in every cut view
 _A_RGB, _B_RGB = (190, 198, 210), (74, 123, 208)       # part A grey, part B blue, in every view
+
+
+def _no_holes(meshes) -> str:
+    which = [side.upper() for side in meshes]
+    return (f"part {which[0]} is a mesh, which has" if len(which) == 1 else f"parts {' and '.join(which)} are meshes, which have") + " no holes that can be measured exactly"
+
+
+def _declared_screws(a, b, size: str, many: int, hole_mm: float, meshes) -> Dict[str, Any]:
+    """What the screws a mate declares do in the pair, judged; ``unmeasured`` with the reason where the holes can't be read."""
+    from maceff_agentcad import hardware
+    from maceff_agentcad.screws import judge, screws
+    try:
+        if meshes:
+            raise ValueError(_no_holes(meshes))
+        return judge(screws(a, b, size, hole_mm), many)
+    except ValueError as e:
+        long = hardware.length(size)
+        return {"size": hardware.find(size), **({"length_mm": long} if long else {}), "wanted": many, "verdict": "unmeasured", "note": str(e)}
+
+
+def screw_verdicts(res: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Every count of screws a fit was judged by, under the mate that declares it, or ``--screw``."""
+    asked = {"--screw": res["screws"]} if "verdict" in (res.get("screws") or {}) else {}
+    return {**asked, **(res.get("mate_screws") or {})}
 
 
 def cut_frame(b, frame: Optional[Sequence[Sequence[float]]] = None):
@@ -1344,15 +1372,15 @@ def parameter_snapshot(source: Path, defines=None, origins: Optional[Dict[str, s
 
 
 def overall_verdict(res: Dict[str, Any], allow_mm3: float = 0.0) -> str:
-    """One word for a fit: ``fail`` (overlap beyond ``allow_mm3`` or a window below nominal),
-    ``unmeasured`` (the overlap or a declared window could not be measured), ``pass`` (every
-    declared nominal met) or
+    """One word for a fit: ``fail`` (overlap beyond ``allow_mm3``, a window below nominal, or fewer screws that hold than declared),
+    ``unmeasured`` (the overlap, a declared window or a declared screw could not be measured), ``pass`` (every
+    declared nominal and count of screws met) or
     ``measured`` (numbers recorded, no nominal declared to judge them by)."""
     interference = res.get("interference_mm3")
     unknown = interference is None or interference != interference      # a failed boolean is NaN
     if not unknown and interference > allow_mm3:
         return "fail"
-    verdicts = [v["verdict"] for v in (res.get("verdicts") or {}).values()]
+    verdicts = [v["verdict"] for v in (*(res.get("verdicts") or {}).values(), *screw_verdicts(res).values())]
     if "fail" in verdicts:
         return "fail"
     if unknown or "unmeasured" in verdicts:
@@ -1379,6 +1407,9 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
     if "contacts" in res:
         record["contacts"] = res["contacts"][:20]
         record["contact_regions"] = len(res["contacts"])
+    if screw_verdicts(res):
+        record["screws"] = {name: {k: v[k] for k in ("size", "length_mm", "wanted", "taken", "verdict", "note") if k in v}
+                            for name, v in screw_verdicts(res).items()}
     for side in ("a", "b"):
         record[side] = os.path.abspath(res[side])
         record[f"{side}_snapshot"] = parameter_snapshot(Path(record[side]), res.get(f"{side}_defines"), origins)
@@ -1567,7 +1598,8 @@ def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly
         try:
             res = fit(Path(a_src), Path(b_src), a_defines=a_defs or None, b_defines=b_defs or None,
                       transform=transform, windows={name: m.window} if m.window else None, contact_mm=contact_mm,
-                      out_dir=Path(out_dir) / name if out_dir is not None else None, frame=frame)
+                      out_dir=Path(out_dir) / name if out_dir is not None else None, frame=frame,
+                      mate_screws={name: m.screw} if m.screw else None)
         except Exception as e:  # one mate that cannot be fitted never stops the others or the finalize
             results.append({"mate": name, "pair": pair, "skipped": f"fit failed: {said(e)}"})
             continue

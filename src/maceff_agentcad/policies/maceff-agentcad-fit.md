@@ -49,6 +49,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 **3.3 Screws Through Both Parts**
 - Do the screw holes of two parts line up, and does every screw of a pattern go in at once?
 - How long must the screw be that holds them together?
+- How does a mate say which screws hold it and how many, and when does that fail the fit?
 
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?
@@ -98,6 +99,7 @@ A mate is declared under `[mates.NAME]` in an `maceff-agentcad.toml`, `job.toml`
 - `key_line`: a `point` and a `direction` that fix the rotation about the axis;
 - `rim_plane`: a `point` and a `normal`, the face the parts seat against;
 - `window`, `nominal_mm`, `tol_mm`: a box `[x0, y0, z0, x1, y1, z1]` in this part's frame where the clearance is measured, the intended clearance, and the tolerance on it;
+- `screw` and `screws`: which metric screw holds the two together and how many of them, `screw = "M3x12"` and `screws = 4` (section 3.3); one without the other is an error;
 - `insertion` (the direction the part travels to assemble) and `dimensions` (named sizes, each with the `datum` it counts from) are read and kept for programs that use them; fit does not read them.
 
 Vectors are three numbers. Directions and normals are normalised on load; a zero vector, a malformed entry, or a `rim_plane` or `key_line` without an `axis` is an error that names the mate and the key. An entry with only a window and a nominal stays valid.
@@ -106,7 +108,7 @@ Without a `key_line` on both sides the rotation about the axis is free; without 
 
 ### 1.1 The Assembly's Declaration
 
-An assembly (a project with part subprojects, or a print job) names the pair with `parts = [a, b]` and states the window, nominal and tolerance for it, the window in the frame of the first part. Its parts state their own datums. In a project that is not an assembly, `counterpart` alone names the pair, the project being the other part.
+An assembly (a project with part subprojects, or a print job) names the pair with `parts = [a, b]` and states the window, nominal and tolerance for it, and its screws, the window in the frame of the first part. Its parts state their own datums. In a project that is not an assembly, `counterpart` alone names the pair, the project being the other part.
 
 ## 2 Posing the Pair
 
@@ -159,13 +161,30 @@ With a mesh on a side, two things change and the rest does not:
 - How long it must be: how much is clamped, where the nut or the hole ends, and the usual lengths that fit. In a thread or an insert those reach at least once the screw's diameter into the hole. Name a length, `M3x12`, and it says what that one does. Room between the parts is named and counts toward the length.
 - A hole that ends on the other part, where that has no hole for the screw, with how far off the nearest one is. It may be the mistake itself, or a hole for something else.
 
-A hole through the part that is a little wider than an insert wants counts as one the screw passes, since it is most often the plain hole of a larger screw (4.5 is an M4's), and both are said; a blind one counts as the insert's. Only holes near the screw's size are asked, so a partner drawn for another size shows as a missing one; `hardware --part` without a size says what it would suit. Holes up to 10 mm apart are one screw's, a slot gives way along its length, and a hole with the other part's peg in it is left out. With `--printed` the holes are judged as they come out of the printer. Washers aren't counted, nor is it asked whether a tool gets to the head, or whether the nut and head have room on their face (`hardware --part` says that of each part by itself). It reports and doesn't judge: neither the verdict nor the exit status changes. `fit.json` has it under `screws`, a record does not keep it, and a mesh on either side is refused.
+A hole through the part that is a little wider than an insert wants counts as one the screw passes, since it is most often the plain hole of a larger screw (4.5 is an M4's), and both are said; a blind one counts as the insert's. Only holes near the screw's size are asked, so a partner drawn for another size shows as a missing one; `hardware --part` without a size says what it would suit. Holes up to 10 mm apart are one screw's, a slot gives way along its length, and a hole with the other part's peg in it is left out. With `--printed` the holes are judged as they come out of the printer. Washers aren't counted, nor is it asked whether a tool gets to the head, or whether the nut and head have room on their face (`hardware --part` says that of each part by itself). By itself `--screw` reports and doesn't judge: neither the verdict nor the exit status changes. `fit.json` has it under `screws`, a record does not keep it, and a mesh on either side is refused.
+
+Say how many screws hold the pair, and it is judged: `--screw M3x12 --screws 4`, or in the mate's table, which `--mate`, `--mates-from` and `session finalize` read:
+
+```toml
+[mates.lid]
+parts = ["lid", "base"]
+screw = "M3x12"
+screws = 4
+```
+
+- A place counts when the screw goes through both parts as they are posed and holds: through the whole nut, or as deep in the thread or the insert as a nut is high (2.4 for an M3), or all of a hole that is shorter. One that is too long for its hole, binds, or is threaded in both parts doesn't count. With no length named, a place counts when some length would do.
+- Fewer places than `screws` is a `fail`, and the command exits 1. More is a pass, and the count is told.
+- The pair is judged as posed, also where a shift of part B would let every screw in. Correct the pose or the holes.
+- The holes are judged as drawn, by `session finalize` too; add `--printed LIBRARY` to `fit` to judge them as they print.
+- A mesh on either side makes it `unmeasured`, which is no pass. The record keeps the screw, both counts and the verdict under `screws`. The project's page shows them in its fit table.
+- `--screw` asks about that screw instead of the declared ones, and says so. `--screws` without `--screw` is named on stderr as ignored.
+- `--mates-from` with no `part` defines takes every mate of the project, those of other pairs too, whose screws then don't show up in this one: choose the pair with the defines, or name its mate with `--mate`.
 
 ## 4 Verdicts
 
-A window with a `nominal_mm` gets a verdict: `fail` when its smallest clearance is below the nominal by more than the tolerance (`tol_mm`, default 0.05 mm), `unmeasured` when the window could not be read, and `pass` otherwise. An unmeasured window is never a pass. The verdict guards against too tight a mate: a clearance far above the nominal passes.
+A mate that says how many screws hold it is judged by them (section 3.3). A window with a `nominal_mm` gets a verdict: `fail` when its smallest clearance is below the nominal by more than the tolerance (`tol_mm`, default 0.05 mm), `unmeasured` when the window could not be read, and `pass` otherwise. An unmeasured window is never a pass. The verdict guards against too tight a mate: a clearance far above the nominal passes.
 
-The overall verdict of a fit is `fail` (overlap beyond `--allow`, or a failing window), `unmeasured` (the overlap or a declared window could not be measured), `pass` (every declared nominal met) or `measured` (numbers recorded, no nominal declared to judge them by). The command exits 1 when a window fails or the interference exceeds `--allow` (mm^3, default 0), and 2 when the pose or the parts cannot be read.
+The overall verdict of a fit is `fail` (overlap beyond `--allow`, a failing window, or fewer screws that hold than declared), `unmeasured` (the overlap, a declared window or a declared screw could not be measured), `pass` (every declared nominal and count of screws met) or `measured` (numbers recorded, nothing declared to judge them by). The command exits 1 when a window fails, too few screws hold, or the interference exceeds `--allow` (mm^3, default 0), and 2 when the pose or the parts cannot be read.
 
 ### 4.1 The Gap Once Printed
 

@@ -6,7 +6,9 @@ import math
 import pytest
 
 from maceff_agentcad.cli import main
-from maceff_agentcad.screws import HELD_TWICE, screws, told
+from maceff_agentcad import mates
+from maceff_agentcad.fit import declared_fits, overall_verdict
+from maceff_agentcad.screws import HELD_TWICE, judge, judged, screws, told
 
 b = pytest.importorskip("build123d")
 CORNERS = [(-10, -10), (10, -10), (-10, 10), (10, 10)]
@@ -172,3 +174,138 @@ def test_the_command(capsys, tmp_path):
     for argv, words in (((tmp_path / "b.stl", "--screw", "M3"), "--screw M3: part B is a mesh"), ((tmp_path / "b.step", "--screw", "M7"), "--screw: no hardware size")):
         code, out, err = run(*argv)
         assert code == 2 and words in err
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("name, top, bottom, taken", [
+    ("M3", 3.4, [(2.5, -8, 0)], 4),
+    ("M3x8", 3.4, [(2.5, -8, 0)], 4),
+    ("M3x6.4", 3.4, [(2.5, -8, 0)], 4),          # as deep as a nut is high, and a hair less
+    ("M3x6.3", 3.4, [(2.5, -8, 0)], 0),
+    ("M3x12", 3.4, [(2.5, -8, 0)], 4),           # to the bottom, and past it
+    ("M3x12.1", 3.4, [(2.5, -8, 0)], 0),
+    ("M3x16.4", 3.4, [(3.4, -10, 0)], 4),        # through the whole nut
+    ("M3x16", 3.4, [(3.4, -10, 0)], 0),
+    ("M3", 2.5, [(2.5, -8, 0)], 0),              # held twice
+    ("M3", 2.9, [(2.5, -8, 0)], 0),              # binds
+    ("M3", 3.4, [(2.5, -2, 0)], 4),              # a hole shorter than a nut is high: all of it
+    ("M3x5.9", 3.4, [(2.5, -2, 0)], 0),
+])
+def test_a_place_counts_when_the_screw_goes_in_and_holds(turn, name, top, bottom, taken):
+    found = judge(asked(lid(*holes(top, 0, 4)), base(*(t for x in bottom for t in holes(*x))), name, turn), 4)
+    assert (found["taken"], found["verdict"]) == (taken, "pass" if taken == 4 else "fail"), told(found)
+
+
+def test_places_out_of_line_and_missing_ones_do_not_count_and_more_than_said_are_no_fault():
+    top, moved = lid(*holes(3.4, 0, 4)), [(-10, -10), (10, -10), (-10, 10), (10, 10.6)]
+    three = judge(asked(top, base(*holes(2.5, -8, 0, moved))), 4)
+    assert judged(three) == "4 x M3: FAIL: 3 places take and hold it"
+    assert judged(judge(asked(top, base(*holes(2.5, -8, 0, CORNERS[:1]))), 2)) == "2 x M3: FAIL: 1 place takes and holds it"
+    assert judged(judge(asked(top, base()), 1)) == "1 x M3: FAIL: no place takes and holds it"
+    assert judged(judge(asked(top, base(*holes(2.5, -8, 0)), "M3x10"), 2)) == "2 x M3x10: PASS: 4 places take and hold it"
+
+
+@pytest.mark.parametrize("entry, words", [
+    ({"screw": "M3"}, "screws must say how many M3"), ({"screws": 4}, "screw must name a metric screw"), ({"screw": 3, "screws": 4}, "got 3"),
+    ({"screw": "M7", "screws": 4}, "no hardware size"), ({"screw": "M3xlong", "screws": 4}, "write a screw as"),
+    *(({"screw": "M3", "screws": n}, "1 or more, got") for n in (0, -1, 2.0, True, "4"))])
+def test_a_mate_s_screws_are_named_and_counted(entry, words):
+    with pytest.raises(mates.MateError, match="mate lid: screw") as e:
+        mates.parse("lid", entry)
+    assert words in str(e.value)
+    assert mates.parse("lid", {"screw": "M3x12", "screws": 4}).screw == ("M3x12", 4) and mates.parse("lid", {}).screw is None
+
+
+DATUMS = 'axis = {point = [0, 0, 0], direction = [0, 0, 1]}\nkey_line = {point = [0, 0, 0], direction = [1, 0, 0]}\nrim_plane = {point = [0, 0, 0], normal = [0, 0, 1]}\n'
+
+
+@pytest.fixture
+def pair(tmp_path):
+    """A lid and its base in folders of their own, the lid's side of the mate saying what ``say`` is given."""
+    for name, shape in (("lid", lid(*holes(3.4, 0, 4))), ("base", base(*holes(2.5, -8, 0)))):
+        (tmp_path / name).mkdir()
+        b.export_step(shape, str(tmp_path / name / f"{name}.step"))
+        (tmp_path / name / "part.toml").write_text(f"[mates.lid]\n{DATUMS}", encoding="utf-8")
+    b.export_stl(base(*holes(2.5, -8, 0)), str(tmp_path / "base" / "base.stl"))
+
+    def say(words, where="lid"):
+        (tmp_path / where / "part.toml").write_text(f"[mates.lid]\n{DATUMS}{words}", encoding="utf-8")
+    return tmp_path, say
+
+
+def ran(capsys, *argv):
+    try:
+        code = main(["fit", *map(str, argv)])
+    except SystemExit as e:
+        code = e.code
+    said = capsys.readouterr()
+    return code or 0, said.out, said.err
+
+
+@pytest.mark.parametrize("where", ["lid", "base"])
+def test_the_screws_a_mate_declares_are_judged(capsys, pair, where):
+    at, say = pair
+    parts = (at / "lid" / "lid.step", at / "base" / "base.step")
+    say('screw = "M3x10"\nscrews = 4\n', where)
+    for argv in (("--mate", "lid"), ("--mates-from", at / where)):
+        code, out, err = ran(capsys, *parts, *argv, "-o", at / "out")
+        assert code == 0 and "mate lid: 4 x M3x10: PASS: 4 places take and hold it" in out and "4 x M3 along z at" in out, out + err
+    found = json.loads((at / "out" / "fit.json").read_text(encoding="utf-8"))
+    assert overall_verdict(found) == "pass"
+    code, out, err = ran(capsys, *parts, "--mate", "lid", "--screw", "M3x20", "--screws", "4")
+    assert code == 1 and "asked instead of what the mates declare: lid 4 x M3x10" in err and "NOT HELD AS DECLARED: 4 x M3x20: FAIL: no place" in err
+    code, out, err = ran(capsys, *parts, "--mate", "lid", "--screw", "M3x20")
+    assert code == 0 and "FAIL" not in out + err
+    say('screw = "M3x10"\nscrews = 5\n', where)
+    for argv in (("--mate", "lid"), ("--mates-from", at / where)):
+        code, out, err = ran(capsys, *parts, *argv, "-o", at / "out")
+        assert code == 1 and "NOT HELD AS DECLARED: mate lid: 5 x M3x10: FAIL: 4 places" in err
+    assert overall_verdict(json.loads((at / "out" / "fit.json").read_text(encoding="utf-8"))) == "fail"
+    say('screw = "M3x10"\n', where)
+    for argv in (("--mate", "lid"), ("--mates-from", at / where)):
+        code, out, err = ran(capsys, *parts, *argv)
+        assert code == 2 and "screws must say how many M3x10" in err
+
+
+def test_a_mesh_has_no_holes_to_judge_and_that_is_no_pass(capsys, pair):
+    at, say = pair
+    say('screw = "M3x10"\nscrews = 4\n')
+    code, out, err = ran(capsys, at / "lid" / "lid.step", at / "base" / "base.stl", "--mate", "lid", "-o", at / "out")
+    assert code == 0 and "mate lid: 4 x M3x10: UNMEASURED: part B is a mesh" in out
+    assert overall_verdict(json.loads((at / "out" / "fit.json").read_text(encoding="utf-8"))) == "unmeasured"
+
+
+@pytest.mark.parametrize("many, verdict", [(4, "pass"), (5, "fail")])
+def test_finalize_judges_them_and_the_record_keeps_the_count(tmp_path, pair, many, verdict):
+    at, _ = pair
+    (at / "maceff-agentcad.toml").write_text(f'[mates.lid]\nparts = ["lid", "base"]\nscrew = "M3x10"\nscrews = {many}\n', encoding="utf-8")
+    sources = {"box": (at / "lid" / "lid.step", {}, at), **{n: (at / n / f"{n}.step", {}, at / n) for n in ("lid", "base")}}
+    record, = [r["record"] for r in declared_fits(at, "box", sources, assembly=True)]
+    assert record["verdict"] == verdict
+    assert record["screws"] == {"lid": {"size": "M3", "length_mm": 10.0, "wanted": many, "taken": 4, "verdict": verdict}}
+
+
+BOX = """from build123d import *
+def build(part="lid"):
+    shape = Pos(0, 0, 2) * Box(40, 40, 4) if part == "lid" else Pos(0, 0, -5) * Box(40, 40, 10)
+    for x, y in ((-10, -10), (10, 10)):
+        shape -= Pos(x, y, 2) * Cylinder(1.7, 4) if part == "lid" else Pos(x, y, -4) * Cylinder(1.25, 8)
+    return shape
+"""
+
+
+@pytest.mark.parametrize("many, said", [(2, "2 x M3x10: PASS: 2 places take and hold it"), (3, "3 x M3x10: FAIL: 2 places take and hold it")])
+def test_finalize_says_it_and_the_page_shows_it(tmp_path, capsys, monkeypatch, many, said):
+    monkeypatch.setattr("maceff_agentcad.fit._render_pair", lambda *_: {})
+    at = tmp_path / "designs" / "box"
+    at.mkdir(parents=True)
+    (at / "maceff-agentcad.toml").write_text(
+        f'[project]\nname = "box"\nengine = "build123d"\n[output]\nbase_dir = "{tmp_path.as_posix()}"\nsub_dir = "designs"\nimage_size = 64\n'
+        f'default_views = ["iso"]\n[mates.lid]\nparts = ["lid", "base"]\nscrew = "M3x10"\nscrews = {many}\n', encoding="utf-8")
+    (at / "box.py").write_text(BOX, encoding="utf-8")
+    for argv in (("start", at), ("iterate", at, at / "box.py"), ("finalize", at)):
+        main(["session", *map(str, argv)])
+    printed = capsys.readouterr().out
+    assert f"lid (lid / base): {said.split(': ')[1]}; interference 0 mm^3, clearance 0 mm, {said}; 1 contact region(s)" in printed
+    table = (at / "index.html").read_text(encoding="utf-8").partition("<h3>Fit</h3>")[2].partition("</table>")[0]
+    assert "<th>Screws</th>" in table and f"<td>{said}</td>" in table
