@@ -485,6 +485,11 @@ def _judged(size: str, h: Mapping[str, Any], change: float, long: Optional[float
     if not (_least(across, least) and _most(across, most)):
         return drawn, []
     says = list(_in_the_hole(t, across))
+    rod = h.get("rod")
+    if rod is not None:                                          # the wall is this wide, and something stands in the hole
+        left = max(rod + change, 0.0)                            # nothing more is said: it may stand in a head's pocket too
+        word, said = _in_the_hole(t, left)
+        return drawn, ["blocked" if word == "narrow" else word, f"something stands in the hole and leaves {left:.2g} of it: {said}"]
     if narrow:
         blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
         says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
