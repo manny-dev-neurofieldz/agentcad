@@ -159,7 +159,7 @@ measured_mm = [6.02, 6.06, 6.04]      # one reading, or several of the same size
 
 - `kind` is `hole` for what something goes into (a slot too), `outside` for a size across the layers' plane (a peg, a width), `height` for one up through the layers. A printer misses each by its own amount.
 - `designed_mm` is the size in the design that was printed, not the one wanted: a hole already drawn larger to come out right is designed at the larger size.
-- Calipers' inner jaws have flats, so they read a hole under about 6 mm a few hundredths small: the largest drill shank or pin that still goes in is the better gauge there. Read a post halfway up, away from the first layer's bulge.
+- Calipers' inner jaws have flats, so they read a small hole a few hundredths too small: with flats of 0.5 mm, 0.03 mm at 4 mm and under 0.01 at 16. Gauge pins in fine steps are better there. A drill set is too coarse: the largest that goes in may be 0.1 mm smaller than the hole. Read a post halfway up, away from the first layer's bulge.
 - Nothing measured yet: `examples/size_coupon` in this package's repository is a plate of holes and posts to print for it, with a `job.toml` that has every designed size and waits for the readings.
 - All four fields are required, and the job needs its `[outcome] date_printed`. A reading more than 1 mm and more than a tenth away from the design is a warning: a slip, or another size.
 
