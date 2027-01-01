@@ -50,7 +50,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad policy list`: Installed policies and the commands each governs
 - `maceff_agentcad policy navigate`: A policy's navigation guide: its numbered topics and questions
 - `maceff_agentcad policy read`: Read a policy, a section of it (with subsections), or a line range
-- `maceff_agentcad poses`: Compare print poses: overhang, bridges, bed area and height, per declared feature
+- `maceff_agentcad poses`: Compare print poses: overhang, bridges, bed area, height and how steady the part stands, per declared feature
 - `maceff_agentcad printer files`: The files on the printer's storage, newest first, with both names
 - `maceff_agentcad printer get`: Download one file from the printer, found by its short name or its display name
 - `maceff_agentcad printer list`: The printers the host knows, with their state
@@ -1077,6 +1077,10 @@ Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 **1.3 Crowns and Starts in the Air**
 - What does QC say of a round hole that lies on its side, and what helps?
 - When does a piece start in the air, and why is that worse than an overhang?
+
+**1.4 A Part That Tips Over**
+- When is a part too tall for what it stands on, and how is that measured?
+- What do a brim, supports and a raft change about it?
 
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?

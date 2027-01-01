@@ -101,7 +101,7 @@ class _Columns:
             first = self._column(low)
             spans = self._column(high) - first + 1
             count = spans.prod(axis=1)
-            if self.n == 1 or count[count <= _WIDE].sum() <= _LISTED * len(count):
+            if self.n == 1 or np.minimum(count, _WIDE).sum() <= _LISTED * len(count):
                 break
             self.n //= 2
         self.wide = np.flatnonzero(count > _WIDE)               # in so many columns that it is tried for every line

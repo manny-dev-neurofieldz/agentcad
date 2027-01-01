@@ -36,6 +36,10 @@ Every print problem found after a print was a number that could have been read b
 - What does QC say of a round hole that lies on its side, and what helps?
 - When does a piece start in the air, and why is that worse than an overhang?
 
+**1.4 A Part That Tips Over**
+- When is a part too tall for what it stands on, and how is that measured?
+- What do a brim, supports and a raft change about it?
+
 **2 Limits and Their Layers**
 - Where does each limit come from, and in what order do the sources apply?
 - How is a rule's severity changed or a rule turned off?
@@ -103,6 +107,7 @@ Measured today, on the mesh in its print pose:
 - `starts_in_air`: a piece whose first layer has nothing under it (section 1.3).
 - `mesh_complete`: what the engine found missing from its own mesh (section 1.2).
 - `sealed_room`, on a resin printer only: a hollow with no opening at all keeps the liquid resin it was printed in. It is a warning with the room's place and volume. The five largest are told one by one, and bubbles under 1 mm3 are left out. Any opening, however small, makes the hollow no longer sealed, so QC does not say whether a drain hole is wide enough or well placed.
+- `tips_over`, on a filament printer: a body that stands on little of the bed for how high its centre of mass is (section 1.4).
 
 A wall or floor finding that no feature annotation claims (section 2.1) is unattributed and never more than a warning, whatever its severity setting: QC cannot tell a defect from a feature it does not know. Where the project's `[qc] severity` asks for an error, the finding says that it stays a warning and why; declare the wall with `feature`, and it is one.
 
@@ -125,6 +130,15 @@ QC measures the exported mesh, so a wall that is not in the mesh is a wall no ot
 The roof of a round hole that lies on its side, of an arch or of a dome is one `max_overhang` finding, which calls it a crown and says how far across it is: both its rims stand on material and it covers all that lies between them. The width is that of the part past the limit, so at 45 degrees about 0.7 of a round hole's diameter. A crown a few millimetres across may print with a slight droop, and drilling cures it; a teardrop avoids it. QC has no limit for a crown's width and does not guess one: accept a small one with `suppress("max_overhang", why=..., box=...)`.
 
 A piece starts in the air where the part's surface has a low point above the first layer, with the material over it, and rises by more than a layer before it meets anything that reaches lower: the bottom of a mug's handle, a post that hangs from a lid. Its first layer is drawn on nothing and falls, where an overhang at least hangs on to the layer under it. `starts_in_air` gives the place and the height at which the piece joins the rest, one finding for each start. It is a warning, and none is made where the project's `[print]` table states `supports = true`; the report lists those starts all the same.
+
+### 1.4 A Part That Tips Over
+
+A tall part on a small foot is knocked off the bed by the nozzle, often hours into the print. QC takes the area round all that the first layer touches (its convex hull, so four legs count as the table between them), and how far the body can lean before its centre of mass is past the edge of that area. Under 8 degrees is a `tips_over` warning; a square tower gets there at about 7 times as tall as it is wide. A centre of mass outside the area is told as such: then only the bed's grip holds the part up.
+
+- A brim in the project's slicer settings (`brim_width` in `[slice]` or `[slice.prusaslicer]`) counts as part of the foot, and the finding names it. With supports planned in the print intent, or a raft, nothing is said.
+- Each body on the bed is judged alone; bodies whose boxes meet are taken as one.
+- What is judged is the finished shape, not each height on the way, and not how well the material sticks: a wide part can still come loose, and a warned one can print well with a clean bed.
+- `suppress("tips_over", why=...)` accepts it, and `[qc] severity` makes it an error or turns it off.
 
 ## 2 Limits and Their Layers
 
@@ -197,7 +211,7 @@ A part of an assembly (a folder the assembly's `parts` name) that states no pose
 
 The build-volume rule takes the part's extent in that pose. A part taller than the build height is an error, since no turn on the bed helps. A footprint that fits the bed as posed passes. A footprint that fits only when turned about the vertical is a warning that names the turn, trying a quarter turn first and then the smallest turn that fits. A footprint that fits at no turn is an error.
 
-Before a pose is declared, `maceff_agentcad poses PROJECT` measures the part's own pose beside the other axes (or beside each `--up DIR`): the height and whether it fits the printer, the area on the bed, the area that overhangs past the limit and is no bridge, the longest bridge, how many pieces start in the air (section 1.3), and for each declared feature the area of it that lies on the bed or overhangs. A sealing face, an optical face or one against skin should do neither, so declare such a face as a feature with a thin box round it first. The command ranks nothing and slices nothing: the overhang area says where support would touch, not how much of it there would be. Sliced with PrusaSlicer's automatic supports, three parts in six poses each kept their best and worst pose, with support touching a half to four fifths of the area given, but poses whose areas differed by less than about 40 % could change places; three poses with no overhang but a bridge of 8 mm or more still got some, so read the bridge column too. Slice the one or two poses that remain (`maceff_agentcad stage --slice`) before choosing.
+Before a pose is declared, `maceff_agentcad poses PROJECT` measures the part's own pose beside the other axes (or beside each `--up DIR`): the height and whether it fits the printer, the area on the bed, the area that overhangs past the limit and is no bridge, the longest bridge, how many pieces start in the air (section 1.3), at how many degrees of lean the part tips over (section 1.4; a brim is not counted, and a negative number is a part whose centre of mass is already outside its foot), and for each declared feature the area of it that lies on the bed or overhangs. A sealing face, an optical face or one against skin should do neither, so declare such a face as a feature with a thin box round it first. The command ranks nothing and slices nothing: the overhang area says where support would touch, not how much of it there would be. Sliced with PrusaSlicer's automatic supports, three parts in six poses each kept their best and worst pose, with support touching a half to four fifths of the area given, but poses whose areas differed by less than about 40 % could change places; three poses with no overhang but a bridge of 8 mm or more still got some, so read the bridge column too. Slice the one or two poses that remain (`maceff_agentcad stage --slice`) before choosing.
 
 ## 4 Reading a Report
 

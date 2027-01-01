@@ -41,6 +41,8 @@ Measured, on the part's mesh in its print pose:
 * ``starts_in_air``: a piece whose lowest point is above the first layer with nothing under it, unless
   the print intent plans supports.
 * ``sealed_room``, on a resin printer: a hollow with no opening at all, which keeps the liquid resin it was printed in.
+* ``tips_over``, on a filament printer: a body that stands on so little of the bed, for how high its centre of mass is,
+  that a small push or its own weight tips it, unless the print intent plans supports or a raft; a brim counts.
 
 A program's annotations (features with boxes and limits, suppressions with reasons, a print pose)
 attribute findings: a claimed finding names the feature and its declaring line and may be an
@@ -61,7 +63,7 @@ from maceff_agentcad.textfile import FileError
 #: Rules QC measures, with their default severity.
 RULES = {"build_volume": "error", "min_feature": "error", "min_wall": "warning", "max_overhang": "warning",
          "max_bridge": "warning", "starts_in_air": "warning", "mesh_complete": "warning",
-         "sealed_room": "warning"}
+         "sealed_room": "warning", "tips_over": "warning"}
 #: The limit each measured rule reads.
 LIMIT_OF = {"min_feature": "min_feature_mm", "min_wall": "min_wall_mm", "max_overhang": "max_overhang_deg",
             "max_bridge": "max_bridge_mm"}
@@ -1344,6 +1346,113 @@ def check_rooms(rooms: List[Dict[str, Any]], qs: QCSettings, ann: Annotated, tol
     return out
 
 
+#: A body that tips when leaned by less than this (degrees) is told. A square tower does from about 7 times as tall as wide.
+TIP_DEG = 8.0
+
+
+def measure_standing(mesh, first_layer: float = 0.2) -> List[Dict[str, Any]]:
+    """How firmly each body on the bed stands, from its shape alone: the area round all that its first layer touches (its
+    convex hull), its centre of mass, and how far it can lean before that is past the edge of the area. ``inside_mm`` is
+    the way from the centre of mass to the nearest edge, seen from above, and negative when it is outside. Bodies whose
+    boxes meet are taken as one, since they may hold each other; a body that starts above the first layer is left out."""
+    import numpy as np
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import ConvexHull, QhullError
+    points, rows = mesh.welded()
+    of = np.unique(_clusters_by_vertex(rows, len(points)), return_inverse=True)[1].reshape(-1)
+    n = int(of.max()) + 1
+    low, high = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    np.minimum.at(low, of, mesh.tri.min(axis=1))
+    np.maximum.at(high, of, mesh.tri.max(axis=1))
+    if n > 2000:                                              # a cloud of crumbs: read as one body
+        of, low, high = np.zeros_like(of), mesh.lo[None, :], mesh.hi[None, :]
+    else:
+        while True:                                           # a box round two bodies can meet a third
+            meet = ((low[:, None] <= high[None] + mesh.tolerance) & (low[None] <= high[:, None] + mesh.tolerance)).all(axis=2)
+            k, joined = connected_components(meet, directed=False)
+            if k == len(low):
+                break
+            of = joined[of]
+            low = np.array([low[joined == g].min(axis=0) for g in range(k)])
+            high = np.array([high[joined == g].max(axis=0) for g in range(k)])
+    bed = float(mesh.lo[2])
+    middle = (mesh.lo + mesh.hi) / 2.0
+    a, b, c = (mesh.tri[:, i] - middle for i in range(3))
+    volume = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0
+    loops = section_polygons(mesh, bed + first_layer / 2.0)
+    out = []
+    for g in range(len(low)):
+        on = [p for p in loops if (p.min(axis=0) >= low[g, :2] - mesh.tolerance).all()
+              and (p.max(axis=0) <= high[g, :2] + mesh.tolerance).all()]
+        whole = float(volume[of == g].sum())
+        if not on or low[g, 2] > bed + first_layer or whole * mesh.orient <= 0:
+            continue
+        centre = middle + ((a + b + c) / 4.0 * volume[:, None])[of == g].sum(axis=0) / whole
+        touch = np.concatenate(on)
+        try:
+            hull = ConvexHull(touch)
+        except QhullError:                                    # a line on the bed has no width
+            continue
+        inside = float(-(hull.equations[:, :2] @ centre[:2] + hull.equations[:, 2]).max())
+        spot = touch[hull.vertices].mean(axis=0)
+        size = touch.max(axis=0) - touch.min(axis=0)
+        out.append({"at": [float(spot[0]), float(spot[1]), bed], "touches_mm": [float(size[0]), float(size[1])],
+                    "height_mm": float(high[g, 2] - bed), "centre_of_mass": [float(v) for v in centre],
+                    "inside_mm": inside, "leans_deg": math.degrees(math.atan2(inside, float(centre[2]) - bed))})
+    return sorted(out, key=lambda s: s["leans_deg"])
+
+
+def _planned_hold(cfg) -> Tuple[float, str]:
+    """What the slicer's settings in the project add to a part's hold on the bed: a brim's width (mm), and a word for what
+    makes the question idle (``supports``, ``a raft``), or ""."""
+    wanted = dict(getattr(cfg, "slice_intent", None) or {})
+    wanted.update((getattr(cfg, "slice_targets", None) or {}).get("prusaslicer") or {})
+
+    def number(key):
+        value = wanted.get(key)
+        value = value.get("value", value.get("min")) if isinstance(value, dict) else value
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            return 0.0
+    kind = wanted.get("brim_type")
+    kind = kind.get("value") if isinstance(kind, dict) else kind
+    brim = number("brim_width") if kind in (None, "outer_only", "outer_and_inner") else 0.0
+    if (getattr(cfg, "print_intent", None) or {}).get("supports", False):
+        return brim, "supports"
+    return brim, "a raft" if number("raft_layers") > 0 else ""
+
+
+def check_standing(bodies: List[Dict[str, Any]], qs: QCSettings, ann: Annotated, pose, tol: float, brim: float = 0.0,
+                   held_by: str = "") -> Tuple[List[Tuple[Finding, Any, None]], List[Dict[str, Any]]]:
+    """A finding per body that a lean of less than ``TIP_DEG`` tips over, with a planned brim of ``brim`` mm counted as
+    part of what it stands on; none when ``held_by`` names supports or a raft. Each body is also returned with how it was judged."""
+    out, records = [], []
+    for s in bodies:
+        tall = s["centre_of_mass"][2] - s["at"][2]
+        inside = s["inside_mm"] + brim
+        leans = math.degrees(math.atan2(inside, tall))
+        records.append(dict(s, verdict="stands" if leans >= TIP_DEG else f"{held_by} planned" if held_by else "tips over"))
+        if leans >= TIP_DEG or held_by:
+            continue
+        point = _to_part_frame(s["at"], pose)
+        feat = ann.claim(point, tol)
+        name = f" {feat['name']!r} ({feat['source']})" if feat else ""
+        wide, deep = s["touches_mm"]
+        with_brim = f" and a {brim:g} mm brim" if brim else ""
+        how = (f"its centre of mass is {-inside:.1f} mm outside that, so only its grip on the bed holds it up" if inside < 0 else
+               f"a lean of {leans:.1f} degrees tips it over")
+        out.append((Finding(
+            "standing", qs.severity.get("tips_over", RULES["tips_over"]), f"{leans:.1f} deg", f">= {TIP_DEG:g} deg",
+            "a part that stands on little for its height is knocked off the bed by the nozzle", rule="tips_over",
+            layer="process default (fdm)", location=f"{_fmt_point(point)} in the part's frame", uncertainty=0.0,
+            fix="lay it down (maceff_agentcad poses compares), give it a wider foot, or plan a wider brim (brim_width in "
+                "[slice.prusaslicer])",
+            message=(f"the body{name} on the bed at {_fmt_point(point)} (part frame) is {s['height_mm']:.1f} mm tall and stands on "
+                     f"{wide:.1f} x {deep:.1f} mm{with_brim}: {how}"), **_claimed("standing", feat)), point, None))
+    return out, records
+
+
 def _loosened(ann: Annotated, lim) -> Tuple[List[Dict[str, Any]], List[Finding]]:
     """Each limit a feature sets looser than the layer below it, listed like a suppression; one
     loosened without a reason is also a warning."""
@@ -1477,6 +1586,12 @@ def run(cfg, stl: Optional[Path], qs: QCSettings, printer_override: Optional[str
         else:
             for rule in ("max_overhang", "starts_in_air"):
                 not_measured.setdefault(rule, "no overhang limit for this process (resin prints on supports)")
+        if printer.process == "resin":
+            if "tips_over" in qs.severity:
+                not_measured.setdefault("tips_over", "asked of filament prints only: a resin print hangs from its supports")
+        elif "tips_over" not in not_measured:
+            found, sampled["standing"] = check_standing(measure_standing(part, layer), qs, ann, pose, tol, *_planned_hold(cfg))
+            pairs += found
         if printer.process != "resin":
             if "sealed_room" in qs.severity:         # asked for: say why nothing comes of it
                 not_measured.setdefault("sealed_room", "asked of resin prints only: nothing liquid stays in the room of another")
