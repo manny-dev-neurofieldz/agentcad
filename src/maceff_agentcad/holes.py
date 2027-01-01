@@ -307,7 +307,7 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
         n = f["normal"]
         w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
         beside = [_dot([a - b for a, b in zip(c, foot)], w) for c in f["corners"]]
-        if min(beside) < 0 < max(beside):
+        if min(beside) < SAME_MM and max(beside) > -SAME_MM:       # one that begins at the axis, at a round end, counts
             along = [_dot(c, d) for c in f["corners"]]
             walls.append({"away": away, "low": min(along), "high": max(along), "normal": n, "way": w})
     out = []

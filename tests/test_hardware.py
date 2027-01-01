@@ -418,6 +418,15 @@ def test_a_slot_takes_the_nut_from_the_side(b, turn, wide, high, end, words):
         assert says[0][1] == f"its slot from +x, {wide:.2f} wide and {high:.2f} high, {words}"
 
 
+@pytest.mark.parametrize("turn", [0, 180])
+@pytest.mark.parametrize("back, words", [(0, "ends too close behind the hole"), (0.5, "ends too close behind the hole"), (1.5, "takes the nut with")])
+def test_a_round_end_on_the_hole_keeps_the_nut_off_it(b, turn, back, words):
+    """A slot drawn with a slot tool round the hole's own axis: the nut's corner meets the round end before the nut is over the hole."""
+    slot = b.Pos((20 - back) / 2, 0, 5.35) * b.Box(20 + back, 5.7, 2.7) + b.Pos(-back, 0, 5.35) * b.Cylinder(2.85, 2.7)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), slot, turn=(0, 0, turn))
+    assert len(says) == 2 and all(words in s[1] for s in says)
+
+
 def test_a_channel_holds_the_nut_and_a_closed_room_is_not_told(b):
     channel = b.Pos(0, 0, 8.75) * b.Box(20, 5.7, 2.5)
     assert _block_says(b, _bore(b, 3.4, 0, 10), channel)[0] == [
