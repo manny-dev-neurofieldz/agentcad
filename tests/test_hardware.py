@@ -861,3 +861,38 @@ def test_the_command_without_a_size(b, capsys, tmp_path):
     for argv, words in (((), "--part"), (("--part", tmp_path / "p.step", "--over", 2), "--over"), (("--printed", LIBRARY), "name a size")):
         code, out, err = _run(capsys, *argv)
         assert code == 2 and err.startswith("Error: ") and words in err
+
+
+@pytest.mark.parametrize("size", hardware.TABLE)
+def test_a_width_just_at_a_limit_is_judged_the_same_a_hair_to_either_side(size):
+    """Widths read from a part are a hair off those drawn; found by Bez at 2.65, 3.65 and 4.7."""
+    t = hardware.TABLE[size]
+    near = hardware.NEAR_MM
+    at = {"thread": [t["thread"] - near, t["thread"] + max(0.2 * t["pitch"], near)], "between": [t["d"]],
+          "passes": [x - near for x in t["clearance"]] + [t["clearance"][2] + near]}
+    for word, widths in at.items():
+        for mm in widths:
+            told = {hardware._in_the_hole(t, mm + off) for off in (-1e-8, -1e-12, 0, 1e-12, 1e-8)}
+            assert len(told) == 1 and told.pop()[0] == word, (mm, word)
+    for outside, bore, _, lengths in t["insert"]:
+        for mm, words in ((bore - hardware.INSERT_LESS_MM, "takes an insert"), (bore + near, "takes an insert"), (bore + hardware.INSERT_MORE_MM, "wider than an insert" if size != "M3" or bore > 4 else "an insert")):
+            told = {tuple(hardware._insert(t, mm + off, 30.0, True)) for off in (-1e-8, -1e-12, 0, 1e-12, 1e-8)}
+            assert len(told) == 1 and words in " ".join(told.pop()), (mm, words)
+
+
+@pytest.mark.parametrize("off", [-1e-8, 0, 1e-8])
+def test_a_pocket_drawn_just_as_wide_as_the_head_or_the_nut_takes_it(b, off):
+    head = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(2.84 + off, 4))["holes"][0]["says"]
+    assert "pocket takes a socket head" in head[1] and "no head" not in " ".join(head)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), _hex(b, 5.5 + off, 7.6, 10))
+    assert "takes the nut with 0.00 of play" in says[0][1]
+
+
+def test_every_width_in_steps_of_a_twentieth_is_judged_as_by_hand(b):
+    """What each width does for each screw, worked out in whole hundredths, where there is no hair."""
+    for size, t in hardware.TABLE.items():
+        h = {k: round(100 * v) for k, v in (("thread", t["thread"]), ("d", t["d"]), ("close", t["clearance"][0]), ("loose", t["clearance"][2]))}
+        for c in range(100, 1101, 5):
+            want = "narrow" if c < h["thread"] - 5 else "thread" if c <= h["thread"] + max(20 * t["pitch"], 5) else "between" if c <= h["d"] else \
+                "binds" if c < h["close"] - 5 else "passes" if c <= h["loose"] + 5 else "wide"
+            assert hardware._in_the_hole(t, 2 * (c / 200))[0] == want, (size, c)

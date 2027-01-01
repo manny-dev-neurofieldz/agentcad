@@ -148,19 +148,29 @@ def told(found: Mapping[str, Any]) -> List[str]:
     return lines
 
 
+def _least(mm: float, limit: float) -> bool:
+    """Whether a width read from a part reaches a limit: one drawn just there is read a hair off it."""
+    return mm >= limit - 1e-6
+
+
+def _most(mm: float, limit: float) -> bool:
+    """Whether a width read from a part stays within a limit, in the same way."""
+    return mm <= limit + 1e-6
+
+
 def _in_the_hole(t: Mapping[str, Any], across: float) -> Tuple[str, str]:
     """What the screw does in a hole this wide: a word for a program, and the same said."""
     close, normal, loose = t["clearance"]
-    if across < t["thread"] - NEAR_MM:
+    if not _least(across, t["thread"] - NEAR_MM):
         return "narrow", f"too narrow: {t['thread']:g} is the hole to cut its thread in"
-    if across <= t["thread"] + max(0.2 * t["pitch"], NEAR_MM):      # close to where a nut's thread may still begin
+    if _most(across, t["thread"] + max(0.2 * t["pitch"], NEAR_MM)):      # close to where a nut's thread may still begin
         return "thread", f"its thread can be cut here ({t['thread']:g} wanted)"
-    if across <= t["d"]:
+    if _most(across, t["d"]):
         return "between", f"neither: too wide for a good thread ({t['thread']:g}), too narrow for the screw to pass"
-    if across < close - NEAR_MM:
+    if not _least(across, close - NEAR_MM):
         return "binds", f"binds: {close:g} is the least it passes freely"
-    if across <= loose + NEAR_MM:
-        name, mm = [c for c in zip(("close", "normal", "loose"), t["clearance"]) if across >= c[1] - NEAR_MM][-1]
+    if _most(across, loose + NEAR_MM):
+        name, mm = [c for c in zip(("close", "normal", "loose"), t["clearance"]) if _least(across, c[1] - NEAR_MM)][-1]
         return "passes", f"passes, as in a {name} hole ({mm:g})"
     return "wide", f"passes with {across - t['d']:.2f} of play, more than in a loose hole ({loose:g})"
 
@@ -168,7 +178,7 @@ def _in_the_hole(t: Mapping[str, Any], across: float) -> Tuple[str, str]:
 def _inserts(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[Tuple[float, Tuple[float, ...], List[float]]]:
     """The inserts a hole this wide takes: how wide each is, its usual lengths, and those there is depth for."""
     return [(outside, lengths, [v for v in lengths if v + (0 if through else 1) <= deep + 1e-6]) for outside, hole, _, lengths in t["insert"]
-            if hole - INSERT_LESS_MM - 1e-6 <= across <= hole + NEAR_MM + 1e-6]
+            if _least(across, hole - INSERT_LESS_MM) and _most(across, hole + NEAR_MM)]
 
 
 def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[str]:
@@ -178,7 +188,7 @@ def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> 
         out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
                    f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
     return out or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
-                   if 0 < across - hole <= INSERT_MORE_MM + 1e-6]
+                   if across > hole and _most(across, hole + INSERT_MORE_MM)]
 
 
 def _past(skin: float) -> str:
@@ -224,12 +234,12 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
             wide = 2 * p["r_low"] + change
             inserts = _insert(t, wide, p["high"] - p["low"], True)
             out += [f"its {wide:.2f} pocket{past} {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
-            if t["d"] < wide <= t["clearance"][2] + NEAR_MM and not inserts:
+            if t["d"] < wide and _most(wide, t["clearance"][2] + NEAR_MM) and not inserts:
                 continue                           # the screw's own way into its thread, no pocket
             took = []
             for head in ("socket", "button"):
-                if t[head] and wide >= t[head][0]:
-                    rubs = "" if wide >= t[head][0] + play - NEAR_MM else f", tight: {t[head][0] + play:.2f} lets it follow the screw"
+                if t[head] and _least(wide, t[head][0]):
+                    rubs = "" if _least(wide, t[head][0] + play - NEAR_MM) else f", tight: {t[head][0] + play:.2f} lets it follow the screw"
                     took.append(f"a {head} head, {_below(deep - t[head][1])}{rubs}")
             least = min(t[h][0] for h in ("socket", "button") if t[h])
             if took:
@@ -239,10 +249,10 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
                 out.append(f"its {wide:.2f} pocket{past} takes no head: the smallest is {least:g} across")
         elif p["kind"] == "cone" and outer > inner and abs(inner - narrow["r_low"]) < 1e-3 and t["countersunk"]:
             wide, head = 2 * outer + change, t["countersunk"][0]
-            if wide < (across + head) / 2:
+            if not _least(wide, (across + head) / 2):
                 continue                           # a broken edge, no seat for a head
             bore = min((2 * min(q["r_low"], q["r_high"]) + change for q in on_the_way), default=head)
-            if bore < head - NEAR_MM:
+            if not _least(bore, head - NEAR_MM):
                 out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: only a head narrower than that gets in, and a countersunk one "
                            f"is up to {head:g} across")
                 continue
@@ -261,33 +271,33 @@ def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
     sharp = flats / math.cos(math.pi / 6)
 
     def held(wide):
-        return (f"lets the nut ({flats:g}) turn" if wide >= sharp else f"takes the nut, which may turn in it ({NUT_CORNERS_MM[size]:g} across its corners at least)"
-                if wide >= NUT_CORNERS_MM[size] else f"takes the nut with {wide - flats:.2f} of play")
+        return (f"lets the nut ({flats:g}) turn" if _least(wide, sharp) else f"takes the nut, which may turn in it ({NUT_CORNERS_MM[size]:g} across its corners at least)"
+                if _least(wide, NUT_CORNERS_MM[size]) else f"takes the nut with {max(wide - flats, 0):.2f} of play")
     for x in hole.get("hexagons") or []:
         wide = x["flats"] + change
         pocket = f"its six-sided pocket, {wide:.2f} across the flats,{_past(x['skin'])}"
-        if wide < flats:
+        if not _least(wide, flats):
             out.append(f"{pocket} is too narrow for the nut ({flats:g})")
             continue
         turns = held(wide)
-        if x["way"] is not None and x["way"] + change < sharp:
+        if x["way"] is not None and not _least(x["way"] + change, sharp):
             where = "is closed inside the part" if x["way"] == 0 else f"is reached only through {x['way'] + change:.2f}, and the nut is {sharp:.2f} across its corners"
             out.append(f"{pocket} {turns}, but {where}: the nut has to go in during the print")
         else:
             out.append(f"{pocket} {turns}, {_below(abs(x['mouth'] - x['floor']) - thick)}")
     for x in hole.get("nut_slots") or []:
         wide, high = x["width"] + change, x["high"] - x["low"]
-        if not flats - REACH_MM <= wide <= sharp + REACH_MM or not x["roof"] and high < thick / 2:
+        if not (_least(wide, flats - REACH_MM) and _most(wide, sharp + REACH_MM)) or not x["roof"] and not _least(high, thick / 2):
             continue                               # a channel of the part, not a nut's
         slot = f"its {'slot' if x['roof'] else 'channel'} from {' and '.join(sorted(_way(w)[0] for w in x['from']))}, {wide:.2f} wide and {high:.2f} high,{_past(x['skin'])}"
-        if wide < flats:
+        if not _least(wide, flats):
             out.append(f"{slot} is too narrow for the nut ({flats:g})")
-        elif x["roof"] and high < thick:
+        elif x["roof"] and not _least(high, thick):
             out.append(f"{slot} is too low for the nut ({thick:g} thick)")
-        elif x["room"] + change < flats:
+        elif not _least(x["room"] + change, flats):
             out.append(f"{slot} ends too close behind the hole: the nut ({flats:g}) doesn't get over it")
         else:
-            out.append(f"{slot} {held(wide)}" + (f" and {high - thick:.2f} along the screw" if x["roof"] else f", {_below(high - thick)}"))
+            out.append(f"{slot} {held(wide)}" + (f" and {max(high - thick, 0):.2f} along the screw" if x["roof"] else f", {_below(high - thick)}"))
     return out
 
 
@@ -298,11 +308,11 @@ def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, A
     sharp = flats / math.cos(math.pi / 6)
     out = []
     for x in hole.get("hexagons") or []:
-        if x["flats"] + change >= flats:
+        if _least(x["flats"] + change, flats):
             out.append({"above": x["floor"] >= hole["high"] - 1e-3, "at": x["floor"]})
     for x in hole.get("nut_slots") or []:
         wide, high = x["width"] + change, x["high"] - x["low"]
-        if flats <= wide <= sharp + REACH_MM and x["room"] + change >= flats and high >= (thick if x["roof"] else thick / 2):
+        if _least(wide, flats) and _most(wide, sharp + REACH_MM) and _least(x["room"] + change, flats) and _least(high, thick if x["roof"] else thick / 2):
             above = x["low"] >= hole["high"] - 1e-3
             out.append({"above": above, "at": x["low"] if above else x["high"]})
     return out
@@ -353,7 +363,7 @@ def _round_inserts(t: Mapping[str, Any], hole: Mapping[str, Any], narrow: Mappin
                 continue
             takes = {outside for outside, *_ in _inserts(t, wide, math.inf, True)}
             asks = [(bore, wall) for outside, bore, wall, lengths in t["insert"] if lengths[0] <= p["high"] - p["low"] + 1e-6
-                    and (outside in takes if takes else 0 < wide - bore <= INSERT_MORE_MM + 1e-6)]
+                    and (outside in takes if takes else wide > bore and _most(wide, bore + INSERT_MORE_MM))]
             if not asks:
                 continue
             least = h["shell"](p["low"], p["high"], p["r_low"])
@@ -472,7 +482,7 @@ def _judged(size: str, h: Mapping[str, Any], change: float, long: Optional[float
     narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
     drawn = 2 * narrow["r_low"] if narrow else h["width"]
     across = drawn + change
-    if not least - 1e-6 <= across <= most + 1e-6:
+    if not (_least(across, least) and _most(across, most)):
         return drawn, []
     says = list(_in_the_hole(t, across))
     if narrow:
