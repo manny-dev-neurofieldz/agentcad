@@ -42,6 +42,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad gcode supports`: Where supports touch each object: contact bands (bed frame)
 - `maceff_agentcad gcode thumbnails`: Write the thumbnails a .bgcode carries
 - `maceff_agentcad gcode view`: A standalone page of the toolpaths: feature colours, toggles, layer range
+- `maceff_agentcad hardware`: The holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert
 - `maceff_agentcad info`: Show engine and environment info
 - `maceff_agentcad new-project`: Create a design project folder
 - `maceff_agentcad open`: Print project path
@@ -331,7 +332,7 @@ Commands: `maceff_agentcad info`
 
 ### maceff-agentcad-fit: Fit and Mates: Testing a Mate with Both Bodies
 
-Commands: `maceff_agentcad fit`
+Commands: `maceff_agentcad fit`, `maceff_agentcad hardware`
 
 **1 Declaring Mates**
 - Where is a mate declared, and what does each part state about its side?
@@ -367,6 +368,10 @@ Commands: `maceff_agentcad fit`
 **4.1 The Gap Once Printed**
 - What is left of a gap when both parts miss their design as earlier prints did?
 - For which gaps does that forecast hold, and what does it leave unchanged?
+
+**4.2 Screws, Nuts and Inserts**
+- How large are the hole for a screw, the pocket for its head or nut, and the hole for a heat-set insert, and what is drawn to get them?
+- Does a screw pass, bind or find room for its thread in the holes of a part that is drawn already, and does its head sit in the pocket?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?

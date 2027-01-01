@@ -1,0 +1,255 @@
+"""Holes and pockets for metric screws, nuts, washers and heat-set inserts, as sizes to draw.
+
+The sizes come from the standards named in each row (ISO 273, 4762, 7380-1, 10642, 4032, 7089) and, for the inserts, from
+what CNC Kitchen asks for. They are the sizes wanted on the print. ``sizes`` adds to each what a printer takes away,
+where prints were measured (``records.printed_change``). ``in_part`` asks it the other way round: what a screw the
+reader names does in each hole of a part. A hole is never given a screw's name unasked: one of 2, 5 or 10 mm
+may as well be for a pin or a shaft.
+"""
+import math
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+#: Each size: thread diameter and pitch; the clearance hole close, normal and loose (ISO 273); the hole for a thread cut
+#: or formed in the plastic (diameter less pitch); each head's widest diameter and height (socket: ISO 4762, knurled;
+#: button: ISO 7380-1; countersunk: ISO 10642, the theoretical sharp diameter of its 90 degree cone); the nut across its
+#: flats and its thickness (ISO 4032); the washer's outside and thickness (ISO 7089); each width of insert:
+#: its outside, its hole and the wall around it (CNC Kitchen), and the usual lengths (theirs and ruthex's). A largest size where the standard gives limits. None: not in the standard.
+TABLE: Dict[str, Dict[str, Any]] = {
+    "M2": dict(d=2.0, pitch=0.4, clearance=(2.2, 2.4, 2.6), thread=1.6, socket=(3.98, 2.0), button=None, countersunk=None,
+               nut=(4.0, 1.6), washer=(5.0, 0.35), insert=((3.6, 3.2, 1.3, (3.0, 4.0)),)),
+    "M2.5": dict(d=2.5, pitch=0.45, clearance=(2.7, 2.9, 3.1), thread=2.05, socket=(4.68, 2.5), button=None, countersunk=None,
+                 nut=(5.0, 2.0), washer=(6.0, 0.55), insert=((4.6, 4.0, 1.6, (4.0, 5.7)),)),
+    "M3": dict(d=3.0, pitch=0.5, clearance=(3.2, 3.4, 3.6), thread=2.5, socket=(5.68, 3.0), button=(5.7, 1.65),
+               countersunk=(6.72, 1.86), nut=(5.5, 2.4), washer=(7.0, 0.55), insert=((4.6, 4.0, 1.6, (3.0, 4.0, 5.7)), (5.0, 4.4, 1.6, (4.0,)))),
+    "M4": dict(d=4.0, pitch=0.7, clearance=(4.3, 4.5, 4.8), thread=3.3, socket=(7.22, 4.0), button=(7.6, 2.2),
+               countersunk=(8.96, 2.48), nut=(7.0, 3.2), washer=(9.0, 0.9), insert=((6.3, 5.7, 2.1, (4.0, 8.1)),)),
+    "M5": dict(d=5.0, pitch=0.8, clearance=(5.3, 5.5, 5.8), thread=4.2, socket=(8.72, 5.0), button=(9.5, 2.75),
+               countersunk=(11.2, 3.1), nut=(8.0, 4.7), washer=(10.0, 1.1), insert=((7.1, 6.5, 2.6, (5.8, 9.5)),)),
+    "M6": dict(d=6.0, pitch=1.0, clearance=(6.4, 6.6, 7.0), thread=5.0, socket=(10.22, 6.0), button=(10.5, 3.3),
+               countersunk=(13.44, 3.72), nut=(10.0, 5.2), washer=(12.0, 1.8), insert=((8.7, 8.1, 3.3, (6.8, 12.7)),)),
+    "M8": dict(d=8.0, pitch=1.25, clearance=(8.4, 9.0, 10.0), thread=6.75, socket=(13.27, 8.0), button=(14.0, 4.4),
+               countersunk=(17.92, 4.96), nut=(13.0, 6.8), washer=(16.0, 1.8), insert=((10.2, 9.7, 4.5, (12.7,)),)),
+}
+
+#: What a nut's pocket has over the nut, across the flats: the nut drops in and doesn't turn.
+NUT_PLAY_MM = 0.2
+#: How far from its size (mm) a hole still counts as that size.
+NEAR_MM = 0.05
+#: How much narrower than CNC Kitchen's an insert's hole may be: ruthex asks for that.
+INSERT_LESS_MM = 0.1
+#: How much wider than an insert asks for a hole may be and still be told beside it: about what a print takes away again.
+INSERT_MORE_MM = 0.3
+#: How far past a screw's narrowest and widest hole (mm) a hole is still judged for it.
+REACH_MM = 0.3
+
+
+def _or(words: Sequence[str]) -> str:
+    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
+
+
+def find(name: str) -> str:
+    """The table's name for a size as it is written: ``m3``, ``3``, ``M3x0.5`` and ``M3x12`` are all ``M3``. A
+    ``ValueError`` names the sizes there are."""
+    said = str(name).strip().upper().replace(",", ".").partition("X")[0].strip()
+    said = said if said.startswith("M") else f"M{said}"
+    if said.endswith(".0"):
+        said = said[:-2]
+    if said not in TABLE:
+        raise ValueError(f"no hardware size {name!r}; there are: {', '.join(TABLE)}")
+    return said
+
+
+def sizes(name: str, printed: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A size's holes and pockets: each row's ``what``, ``mm`` across as it must be on the print, ``deep_mm`` where
+    something goes into it, the ``source`` and, with ``printed`` (``records.printed_change``), ``draw_mm``: what to draw so
+    that the printer's own miss leaves that size."""
+    size = find(name)
+    t = TABLE[size]
+    close, normal, loose = t["clearance"]
+    play = normal - t["d"]                     # a screw that can move this far in its hole takes its head along
+    rows: List[Dict[str, Any]] = [
+        dict(what="clearance hole, close", mm=close, source="ISO 273"),
+        dict(what="clearance hole, normal", mm=normal, source="ISO 273"),
+        dict(what="clearance hole, loose", mm=loose, source="ISO 273"),
+        dict(what="hole to cut the thread in", mm=t["thread"], source="diameter less pitch")]
+    for head, label, standard in (("socket", "socket head pocket", "ISO 4762"), ("button", "button head pocket", "ISO 7380-1")):
+        if t[head]:
+            across, high = t[head]
+            rows.append(dict(what=label, mm=across + play, deep_mm=high, source=f"{standard} head {across:g}, and the normal hole's play"))
+    if t["countersunk"]:
+        across, _ = t["countersunk"]
+        older = 2 * t["d"]                     # the DIN 7991 head, still sold under the newer number
+        rows.append(dict(what="countersink, 90 degrees", mm=across, deep_mm=(across - normal) / 2,
+                         source=f"ISO 10642, sharp edge, down to the normal hole; an older DIN 7991 head, {older:g} across, "
+                                f"sits {(across - older) / 2:.2f} deeper"))
+    flats, thick = t["nut"]
+    rows.append(dict(what="nut pocket, across the flats", mm=flats + NUT_PLAY_MM, deep_mm=thick,
+                     source=f"ISO 4032 nut {flats:g}, {NUT_PLAY_MM:g} play; {(flats + NUT_PLAY_MM) / math.cos(math.pi / 6):.2f} across the corners"))
+    across, thick = t["washer"]
+    rows.append(dict(what="washer pocket", mm=across + play, deep_mm=thick, source=f"ISO 7089 washer {across:g}, and the normal hole's play"))
+    for outside, hole, wall, lengths in t["insert"]:
+        said = [f"{v:g}" for v in lengths]
+        rows.append(dict(what=f"hole for an insert {outside:g} wide", mm=hole,
+                         source=f"CNC Kitchen; the insert {_or(said)} long, its hole "
+                                f"1 deeper, {wall:g} of wall around it; ruthex asks for up to 0.1 less"))
+    for row in rows:
+        row["mm"] = round(row["mm"], 3)
+        if "deep_mm" in row:
+            row["deep_mm"] = round(row["deep_mm"], 3)
+        if printed is not None:
+            row["draw_mm"] = round(row["mm"] - printed["hole_mm"], 2)
+    return {"schema": "maceff_agentcad.hardware/1", "size": size, "pitch_mm": t["pitch"], "rows": rows,
+            **({"printed": {k: printed[k] for k in ("printer", "material", "hole_mm", "disagree")}} if printed is not None else {})}
+
+
+def told(found: Mapping[str, Any]) -> List[str]:
+    """``sizes`` as lines of text."""
+    printed = found.get("printed")
+    lines = [f"{found['size']} (pitch {found['pitch_mm']:g}), mm across:"]
+    for row in found["rows"]:
+        deep = f" x {row['deep_mm']:g} deep" if "deep_mm" in row else ""
+        draw = f" -> draw {row['draw_mm']:.2f}" if printed else ""
+        lines.append(f"  {row['what']:<29} {row['mm']:>5.2f}{deep}{draw}   ({row['source']})")
+    if printed:
+        lines.append(f"drawn for {_whose(printed)}")
+        if "hole" in printed["disagree"]:
+            lines.append("  the holes measured disagree: go by the sizes near this one (maceff_agentcad records measured)")
+    else:
+        lines.append("These are the sizes wanted on the print, and a printed hole comes out smaller than drawn: "
+                     "--printed LIBRARY says what to draw, from sizes measured on your prints")
+    return lines
+
+
+def _in_the_hole(t: Mapping[str, Any], across: float) -> Tuple[str, str]:
+    """What the screw does in a hole this wide: a word for a program, and the same said."""
+    close, normal, loose = t["clearance"]
+    if across < t["thread"] - NEAR_MM:
+        return "narrow", f"too narrow: {t['thread']:g} is the hole to cut its thread in"
+    if across <= t["thread"] + max(0.2 * t["pitch"], NEAR_MM):      # close to where a nut's thread may still begin
+        return "thread", f"its thread can be cut here ({t['thread']:g} wanted)"
+    if across <= t["d"]:
+        return "between", f"neither: too wide for a good thread ({t['thread']:g}), too narrow for the screw to pass"
+    if across < close - NEAR_MM:
+        return "binds", f"binds: {close:g} is the least it passes freely"
+    if across <= loose + NEAR_MM:
+        name, mm = [c for c in zip(("close", "normal", "loose"), t["clearance"]) if across >= c[1] - NEAR_MM][-1]
+        return "passes", f"passes, as in a {name} hole ({mm:g})"
+    return "wide", f"passes with {across - t['d']:.2f} of play, more than in a loose hole ({loose:g})"
+
+
+def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[str]:
+    out = []
+    for outside, hole, _, lengths in t["insert"]:
+        if hole - INSERT_LESS_MM - 1e-6 <= across <= hole + NEAR_MM + 1e-6:
+            room = [f"{v:g}" for v in lengths if v + (0 if through else 1) <= deep + 1e-6]
+            out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
+                       f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
+    return out or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
+                   if 0 < across - hole <= INSERT_MORE_MM + 1e-6]
+
+
+def _below(mm: float) -> str:
+    return "flush" if abs(mm) < NEAR_MM else f"{mm:.2f} below the face" if mm > 0 else f"standing {-mm:.2f} out"
+
+
+def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> List[str]:
+    """What the wider steps of a hole take: a head in a round pocket, a countersunk one in a cone that opens outward."""
+    out, play = [], max(across - t["d"], 0.0)         # a screw in its own thread stays in the middle
+    for p in hole["steps"]:
+        if p is narrow:
+            continue
+        above = p["low"] >= narrow["high"] - 1e-3
+        outer, inner = (p["r_high"], p["r_low"]) if above else (p["r_low"], p["r_high"])
+        deep = (hole["high"] - p["low"]) if above else (p["high"] - hole["low"])
+        on_the_way = [q for q in hole["steps"] if (q["low"] >= p["high"] - 1e-3 if above else q["high"] <= p["low"] + 1e-3)]
+        if hole["open"][1 if above else 0] is False or any(min(q["r_low"], q["r_high"]) < outer - 1e-3 for q in on_the_way):
+            continue                               # a ring inside the hole, or a closed end: nothing gets there
+        if p["kind"] == "cylinder" and p["r_low"] > narrow["r_low"] + 1e-3:
+            wide = 2 * p["r_low"] + change
+            inserts = _insert(t, wide, p["high"] - p["low"], True)
+            out += [f"its {wide:.2f} pocket {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
+            took = []
+            for head in ("socket", "button"):
+                if t[head] and wide >= t[head][0]:
+                    rubs = "" if wide >= t[head][0] + play - NEAR_MM else f", tight: {t[head][0] + play:.2f} lets it follow the screw"
+                    took.append(f"a {head} head, {_below(deep - t[head][1])}{rubs}")
+            least = min(t[h][0] for h in ("socket", "button") if t[h])
+            if took:
+                out.append(f"its {wide:.2f} pocket takes {'; '.join(took)}")
+            elif not inserts:
+                out.append(f"its {wide:.2f} pocket takes no head: the smallest is {least:g} across")
+        elif p["kind"] == "cone" and outer > inner and abs(inner - narrow["r_low"]) < 1e-3 and t["countersunk"]:
+            wide, head = 2 * outer + change, t["countersunk"][0]
+            if wide < (across + head) / 2:
+                continue                           # a broken edge, no seat for a head
+            bore = min((2 * min(q["r_low"], q["r_high"]) + change for q in on_the_way), default=head)
+            if bore < head - NEAR_MM:
+                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: a countersunk head, up to {head:g} across, doesn't get in")
+                continue
+            angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
+            sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
+            out.append(f"its {wide:.2f} countersink takes a countersunk head, {_below(sunk)}" if abs(angle - 90) < 2 else
+                       f"its countersink is {angle:.3g} degrees: a metric countersunk head is 90")
+    return out
+
+
+def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """What a screw of this size does in each hole of a part (``holes.read_holes``): in those near its size, whether it
+    passes, binds or can cut its thread, and what the wider steps take. With ``printed`` the holes are judged as they come
+    out of the printer. ``others`` are the widths of the holes that are not near it, so that none is left out unsaid."""
+    from maceff_agentcad.holes import alike
+
+    size = find(name)
+    t, change = TABLE[size], printed["hole_mm"] if printed is not None else 0.0
+    least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
+    near, others = [], []
+    for line, same in alike([h for h in holes if h["what"] in ("hole", "slot")]):
+        h = same[0]
+        round_ones = [p for p in h["steps"] if p["kind"] == "cylinder"]
+        if h["what"] == "hole" and not round_ones:
+            continue                               # a cone by itself has no width to pass
+        narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
+        drawn = 2 * narrow["r_low"] if narrow else h["width"]
+        across = drawn + change
+        if not least <= across <= most:
+            others += [round(drawn, 3)] * len(same)
+            continue
+        verdict, words = _in_the_hole(t, across)
+        says = [words]
+        if narrow:
+            blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
+            says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
+            says += _heads(t, across, h, narrow, change)
+        near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
+                     "verdict": verdict, "says": says})
+    return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),
+            **({"printed": {k: printed[k] for k in ("printer", "material", "hole_mm", "disagree")}} if printed is not None else {})}
+
+
+def _whose(printed: Mapping[str, Any]) -> str:
+    off = round(printed["hole_mm"], 2)
+    who = f"{printed['printer'] or 'no printer named'}, {printed['material'] or 'no material named'}"
+    return f"{who}: its holes come out {abs(off):.2f} mm {'large' if off > 0 else 'small'} on average"
+
+
+def told_in_part(found: Mapping[str, Any]) -> List[str]:
+    """``in_part`` as lines of text."""
+    printed = found.get("printed")
+    lines = [f"{found['size']} in the holes near its size, {'as printed' if printed else 'as drawn'}:"] if found["holes"] else \
+            [f"no hole of this part is near {found['size']}"]
+    for h in found["holes"]:
+        lines.append(f"  {h['line']}")
+        if printed:
+            lines.append(f"    {h['across_mm']:.2f} across once printed")
+        lines += [f"    {words}" for words in h["says"]]
+    if found["others"]:
+        widths = sorted(set(found["others"]))
+        said = ", ".join(f"{w:g}" for w in widths[:12]) + (f" and {len(widths) - 12} more widths" if len(widths) > 12 else "")
+        lines.append(f"not near {found['size']}: {len(found['others'])} other hole(s), {said} across")
+    if printed:
+        lines.append(f"judged for {_whose(printed)}")
+        if "hole" in printed["disagree"]:
+            lines.append("  the holes measured disagree: go by the sizes near this one (maceff_agentcad records measured)")
+    elif found["holes"]:
+        lines.append("A printed hole comes out smaller than drawn: --printed LIBRARY judges them as they come out, from sizes measured on your prints")
+    return lines

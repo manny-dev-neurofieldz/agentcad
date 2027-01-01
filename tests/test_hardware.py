@@ -1,0 +1,233 @@
+"""maceff_agentcad hardware: the holes and pockets for a screw, its nut and an insert, held against another table."""
+
+import csv
+import json
+from pathlib import Path
+
+import pytest
+
+from maceff_agentcad import hardware
+from maceff_agentcad.cli import main
+
+LIBRARY = Path(__file__).parent / "data" / "records_library"
+
+
+def _run(capsys, *argv):
+    try:
+        code = main(["hardware", *map(str, argv)])
+    except SystemExit as e:                     # how it ends where the exit status isn't 0
+        code = e.code
+    out = capsys.readouterr()
+    return code or 0, out.out, out.err
+
+
+def _rows(size, **kw):
+    return {r["what"]: r for r in hardware.sizes(size, **kw)["rows"]}
+
+
+@pytest.mark.parametrize("name, size", [("M3", "M3"), ("m3", "M3"), ("3", "M3"), ("M3x0.5", "M3"), ("M3x12", "M3"),
+                                        ("M2,5", "M2.5"), (" 2.5 ", "M2.5"), ("3.0", "M3")])
+def test_a_size_is_found_as_people_write_it(name, size):
+    assert hardware.find(name) == size
+
+
+@pytest.mark.parametrize("name", ["M7", "", "M", "M30", "1/4-20", "x"])
+def test_an_unknown_size_names_the_ones_there_are(name):
+    with pytest.raises(ValueError, match="M2, M2.5, M3, M4, M5, M6, M8"):
+        hardware.find(name)
+
+
+def table_rows(path):
+    with open(path, encoding="utf-8") as f:
+        return [{k.strip(): v for k, v in r.items() if k} for r in csv.DictReader(f)]
+
+
+def test_the_table_agrees_with_another_one():
+    """bd_warehouse keeps the same standards in its own tables, entered by other people."""
+    data = Path(pytest.importorskip("bd_warehouse").__file__).parent / "data"
+
+    def table(name):
+        with open(data / f"{name}.csv", encoding="utf-8") as f:
+            return {r["Size"].strip(): {k.strip(): v for k, v in r.items() if k} for r in csv.DictReader(f)}
+    holes, washers = table("clearance_hole_sizes"), table("plain_washer_parameters")
+    socket, button, nuts = table("socket_head_cap_parameters"), table("button_head_parameters"), table("hex_nut_parameters")
+    inserts = [r for r in table_rows(data / "heatset_nut_parameters.csv") if r.get("CNCKitchen:dc")]
+    for size, t in hardware.TABLE.items():
+        fine = f"{size}-{t['pitch']:g}"
+        assert t["clearance"] == tuple(float(holes[size][k]) for k in ("Close", "Normal", "Loose")), size
+        assert t["socket"] == tuple(float(socket[fine][f"iso4762:{k}"]) for k in ("dk", "k")), size
+        assert t["nut"] == tuple(float(nuts[fine][f"iso4032:{k}"]) for k in ("s", "m")), size
+        assert t["washer"] == tuple(float(washers[size][f"iso7089:{k}"]) for k in ("d2", "h")), size
+        theirs = {(float(r["CNCKitchen:s"]), float(r["CNCKitchen:dc"])) for r in inserts if r["Size"].startswith(fine + "-")}
+        assert {(outside, hole) for outside, hole, _, _ in t["insert"]} == theirs, size
+        if t["button"]:
+            assert t["button"] == tuple(float(button[fine][f"iso7380_1:{k}"]) for k in ("dk", "k")), size
+
+
+def test_what_goes_in_fits_and_its_pocket_follows_the_screw():
+    for size, t in hardware.TABLE.items():
+        close, normal, loose = t["clearance"]
+        assert t["d"] < close < normal < loose and t["thread"] == pytest.approx(t["d"] - t["pitch"])
+        rows = _rows(size)
+        assert rows["socket head pocket"]["mm"] == pytest.approx(t["socket"][0] + normal - t["d"])
+        assert rows["nut pocket, across the flats"]["mm"] > t["nut"][0]
+        for outside, hole, _, _ in t["insert"]:
+            assert t["d"] < rows[f"hole for an insert {outside:g} wide"]["mm"] == hole < outside
+        if t["countersunk"]:                         # a 90 degree cone from the sharp edge to the shank is that deep
+            across, high = t["countersunk"]
+            assert high == pytest.approx((across - t["d"]) / 2, abs=0.011), size
+            cone = rows["countersink, 90 degrees"]             # as drawn it ends at the hole, not at the shank
+            assert cone["mm"] - 2 * cone["deep_mm"] == pytest.approx(normal), size
+        assert ("button head pocket" in rows) == (t["button"] is not None)
+
+
+def test_what_to_draw_is_the_size_wanted_less_the_printers_miss():
+    small = {"printer": "MK4", "material": "PLA", "hole_mm": -0.15, "disagree": []}
+    rows = _rows("M3", printed=small)
+    assert rows["clearance hole, normal"]["draw_mm"] == 3.55
+    assert all(r["draw_mm"] == pytest.approx(r["mm"] + 0.15) for r in rows.values())
+    said = "\n".join(hardware.told(hardware.sizes("M3", {**small, "disagree": ["hole"]})))
+    assert "-> draw 3.55" in said and "holes come out 0.15 mm small" in said and "the holes measured disagree" in said
+
+
+def test_the_command(capsys, tmp_path):
+    code, out, err = _run(capsys, "m3")
+    assert code == 0 and "3.40" in out and "draw" not in out.splitlines()[2] and "--printed LIBRARY" in out
+    code, out, err = _run(capsys, "M3", "--printed", LIBRARY, "--json")
+    found = json.loads(out)
+    assert code == 0 and found["size"] == "M3" and found["printed"]["material"] == "PLA"
+    assert _run(capsys, "M7")[0] == 2
+    code, out, err = _run(capsys, "M3", "--printer", "MK4")
+    assert code == 0 and "--printer ignored" in err
+    (tmp_path / "job.toml").write_text('[job]\ndate = "2026-01-31"\n[[item]]\npart = "clip"\n', encoding="utf-8")
+    code, out, err = _run(capsys, "M3", "--printed", tmp_path)
+    assert code == 2 and "examples/size_coupon" in err
+
+
+# --- what a screw does in the holes of a part -----------------------------------------------------------------------------
+
+SMALL = {"printer": "MK4", "material": "PLA", "hole_mm": -0.15, "disagree": []}
+
+
+@pytest.fixture
+def b():
+    return pytest.importorskip("build123d")
+
+
+def _judged(b, *tools, size="M3", printed=None, box=(40, 40, 10)):
+    from maceff_agentcad.holes import read_holes
+    part = b.Box(*box)
+    for tool in tools:
+        part = part - tool
+    return hardware.in_part(size, read_holes(part), printed)
+
+
+@pytest.mark.parametrize("wide, verdict", [(2.3, "narrow"), (2.5, "thread"), (2.6, "thread"), (2.8, "between"), (3.0, "between"),
+                                           (3.1, "binds"), (3.2, "passes"), (3.4, "passes"), (3.6, "passes"), (3.8, "wide")])
+def test_what_a_screw_does_in_a_hole_goes_by_its_width(b, wide, verdict):
+    found = _judged(b, b.Cylinder(wide / 2, 10))
+    assert [(h["verdict"], h["drawn_mm"]) for h in found["holes"]] == [(verdict, wide)] and not found["others"]
+
+
+def test_a_hole_that_passes_as_drawn_can_bind_once_printed(b):
+    hole = b.Cylinder(1.6, 10)
+    assert _judged(b, hole)["holes"][0]["verdict"] == "passes"
+    found = _judged(b, hole, printed=SMALL)
+    assert found["holes"][0]["verdict"] == "binds" and found["holes"][0]["across_mm"] == 3.05
+    said = "\n".join(hardware.told_in_part(found))
+    assert "3.05 across once printed" in said and "3.2 is the least" in said and "MK4, PLA: its holes come out 0.15 mm small" in said
+
+
+def test_holes_that_are_not_near_the_screw_are_counted(b):
+    found = _judged(b, b.Cylinder(4, 10), b.Pos(12, 0, 0) * b.Cylinder(4, 10), b.Pos(-12, 0, 0) * b.Cylinder(1, 10))
+    assert found["holes"] == [] and found["others"] == [2, 8, 8]
+    said = hardware.told_in_part(found)
+    assert said == ["no hole of this part is near M3", "not near M3: 3 other hole(s), 2, 8 across"]
+
+
+@pytest.mark.parametrize("wide, deep, words", [
+    (6.1, 3.0, "its 6.10 pocket takes a socket head, flush; a button head, 1.35 below the face"),
+    (6.1, 2.0, "its 6.10 pocket takes a socket head, standing 1.00 out; a button head, 0.35 below the face"),
+    (5.8, 3.5, "its 5.80 pocket takes a socket head, 0.50 below the face, tight: 6.08 lets it follow the screw; "
+               "a button head, 1.85 below the face, tight: 6.10 lets it follow the screw"),
+    (5.5, 3.0, "its 5.50 pocket takes no head: the smallest is 5.68 across")])
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_pocket_says_which_heads_go_in_and_how_they_sit(b, side, wide, deep, words):
+    found = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, side * (5 - deep / 2)) * b.Cylinder(wide / 2, deep))
+    assert words in found["holes"][0]["says"]
+
+
+def test_a_countersink_is_told_from_a_broken_edge_and_by_its_angle(b):
+    def cone(wide, deep):
+        return _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 5 - deep / 2) * b.Cone(1.7, wide / 2, deep))["holes"][0]["says"]
+    drawn = _rows("M3")["countersink, 90 degrees"]
+    assert cone(drawn["mm"], drawn["deep_mm"])[1:] == ["its 6.72 countersink takes a countersunk head, flush"]
+    assert cone(6.0, 1.3)[1:] == ["its 6.00 countersink takes a countersunk head, standing 0.36 out"]
+    assert "is 118 degrees" in cone(6.72, 0.9975)[1]
+    assert len(cone(4.4, 0.5)) == 1
+    edge = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(3.1, 4), b.Pos(0, 0, 4.75) * b.Cone(3.1, 3.6, 0.5))["holes"][0]
+    assert len(edge["says"]) == 2 and "pocket" in edge["says"][1]           # the pocket's own edge, broken
+
+
+def test_a_hole_between_two_classes_is_the_smaller_one(b):
+    assert _judged(b, b.Cylinder(1.65, 10))["holes"][0]["says"][0] == "passes, as in a close hole (3.2)"
+
+
+def test_an_insert_wants_its_width_and_its_depth(b):
+    def says(wide, deep):
+        return _judged(b, b.Pos(0, 0, 5 - deep / 2) * b.Cylinder(wide / 2, deep))["holes"][0]["says"]
+    assert says(4.0, 7)[1:] == ["takes an insert 4.6 wide, 3, 4 or 5.7 long"]
+    assert says(4.0, 5)[1:] == ["takes an insert 4.6 wide, 3 or 4 long"]
+    assert says(3.9, 5)[1:] == ["takes an insert 4.6 wide, 3 or 4 long"]
+    assert "only 3 deep" in says(4.0, 3)[1]
+    assert says(4.4, 5)[1:] == ["takes an insert 5 wide, 4 long"]
+    over_a_screw_hole = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(2, 4))["holes"][0]["says"]
+    assert over_a_screw_hole[1:] == ["its 4.00 pocket takes an insert 4.6 wide, 3 or 4 long"]
+
+
+def test_a_hole_drawn_wider_for_an_insert_names_the_insert(b):
+    def says(wide, **kw):
+        return _judged(b, b.Pos(0, 0, 1.5) * b.Cylinder(wide / 2, 7), **kw)["holes"][0]["says"]
+    assert says(4.2)[1:] == ["0.20 wider than an insert 4.6 wide wants (4)"]
+    assert says(4.15, printed=SMALL)[1:] == ["takes an insert 4.6 wide, 3, 4 or 5.7 long"]
+    assert len(says(3.6)) == 1
+    over = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(2.1, 4))["holes"][0]["says"]
+    assert over[1:] == ["its 4.20 pocket is 0.20 wider than an insert 4.6 wide wants (4)"]
+
+
+def test_a_pocket_over_a_thread_hole_says_its_heads_too(b):
+    found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 3.5) * b.Cylinder(3, 3))["holes"][0]
+    assert found["verdict"] == "thread"
+    assert found["says"][1:] == ["its 6.00 pocket takes a socket head, flush; a button head, 1.35 below the face"]
+
+
+@pytest.mark.parametrize("bore, words", [
+    (5.2, "its 5.20 countersink lies under a 5.20 bore: a countersunk head, up to 6.72 across, doesn't get in"),
+    (6.8, "its 5.20 countersink takes a countersunk head, 2.24 below the face")])
+def test_a_countersink_under_a_bore_takes_what_the_bore_lets_through(b, bore, words):
+    says = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 1.55) * b.Cone(1.7, 2.6, 0.9), b.Pos(0, 0, 3.5) * b.Cylinder(bore / 2, 3))["holes"][0]["says"]
+    assert words in says
+
+
+def test_a_ring_inside_a_hole_is_no_pocket(b):
+    assert len(_judged(b, b.Cylinder(1.7, 10), b.Cylinder(3.1, 3))["holes"][0]["says"]) == 1
+
+
+def test_a_slot_passes_by_its_width(b):
+    found = _judged(b, b.extrude(b.SlotOverall(12, 3.4), 10, both=True))
+    assert [h["verdict"] for h in found["holes"]] == ["passes"]
+
+
+def test_the_part_is_asked_from_the_command(capsys, tmp_path, b):
+    program = tmp_path / "plate.py"
+    program.write_text("from build123d import Box, Cylinder\n\n\ndef build(bore=3.2):\n    return Box(20, 20, 5) - Cylinder(bore / 2, 5)\n",
+                       encoding="utf-8")
+    code, out, err = _run(capsys, "M3", "--part", program)
+    assert code == 0 and "passes, as in a close hole (3.2)" in out and "--printed LIBRARY" in out
+    code, out, err = _run(capsys, "M3", "--part", program, "-D", "bore=2.5", "--json")
+    found = json.loads(out)
+    assert code == 0 and found["holes"][0]["verdict"] == "thread" and found["part"] == str(program)
+    code, out, err = _run(capsys, "M3", "--part", program, "--printed", LIBRARY)
+    assert code == 0 and "once printed" in out
+    code, out, err = _run(capsys, "M3", "--part", tmp_path / "none.step")
+    assert code == 2 and err.startswith("Error: ")

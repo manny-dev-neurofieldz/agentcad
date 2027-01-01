@@ -3,7 +3,7 @@
 **Type**: Capability Policy (assembly verification)
 **Scope**: Any agent or person checking that two parts mate
 **Status**: ACTIVE
-**Commands**: maceff_agentcad fit
+**Commands**: maceff_agentcad fit, maceff_agentcad hardware
 
 ## Purpose
 
@@ -53,6 +53,10 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 **4.1 The Gap Once Printed**
 - What is left of a gap when both parts miss their design as earlier prints did?
 - For which gaps does that forecast hold, and what does it leave unchanged?
+
+**4.2 Screws, Nuts and Inserts**
+- How large are the hole for a screw, the pocket for its head or nut, and the hole for a heat-set insert, and what is drawn to get them?
+- Does a screw pass, bind or find room for its thread in the holes of a part that is drawn already, and does its head sit in the pocket?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?
@@ -153,6 +157,21 @@ A gap as drawn is not the gap in the hand: printed holes come out small and pegs
 - A kind that was never measured, holes or outsides, is taken as drawn and named. Parts that touch or overlap as drawn have no gap to take from, and the window says so.
 - It is a forecast from other prints, so it changes neither a verdict nor the exit status. `fit.json` has it under `as_printed`; a record does not keep it.
 
+### 4.2 Screws, Nuts and Inserts
+
+Bought hardware is the other half of a mate that no program builds, and its sizes are looked up, not remembered. `maceff_agentcad hardware M3` gives what a screw of that thread needs of the part, for M2 to M8: the clearance hole (close, normal, loose), the hole to cut the thread in, the pockets for a socket head, a button head, a nut and a washer, the countersink, and the hole for a heat-set insert. Each row names its standard. An insert is told by its outside diameter, since the same thread comes in more than one: an M3 insert 4.6 mm wide wants a 4.0 mm hole, one 5 mm wide a 4.4 mm hole. Measure yours; another maker's sheet decides for its own. `--json` prints the same rows for a program to read.
+
+- The sizes are the ones wanted on the print. With `--printed LIBRARY` each row also says what to draw, since a printed hole comes out smaller than drawn (`maceff-agentcad-records`, section 3.2). `--printer` and `--material` choose the prints. Only what lies across the layers' plane is corrected, and it is the mean of the holes measured: a hole lying on its side also sags at the top.
+- A head's pocket is as much wider than the head as the normal hole is than the screw: a screw that can move in its hole takes its head along. So the pocket goes with the normal hole; with the loose one make it wider by as much. The countersink's depth is that of a 90 degree cone that ends at the normal hole. The nut's pocket has 0.2 mm of play across the flats, so that the nut drops in and cannot turn.
+- A blind hole for an insert is drawn about 1 mm deeper than the insert is long, for the plastic it pushes ahead, and keeps the wall the row names.
+- Write the size into the program as a named parameter, with where it comes from: `bore = 3.54  # M3 normal clearance, 3.4 on the print`. Then check the pair: the screw's path, and a tool's way to its head.
+
+A part that is drawn already is asked with `--part PART`, a STEP file or a program (`--define`, or `-D`, sets its parameters). For each hole near the named size the command says whether the screw passes, binds, can have its thread cut there, or neither; which heads the round pockets and countersinks of that hole take and how deep they sit; and which inserts go in. With `--printed LIBRARY` the holes are judged as they come out of the printer, which is where a hole drawn with little play turns from passing to binding.
+
+- You name the screw. The command never guesses it from a hole, since a hole of 2, 5 or 10 mm may as well be for a pin, a shaft or a wire. The holes that are not near the size are counted with their widths: look there for one drawn far off.
+- It reports and doesn't judge, so the exit status is 0 whatever it finds: whether a hole was meant to pass the screw or to hold its thread is yours to say.
+- A hole's narrowest round step decides what the screw does. Nut pockets aren't read, nor is whether the screw is long enough or a tool gets to it. A mesh is refused.
+
 ## 5 The Views
 
 With `-o`/`--output-dir DIR`, fit writes `fit.json` and its views, part A grey and part B blue in each: `fit_assembled.png` and `fit_exploded.png`, seen from the side B leaves to, where the second draws B away along the axis to that side; `fit_cutaway.png`, both parts cut open along the plane through the mate's axis and key line; and `fit_section_1.png` and `fit_section_2.png`, the two planes that contain the axis. Overlapping material is filled in one flat red in the cutaway and both sections. The frame is A's side of the mate when the pose came from datums; otherwise it is B's bounding-box centre with z as the axis. The numbers on a section's axes count from the mate's axis point; without a mate they are A's own coordinates.
@@ -209,6 +228,32 @@ window middle_peg: about -0.050 mm left of 0.050 on each side, from -0.055 to -0
 ```
 
 The fit passes as drawn and would bind as printed. Next: decide how much play the pair needs on each side once printed, raise the `clearance` by twice what is missing to get there, and fit again. Here 0.05 mm is missing before there is any gap at all, so 0.05 mm of play takes 0.2 mm more `clearance`: 0.3 instead of 0.1.
+
+The holes for an M3 screw, and what to draw for them on that printer:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad hardware M3 --printed fixtures/records_library
+clearance hole, normal         3.40 -> draw 3.55   (ISO 273)
+hole for an insert 4.6 wide    4.00 -> draw 4.15   (CNC Kitchen; the insert 3, 4 or 5.7 long, its hole 1 deeper, 1.6 of wall around it; ruthex asks for up to 0.1 less)
+drawn for MK4, PLA: its holes come out 0.15 mm small on average
+```
+
+Next: name the size in the program, and print one hole before a plate of them.
+
+The other way round, the example plate with 3.2 mm holes, asked for an M3 screw on that printer:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad hardware M3 --part examples/peg_plate/source/peg_plate.py -D part=plate -D hole_d=3.2 --printed fixtures/records_library
+M3 in the holes near its size, as printed:
+3 x hole d 3.2 along z, through, 6 long
+3.05 across once printed
+binds: 3.2 is the least it passes freely
+judged for MK4, PLA: its holes come out 0.15 mm small on average
+```
+
+Without `--printed` the same holes read "passes, as in a close hole (3.2)". Next: draw them 3.55, the normal hole's row above, and ask again.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 
