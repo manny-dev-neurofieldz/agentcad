@@ -188,7 +188,7 @@ def _flat_faces(solid) -> List[Dict[str, Any]]:
     return out
 
 
-def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, float]]:
+def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]:
     """The six-sided pockets round an axis, a nut's: six faces along it that look at it from one distance, 60 degrees apart.
     Each with where it begins and ends along the axis, a broken edge at its mouth included, and its width across the flats."""
     groups: List[List[Dict[str, Any]]] = []
@@ -218,23 +218,31 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, float
                 high = max(high, *along)
             elif abs(max(along) - g[0]["low"]) < SAME_MM:
                 low = min(low, *along)
-        out.append({"low": low, "high": high, "flats": 2 * away})
+        out.append({"low": low, "high": high, "flats": 2 * away, "normal": g[0]["normal"]})
     return out
 
 
-def _way_out(solid, foot, d, pocket: Mapping[str, float], above: bool, rounds, others) -> Dict[str, Any]:
+def _in_line(a, b) -> bool:
+    """Whether two six-sided steps of one axis stand corner behind corner, by a side's direction of each."""
+    turned = math.degrees(math.acos(max(-1.0, min(1.0, _dot(a, b))))) % 60
+    return min(turned, 60 - turned) < 1.0
+
+
+def _way_out(solid, foot, d, pocket: Mapping[str, Any], above: bool, rounds, others) -> Dict[str, Any]:
     """A six-sided pocket with what lies between it and the outside, away from its hole: ``mouth``, where that ends along
-    the axis, and ``way``, the narrowest width on it (0 where material closes it, None where nothing is in the way)."""
+    the axis, and ``way``, the narrowest width on it for the corners of what goes in (a six-sided step in line with the
+    pocket has room for them in its own corners; 0 where material closes it, None where nothing is in the way)."""
     t, half, widths = pocket["high"] if above else pocket["low"], pocket["flats"] / 2, []
-    steps = [(p["low"], p["high"], min(p["r_low"], p["r_high"])) for p in rounds]
-    steps += [(x["low"], x["high"], x["flats"] / 2) for x in others if x is not pocket]
+    steps = [(p["low"], p["high"], min(p["r_low"], p["r_high"]), 1.0) for p in rounds]
+    steps += [(x["low"], x["high"], x["flats"] / 2, 1 / math.cos(math.pi / 6) if _in_line(x["normal"], pocket["normal"]) else 1.0)
+              for x in others if x is not pocket]
     while True:
         nxt = next((s for s in steps if abs((s[0] if above else s[1]) - t) < SAME_MM), None)
         if nxt is None:
             break
         steps.remove(nxt)
         t, half = nxt[1] if above else nxt[0], nxt[2]
-        widths.append(2 * half)
+        widths.append(2 * half * nxt[3])
     rim = _over_the_end(foot, d, t + (PAST_END if above else -PAST_END), half)[1:]
     if all(_inside(solid, p) for p in rim):
         widths.append(0.0)

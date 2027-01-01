@@ -269,6 +269,13 @@ def test_a_wider_six_sided_step_lets_the_nut_through_and_a_blind_pocket_does_not
     assert "closed inside the part" in blind[1]
 
 
+@pytest.mark.parametrize("flats, turned, gets_in", [(6.0, 0, True), (6.0, 60, True), (5.6, 0, True), (5.4, 0, False), (6.0, 30, False), (6.4, 30, True)])
+def test_a_six_sided_lead_in_lets_the_nut_through_corner_behind_corner(b, flats, turned, gets_in):
+    lead_in = b.Rot(0, 0, turned) * _hex(b, flats, 2, 5)
+    says = [s for h in _judged(b, b.Cylinder(1.7, 10), _hex(b, 5.7, -1, 2), lead_in)["holes"] for s in h["says"] if "5.70 across" in s]
+    assert says and all(("3.60 below the face" in s) is gets_in and ("during the print" in s) is not gets_in for s in says)
+
+
 @pytest.mark.parametrize("flats, words", [(6.0, "takes the nut with 0.50 of play"), (6.1, "takes the nut, which may turn in it (6.01"),
                                           (6.36, "lets the nut (5.5) turn")])
 def test_a_nut_with_blunt_corners_turns_sooner(b, flats, words):
