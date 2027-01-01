@@ -7,6 +7,7 @@ open, closed, or open in part; two half-round ends that face each other are a sl
 """
 
 import math
+from functools import cache, partial
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from maceff_agentcad.changes import MAX_FACES, SAME_DIR, SAME_MM, _along, _dot, _n, _named, _one_way, _parallel, _way
@@ -21,6 +22,11 @@ MOSTLY = 0.55
 BRIDGE_MM = 0.6
 #: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
 SIDE_LEAST = 0.4
+#: How far over a face (mm) material beside a hole is looked for: at a wall's foot, and just under the tops of the heads and
+#: nuts of M2 to M8, which are 1.6 to 8 high.
+WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.9, 5.9, 7.9)
+#: In how many directions round a hole a wall is looked for.
+_ROUND_ABOUT = 96
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -166,15 +172,15 @@ def _ends(solid, d, low: Sequence, high: Sequence) -> List[Optional[bool]]:
     return out
 
 
-def _over_the_end(foot, d, t: float, radius: float) -> List[Tuple[float, ...]]:
-    """The middle of a hole's end and eight places near its rim."""
+def _over_the_end(foot, d, t: float, radius: float, places: int = 8) -> List[Tuple[float, ...]]:
+    """The middle of a hole's end and eight places near its rim, or as many as asked for."""
     middle = _along(foot, d, t)
     side = min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d)))
     u = _off_axis(side, (0.0, 0.0, 0.0), d)
     u = tuple(x / math.hypot(*u) for x in u)
     v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
     return [middle] + [tuple(m + 0.8 * radius * (math.cos(a) * x + math.sin(a) * y) for m, x, y in zip(middle, u, v))
-                       for a in (k * math.pi / 4 for k in range(8))]
+                       for a in (2 * math.pi * k / places for k in range(places))]
 
 
 def _slots(solid, d, halves) -> List[Dict[str, Any]]:
@@ -376,6 +382,29 @@ def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
     return out
 
 
+def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[Dict[str, Any]]]:
+    """The nearest material that stands over the face round each end of a hole: ``away``, how far from the axis at each
+    height over the face (``WALL_AT_MM``, those where some is), and
+    ``roof``, how far before the face something lies over the room between, None where nothing does. None where no
+    material stands there, or where the end isn't open."""
+    d, out = hole["axis"], []
+    for i, (at, side) in enumerate(((hole["low"], -1.0), (hole["high"], 1.0))):
+        away: Dict[float, float] = {}
+        for over in WALL_AT_MM if hole["open"][i] is not False else ():
+            middle, *rim = _over_the_end(hole["foot"], d, at + side * over, 1.0, _ROUND_ABOUT)
+            if not _inside(solid, middle):
+                far = [x for p in rim if (x := solid.reach(middle, [a - b for a, b in zip(p, middle)])) is not None]
+                away.update({over: min(far)} if far else {})
+        if not away:
+            out.append(None)
+            continue
+        mouth = hole["steps"][-1]["r_high"] if i else hole["steps"][0]["r_low"]
+        beside = _over_the_end(hole["foot"], d, at + side * PAST_END, (min(away.values()) + mouth) / 2 / 0.8)[1:]
+        over_it = [x for p in beside if not _inside(solid, p) and (x := solid.reach(p, [side * c for c in d])) is not None]
+        out.append({"away": away, "roof": min(over_it, default=None)})
+    return out
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
     solid = _Material(solid)
@@ -402,6 +431,7 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
         _behind(solid, foot, d, here)
         for h in here:
             h["stops"] = _stops(solid, h)
+            h["walls"] = cache(partial(_walls, solid, h))          # slow to measure, and asked for a few holes only
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01

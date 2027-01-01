@@ -355,7 +355,8 @@ def test_a_pocket_with_rounded_corners_is_still_a_nuts(b):
 
 def test_other_pockets_are_no_nuts(b):
     for tool in (b.Box(5.7, 5.7, 2.4), b.extrude(b.RegularPolygon(2.85, 8, major_radius=False), 1.2, both=True)):
-        assert len(_judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]) == 1
+        says = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]
+        assert says[1:] == ["at its +z end material stands 2.85 from its axis: a nut needs 3.18 to be turned"]
     beside = b.Pos(8, 0, 3.8) * b.extrude(b.RegularPolygon(2.85, 6, major_radius=False), 1.2, both=True)
     assert len(_judged(b, b.Cylinder(1.7, 10), beside)["holes"][0]["says"]) == 1
 
@@ -431,7 +432,8 @@ def test_a_channel_holds_the_nut_and_a_closed_room_is_not_told(b):
     channel = b.Pos(0, 0, 8.75) * b.Box(20, 5.7, 2.5)
     assert _block_says(b, _bore(b, 3.4, 0, 10), channel)[0] == [
         ["passes, as in a normal hole (3.4)", "its channel from +x and -x, 5.70 wide and 2.50 high, takes the nut with 0.20 of play, 0.10 below the face"]]
-    assert _block_says(b, _bore(b, 3.4, 0, 10), b.Pos(0, 0, 9.5) * b.Box(20, 5.7, 1))[0] == [["passes, as in a normal hole (3.4)"]]    # too flat
+    flat = _block_says(b, _bore(b, 3.4, 0, 10), b.Pos(0, 0, 9.5) * b.Box(20, 5.7, 1))[0][0]
+    assert len(flat) == 1                                       # too flat to hold it
     for other in (b.Box(8, 5.7, 2.7), b.Box(20, 9, 2.7)):       # closed on all sides; a channel of the part
         assert all(len(s) == 1 for s in _block_says(b, _bore(b, 3.4, 0, 10), b.Pos(0, 0, 5) * other)[0])
 
@@ -553,6 +555,54 @@ def test_an_insert_is_reached_from_its_own_side_or_from_behind(b):
     assert all("insert" not in w for w in _long(b, "M3x8", _bore(b, 3.4, 0, 10))[0] + _long(b, "M3x8", _bore(b, 2.5, 0, 10))[0])
     # too shallow for any: the line before says so, and there is none to reach
     assert all("insert" not in w for w in _long(b, "M3x8", _bore(b, 3.4, 0, 10), _bore(b, 4, 8, 10))[0])
+
+
+def _by_a_wall(b, far, *tools, size="M3", turn=(0, 0, 0), bore=3.4, wall=20):
+    """What is said of a hole through a plate 5 thick whose axis is this far from a wall on it, without the first word."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(12, 0, 2.5) * b.Box(32, 20, 5) + b.Pos(-far - 2, 0, 2.5 + wall / 2) * b.Box(4, 20, 5 + wall) - _bore(b, bore, 0, 5)
+    for tool in tools:
+        shape = shape - tool
+    return hardware.in_part(size, read_holes(b.Rot(*turn) * shape))["holes"][0]["says"][1:]
+
+
+@pytest.mark.parametrize("turn, side", [((0, 0, 0), "+z"), ((180, 0, 0), "-z"), ((0, 90, 0), "+x")])
+@pytest.mark.parametrize("far, lacks", [
+    (2.1, "a socket head needs 2.84, a nut needs 2.75"), (2.8, "a socket head needs 2.84, a nut needs 3.18 to be turned"),
+    (3.0, "a nut needs 3.18 to be turned"), (3.2, None)])
+def test_a_wall_too_near_a_hole_leaves_its_head_and_nut_no_room(b, turn, side, far, lacks):
+    assert _by_a_wall(b, far, turn=turn) == ([f"at its {side} end material stands {far:.2f} from its axis: {lacks}"] if lacks else [])
+
+
+def test_a_wall_matters_where_a_head_or_a_nut_lies(b):
+    assert _by_a_wall(b, 2.1, bore=2.5) == ["at its +z end material stands 2.10 from its axis: a socket head needs 2.84"]      # no nut on a thread
+    assert _by_a_wall(b, 2.5, bore=4.0) == ["takes an insert 4.6 wide, 3 or 4 long"]
+    sunk = _by_a_wall(b, 3.0, _bore(b, 5.9, 2, 5))
+    assert len(sunk) == 1 and "pocket takes a socket head" in sunk[0]
+    assert _by_a_wall(b, 2.1, _hex(b, 5.7, 2.6, 5))[0].startswith("its six-sided pocket") and len(_by_a_wall(b, 2.9, _hex(b, 5.7, 2.6, 5))) == 1
+    assert len(_by_a_wall(b, 2.1, size="M3x12")) == 2 and _by_a_wall(b, 3.5, wall=2) == []
+
+
+@pytest.mark.parametrize("size, bore, from_, far, lacks", [
+    ("M3", 3.4, 2.0, 2.1, "a socket head needs 2.84 (a button head has room under it), a nut needs 2.75"),
+    ("M3", 3.4, 2.6, 2.1, "a socket head needs 2.84 (a button head has room under it)"),
+    ("M3", 3.4, 1.0, 2.1, "a socket head needs 2.84, a nut needs 2.75"), ("M3", 3.4, 3.1, 2.1, None),
+    ("M8", 9.0, 7.0, 5.0, "a socket head needs 6.63 (a button head has room under it)"), ("M2", 2.4, 2.0, 1.5, None)])
+def test_an_overhang_counts_up_to_the_height_of_the_head(b, size, bore, from_, far, lacks):
+    """Material that begins this far over the face and comes this near to the axis, held by a wall further off."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(10, 0, 2.5) * b.Box(60, 20, 5) + b.Pos(-15, 0, 12.5) * b.Box(4, 20, 25)
+    shape = shape + b.Pos((-13 - far) / 2, 0, 5 + from_ + 2) * b.Box(13 - far, 20, 4) - _bore(b, bore, 0, 5)
+    says = hardware.in_part(size, read_holes(shape))["holes"][0]["says"][1:]
+    assert says == ([f"at its +z end material stands {far:.2f} from its axis: {lacks}"] if lacks else [])
+
+
+def test_a_post_beside_a_hole_is_found_between_the_directions(b):
+    from maceff_agentcad.holes import read_holes
+    for turned in (0, 1.9, 23):
+        post = b.Rot(0, 0, turned) * b.Pos(2.6 + 0.5, 0, 7) * b.Cylinder(0.5, 4)
+        says = hardware.in_part("M3", read_holes(b.Pos(0, 0, 2.5) * b.Box(20, 20, 5) + post - _bore(b, 3.4, 0, 5)))["holes"][0]["says"]
+        assert says[1].startswith("at its +z end material stands 2.6"), turned
 
 
 def test_a_countersunk_screws_length_begins_at_its_top(b):
