@@ -96,6 +96,24 @@ def test_an_end_open_in_part(b):
     assert "hole d 8 along z, 5 long, its +z end open and its -z end open in part: at x 0.5, y 0, z 0 to 5" in said(aside)
 
 
+@pytest.mark.parametrize("turn", [(0, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("lobes", [4, 6])
+def test_the_lobes_of_a_star_are_no_slots(b, turn, lobes):
+    """A star-shaped opening for a screwdriver's bit or a splined pin: round lobes face each other across its middle."""
+    star = b.Cylinder(1.5, 10)
+    for i in range(lobes):                       # each lobe half round at its end, and wider from there on
+        arm = b.Polygon((2.9, 0.6), (2.9, -0.6), (1.2, -1.0), (1.2, 1.0), align=None) + b.Pos(2.9, 0) * b.Circle(0.6)
+        star += b.Rot(0, 0, 360 / lobes * i) * b.Pos(0, 0, -5) * b.extrude(arm, 10)
+    assert not [line for line in said(b.Rot(*turn) * drilled(b, star)) if "slot" in line]
+
+
+@pytest.mark.parametrize("long, wide", [(3.4, 3.2), (8, 3.4), (40, 3.4)])
+def test_a_slot_short_or_long_stays_one(b, long, wide):
+    part = drilled(b, b.Pos(0, 0, -5) * b.extrude(b.SlotOverall(long, wide), 10), box=(60, 20, 10))
+    line, = said(part)
+    assert line.startswith("slot ")
+
+
 def test_a_slots_floor_open_in_part(b):
     slot = b.extrude(b.SlotOverall(16, 4), 5)
     line, = said(drilled(b, slot, b.Pos(8, 0, -2) * b.Box(6, 10, 4), box=(30, 30, 10)))

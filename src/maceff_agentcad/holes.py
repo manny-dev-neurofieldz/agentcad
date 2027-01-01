@@ -205,7 +205,8 @@ def _over_the_end(foot, d, t: float, radius: float, places: int = 8) -> List[Tup
 
 
 def _slots(solid, d, halves) -> List[Dict[str, Any]]:
-    """Two half-round hollow ends of one radius that face each other, with nothing between them."""
+    """Two half-round hollow ends of one radius that face each other, with nothing between them and straight sides beside
+    them: two lobes of a star-shaped opening face each other too, but widen from their ends on."""
     offers = []
     for i, a in enumerate(halves):
         for j in range(i + 1, len(halves)):
@@ -226,6 +227,10 @@ def _slots(solid, d, halves) -> List[Dict[str, Any]]:
         half = (a["low"] + a["high"]) / 2
         if used & {i, j} or any(_inside(solid, [x + s * apart * w for x, w in zip(_along(foot, d, half), way)])
                                 for s in (-0.4, -0.2, 0.0, 0.2, 0.4)):
+            continue
+        side, wide = (d[1] * way[2] - d[2] * way[1], d[2] * way[0] - d[0] * way[2], d[0] * way[1] - d[1] * way[0]), a["r_low"] + 2 * SAME_MM
+        if not all(any(_inside(solid, [x + e * s * apart * w + k * wide * n for x, w, n in zip(_along(foot, d, half), way, side)]) for s in (0.4, 0.3, 0.2))
+                   for e in (1, -1) for k in (1, -1)):       # somewhere near each end: another cut may cross it
             continue
         used |= {i, j}
         out.append({"what": "slot", "foot": foot, "axis": d, "low": a["low"], "high": a["high"], "width": 2 * a["r_low"],
