@@ -903,8 +903,11 @@ def printed_words(printed: Mapping[str, Any]) -> List[str]:
         off = round(printed[f"{kind}_mm"], 2)
         return (f"no {kind} measured, taken as drawn" if kind in printed["missing"] else
                 f"{kind}s as drawn" if off == 0 else f"{kind}s {abs(off):.2f} mm {'large' if off > 0 else 'small'}")
-    lines = [f"as printed ({printed['printer'] or 'no printer named'}, {printed['material'] or 'no material named'}: "
+    from maceff_agentcad.records import told_left_out, whose
+
+    lines = [f"as printed ({whose(printed)}: "
              f"{way('hole')}, {way('outside')}; {printed['sizes']} size(s) measured):"]
+    lines += told_left_out(printed)
     if printed["disagree"]:
         lines.append(f"  the {'s and the '.join(printed['disagree'])}s measured disagree: go by the sizes near this one "
                      "(maceff_agentcad records measured)")

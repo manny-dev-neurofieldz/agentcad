@@ -126,6 +126,7 @@ The structured fields of a `job.toml`:
 
 - `[job] date`: the day the job was staged (its files ready for the slicer or printer), required.
 - `[job] planned`: the day the print is planned for, when there is one.
+- `[job] xy_size_compensation`: what the slicer moved each wall by, in mm, when sizes were measured on the print (section 3.2).
 - `[[item]]`: one table per part the job prints, at least one. `part` names the part's slug (required); `quantity`, when present, is a whole number of at least 1; `stl`, when present, names a file in the job's folder; `verdict` (section 3.1) may judge one item apart from the rest, as when a job prints two variants and one fits.
 - What `maceff_agentcad stage` reads to stage the job again (`maceff-agentcad-print-intent`, section 3.1): each item's `stl`, `quantity` and `pose`, the tables `[print]`, `[slice.<target>]` and `[qc]`, and `[stage] base_config`, the configuration file kept beside the record. The check reads the quantity and whether the mesh is there, and leaves the rest to stage. A job kept with them can be printed again without its project.
 - `[outcome] date_printed`: the day it printed, or empty while it has not.
@@ -165,7 +166,16 @@ measured_mm = [6.02, 6.06, 6.04]      # one reading, or several of the same size
 
 `maceff_agentcad records measured <path> [--printer NAME] [--material NAME] [--json]` sums them up by `[job] printer` and `material`, as the records word them (case and spaces do not matter): by how much holes, outsides and heights come out large or small on average, the least and the greatest, and every size that says so. Several readings of one size count once, as their mean. Two things add up in a miss: a fixed part (the line's width, the first layer's bulge) and shrinkage, which grows with the length. So a long size shrinks by more than a short one, and a mean over both can even have the wrong sign for a small part: go by the measured sizes near yours. Where the sizes disagree by more than 0.2 mm, or some came out large and some small, the line says so. It exits 2 when nothing was measured on such a print.
 
-A clearance is a gap between two printed sizes, so take both misses into account: with holes 0.15 mm small and pegs 0.05 mm large, a peg drawn 0.2 mm smaller than its hole, 0.1 mm on each side, has no gap left. `maceff_agentcad fit --printed <path>` does that sum for a pair's own window (`maceff-agentcad-fit`, section 4.1). Change the `clearance` or the hole's size in the program, where a reader sees it. The numbers are what was measured, not a promise: one size is no rule, and another nozzle, layer height or slicer setting gives another miss, so write those in the record.
+A clearance is a gap between two printed sizes, so take both misses into account: with holes 0.15 mm small and pegs 0.05 mm large, a peg drawn 0.2 mm smaller than its hole, 0.1 mm on each side, has no gap left. `maceff_agentcad fit --printed <path>` does that sum for a pair's own window (`maceff-agentcad-fit`, section 4.1). Change the `clearance` or the hole's size in the program, where a reader sees it.
+
+For a gap between two printed parts the slicer can do it instead, for every such pair at once. Where at least two holes and two outsides were measured on a printer in a material, and the sizes agree, `records measured` names PrusaSlicer's `xy_size_compensation` for it (`compensations` in the JSON). That setting moves every wall outward by its value: at -0.05 a hole comes out 0.1 mm wider, a peg 0.1 mm thinner, and a wall between two holes 0.1 mm thinner too. What to add to it is a quarter of the difference between the two misses: then both have the same miss, which a gap between them doesn't see.
+
+- What is bought doesn't shrink along. Where a material shrinks, the setting that is right for two printed parts makes a hole for a screw or an insert smaller than before, and the line says so: draw that hole by `maceff_agentcad hardware --printed`.
+- Say what a job was sliced with: `xy_size_compensation = -0.05` in its `[job]`, `0.0` where the slicer's setting was 0. Prints with another value are told apart, and a job that doesn't say is a group of its own. The line then names the new value, and otherwise only what to add. `fit --printed` and `hardware --printed` go by the value printed last, and say how many sizes they leave out. Two prints of one day need their time for that (`date_printed = 2026-01-31T15:30:00`), and are refused without it; `--printed` takes one print's `job.toml` too.
+- Put the value in the project's `[slice.prusaslicer]`, where `gcode check` looks for it in the sliced file.
+- Use one or the other: a hole drawn larger for the printer and then sliced with the compensation comes out too large. Sizes measured on prints made with it already have it in them, so drawing by those is right again.
+
+The numbers are what was measured, not a promise: one size is no rule, and another nozzle, layer height or slicer setting gives another miss, so write those in the record.
 
 ## 4 The Check
 

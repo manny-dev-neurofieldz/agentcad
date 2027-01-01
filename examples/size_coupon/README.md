@@ -31,6 +31,12 @@ print of 21 minutes and 8 g of PLA.
        maceff_agentcad records measured my_library
        maceff_agentcad fit PEG PLATE --mate NAME --printed my_library
 
+`records measured` also names the slicer setting that brings a gap between two
+printed parts out as drawn (PrusaSlicer's `xy_size_compensation`), if the sizes
+agree. Write the value a plate was sliced with into its record, so that prints
+before and after are told apart. Use that or sizes drawn for the printer, not
+both.
+
 Small holes usually miss by more than large ones, so go by the size near yours.
 For other sizes give the program its own list, and write the same sizes into the
 record: `-D sizes=3,5,8`.

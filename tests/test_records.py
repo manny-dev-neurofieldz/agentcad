@@ -416,13 +416,149 @@ def test_sizes_that_disagree_are_no_rule_for_the_next_one(library):
         text = (LIBRARY / CLIP).read_text()
         path.write_text(text.replace("designed_mm = 6.0\nmeasured_mm = 6.05\n", "designed_mm = 10\nmeasured_mm = 10.05\n\n[[item.measured]]\n"
                                      f'what = "length"\nkind = "outside"\ndesigned_mm = {designed}\nmeasured_mm = {measured}\n'))
-        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides" in x]
+        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides come out" in x]
         return line.strip()
     warned = "; they disagree, so go by the sizes near yours"
     assert told(200, 199.0) == "outsides come out 0.47 mm small (2 size(s), from -1.00 to +0.05)" + warned
     assert told(50, 50.26).endswith(warned) and not told(50, 50.25).endswith(warned)            # 0.21 and 0.20 apart
     assert told(20, 19.98).endswith(warned) and not told(20, 20.0).endswith(warned)
     assert told(20, 19.956).startswith("outsides come out as designed (2")                      # not "0.00 mm large"
+
+
+def _misses(was=None, **kinds):
+    return [{"printer": "MK4", "material": "PLA", "xy_size_compensation": was, "kind": kind, "mean_mm": sum(off) / len(off), "least_mm": min(off), "greatest_mm": max(off),
+             "sizes": [{"part": "coupon", "what": "one", "designed_mm": 10.0, "measured_mm": 10 + x, "readings": 1, "off_mm": x, "job": "j"}
+                       for x in off]} for kind, off in kinds.items()]
+
+
+def test_the_slicer_setting_that_brings_a_gap_out_as_drawn():
+    found = _misses(hole=[-0.16, -0.14], outside=[0.05, 0.05], height=[0.1, 0.1])
+    [c] = records.compensations(found)
+    assert (c["add"], c["hole_mm"], c["outside_mm"]) == (-0.05, -0.05, -0.05)                          # a gap between them: as drawn
+    assert c["xy_size_compensation"] is None and c["worse"] == []                                      # nobody said what it was
+    told = records.told_misses(found)
+    assert "-0.05 on PrusaSlicer's xy_size_compensation, added to what these prints had" in told[-1]
+    assert "holes then 0.05 mm small, outsides 0.05 mm small" in told[-1] and "screws" not in told[-1]
+
+
+def test_the_new_value_is_named_where_the_old_one_is_known():
+    found = _misses(was=-0.03, hole=[-0.15, -0.15], outside=[0.05, 0.05])
+    assert records.compensations(found)[0]["xy_size_compensation"] == -0.08
+    told = records.told_misses(found)
+    assert told[0] == "MK4, PLA, sliced with xy_size_compensation -0.03:" and "xy_size_compensation at -0.08 instead of -0.03" in told[-1]
+    assert records.compensations(_misses(was=0.05, hole=[-0.15, -0.15], outside=[0.05, 0.05]))[0]["xy_size_compensation"] == 0
+
+
+def test_a_setting_that_makes_a_hole_for_a_bought_screw_worse_says_so():
+    found = _misses(was=0.0, hole=[-0.1, -0.1], outside=[-0.3, -0.3])                                 # a material that shrinks
+    [c] = records.compensations(found)
+    assert (c["xy_size_compensation"], c["hole_mm"], c["outside_mm"], c["worse"]) == (0.05, -0.2, -0.2, ["hole"])
+    assert "Holes for screws and inserts come out smaller than before" in records.told_misses(found)[-1]
+    [c] = records.compensations(_misses(hole=[-0.3, -0.3], outside=[-0.1, -0.1]))
+    assert c["worse"] == ["outside"]
+
+
+COUPON = """[job]
+date = "{day}"
+printer = "MK4"
+material = "PLA"
+{xy}
+[[item]]
+part = "size_coupon"
+""" + "".join(f"""
+[[item.measured]]
+what = "{kind} {d}"
+kind = "{kind}"
+designed_mm = {d}
+measured_mm = {{{kind}{d}}}
+""" for kind in ("hole", "outside") for d in (6, 10)) + """
+[outcome]
+date_printed = "{printed}"
+verdict = "success"
+"""
+
+
+def _coupon(library, day, xy, hole, outside, printed=None, name="coupon"):
+    folder = library / f"{day}_{name}"
+    folder.mkdir(parents=True)
+    (folder / "job.toml").write_text(COUPON.format(day=day, printed=printed or day, xy="" if xy is None else f"xy_size_compensation = {xy}", hole6=6 + hole, hole10=10 + hole,
+                                                   outside6=6 + outside, outside10=10 + outside), encoding="utf-8")
+
+
+@pytest.mark.parametrize("before", [None, 0.0])
+def test_prints_before_and_after_the_setting_are_told_apart(tmp_path, capsys, before):
+    """The advice followed once must not be given again for the prints that followed it."""
+    _coupon(tmp_path, "2026-01-05", before, -0.15, -0.02)
+    assert "-0.03" in records.told_misses(records.misses(records.load(tmp_path)))[-1]
+    _coupon(tmp_path, "2026-01-09", -0.03, -0.09, -0.08)
+    groups = records.misses(records.load(tmp_path))
+    assert [(g["xy_size_compensation"], g["kind"], round(g["mean_mm"], 2)) for g in groups] in (
+        [(before, "hole", -0.15), (before, "outside", -0.02), (-0.03, "hole", -0.09), (-0.03, "outside", -0.08)],
+        [(-0.03, "hole", -0.09), (-0.03, "outside", -0.08), (before, "hole", -0.15), (before, "outside", -0.02)])
+    assert [c["was"] for c in records.compensations(groups)] == [before]                              # the later prints need none
+    change = records.printed_change(tmp_path)
+    assert (round(change["hole_mm"], 2), change["xy_size_compensation"], change["left_out"]) == (-0.09, -0.03, 4)
+    assert _cli(["hardware", "M3", "--printed", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "3.40 -> draw 3.49" in out and "MK4, PLA, sliced with xy_size_compensation -0.03: its holes" in out
+    assert "the last printed; 4 size(s) from prints with another are left out" in out
+
+
+@pytest.mark.parametrize("first, second", [(None, None), ("2026-01-05T10:00:00", None), (None, "2026-01-05T15:00:00"),
+                                           ("2026-01-05T10:00:00", "2026-01-05T10:00:00")])
+def test_two_settings_on_one_day_are_not_guessed_between(tmp_path, capsys, first, second):
+    _coupon(tmp_path, "2026-01-05", None, -0.15, -0.02, printed=first)
+    _coupon(tmp_path, "2026-01-05", -0.03, -0.09, -0.08, printed=second, name="coupon_again")
+    with pytest.raises(ValueError, match="don't say their xy_size_compensation and prints sliced with xy_size_compensation -0.03 were all made "
+                                         "on 2026-01-05, and nothing says which came last"):
+        records.printed_change(tmp_path)
+    one = records.printed_change(tmp_path / "2026-01-05_coupon_again" / "job.toml")                   # the way out the message names
+    assert (one["xy_size_compensation"], one["left_out"]) == (-0.03, 0)
+
+
+@pytest.mark.parametrize("first, second, last", [("10:00:00", "15:00:00", -0.03), ("15:00:00", "10:00:00", None)])
+def test_the_time_of_day_settles_which_was_last(tmp_path, first, second, last):
+    _coupon(tmp_path, "2026-01-05", None, -0.15, -0.02, printed=f"2026-01-05T{first}")
+    _coupon(tmp_path, "2026-01-05", -0.03, -0.09, -0.08, printed=f"2026-01-05T{second}", name="coupon_again")
+    assert records.printed_change(tmp_path)["xy_size_compensation"] == last
+
+
+def test_a_last_print_without_holes_says_which_prints_have_them(tmp_path, capsys):
+    _coupon(tmp_path, "2026-01-05", 0.0, -0.15, -0.02)
+    _coupon(tmp_path, "2026-01-09", -0.03, -0.09, -0.08)
+    path = tmp_path / "2026-01-09_coupon" / "job.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace('kind = "hole"', 'kind = "height"'), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main(["hardware", "M3", "--printed", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "sliced with xy_size_compensation -0.03, the last printed" in err and "have no hole measured" in err
+    assert "those sliced with xy_size_compensation 0 have 2" in err and "no hole was measured" not in err
+
+
+def test_a_compensation_that_is_no_number_is_an_error(tmp_path):
+    _coupon(tmp_path, "2026-01-05", '"-5 %"', -0.15, -0.02)
+    found = records.load(tmp_path)
+    assert [p.key for p in found.errors()] == ["[job] xy_size_compensation"] and found.jobs[0].xy_size_compensation is None
+    _coupon(tmp_path, "2026-01-06", '""', -0.15, -0.02)
+    assert len(records.load(tmp_path).errors()) == 1                                                  # empty: not said
+
+
+@pytest.mark.parametrize("kinds", [dict(hole=[-0.15, -0.15]), dict(hole=[-0.15], outside=[0.05, 0.05]), dict(hole=[-0.15, -0.15], outside=[0.05]),
+                                   dict(hole=[-0.4, -0.1], outside=[0.05, 0.05]), dict(hole=[-0.01, -0.01], outside=[0.0, 0.0])])
+def test_no_setting_is_named_from_too_little_or_from_sizes_that_disagree(kinds):
+    found = _misses(**kinds)
+    assert records.compensations(found) == [] and not any("xy_size" in line for line in records.told_misses(found))
+
+
+def test_a_printer_worded_in_two_ways_is_one(library, capsys):
+    _edit(library / BRACKET, 'printer = "MK4"', 'printer = "mk4"')
+    _edit(library / CLIP, "measured_mm = 6.05\n", 'measured_mm = 6.05\n\n[[item.measured]]\nwhat = "width"\nkind = "outside"\n'
+                                                  "designed_mm = 12\nmeasured_mm = 12.05\n")
+    assert _cli(["records", "measured", str(library)]) == 0
+    out = capsys.readouterr().out
+    assert out.lower().count("mk4, pla:") == 1 and out.count("a gap between two printed parts") == 1
+    assert _cli(["records", "measured", str(library), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["compensations"][0]["add"] == -0.05
 
 
 @pytest.mark.parametrize("old, new, key, said", [

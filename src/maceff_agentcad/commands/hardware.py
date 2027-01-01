@@ -15,7 +15,7 @@ def cmd_hardware(args):
             from maceff_agentcad import records
             printed = records.printed_change(args.printed, args.printer or "", args.material or "")
             if "hole" in printed["missing"]:
-                raise ValueError(f"no hole was measured under {args.printed} on such a print; {records.MEASURE_FIRST}")
+                raise ValueError(records.no_hole_measured(args.printed, printed))
         if args.part:
             from maceff_agentcad import holes, probe
             from maceff_agentcad.cli import _parse_defines
