@@ -310,3 +310,20 @@ def test_finalize_says_it_and_the_page_shows_it(tmp_path, capsys, monkeypatch, m
     assert f"lid (lid / base): {said.split(': ')[1]}; interference 0 mm^3, clearance 0 mm, {said}; 1 contact region(s)" in printed
     table = (at / "index.html").read_text(encoding="utf-8").partition("<h3>Fit</h3>")[2].partition("</table>")[0]
     assert "<th>Screws</th>" in table and f"<td>{said}</td>" in table
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+def test_a_failing_count_says_when_only_the_pose_is_off(turn):
+    top = lid(*holes(3.4, 0, 4))
+
+    def said(places, many=4, lid_=top, wide=2.5):
+        return judged(judge(asked(lid_, base(*holes(wide, -8, 0, places)), "M3", turn), many))
+    shifted = [(x + 0.5, y) for x, y in CORNERS]
+    assert said(shifted) == "4 x M3: FAIL: no place takes and holds it; with part B shifted 0.50 and turned 0.00 degrees the holes line up"
+    assert said(shifted, 5) == "5 x M3: FAIL: no place takes and holds it"                       # a hole is missing all the same
+    one = said([*CORNERS[:3], (10.3, 10)])                                                       # shared out between the four
+    assert one.startswith("4 x M3: FAIL: 3 places take and hold it; with part B shifted 0.") and one.endswith("the holes line up")
+    assert said([(-10, -10), (10, -10), (-10, 10), (11, 11)]) == "4 x M3: FAIL: 3 places take and hold it"
+    assert said(shifted[:1], 1, lid(*holes(3.4, 0, 4, CORNERS[:1]))) == "1 x M3: FAIL: no place takes and holds it; with part B shifted 0.50 and turned 0.00 degrees the holes line up"
+    assert said(CORNERS) == "4 x M3: PASS: 4 places take and hold it"
+    assert said(CORNERS, 4, lid(*holes(2.5, 0, 4))) == "4 x M3: FAIL: no place takes and holds it"     # threaded twice: no shift helps

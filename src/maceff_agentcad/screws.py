@@ -348,9 +348,16 @@ def named(found: Mapping[str, Any]) -> str:
 
 
 def judge(found: Dict[str, Any], wanted: int) -> Dict[str, Any]:
-    """``screws`` with a verdict: ``pass`` where at least ``wanted`` places take the screw, as the parts stand, and hold it."""
+    """``screws`` with a verdict: ``pass`` where at least ``wanted`` places take the screw, as the parts stand, and hold it.
+    Where too few do and part B shifted would line up that many, ``lines_up`` says how far."""
     found["wanted"], found["taken"] = wanted, sum(1 for p in found["places"] if p.get("holds"))
     found["verdict"] = "pass" if found["taken"] >= wanted else "fail"
+    off = [p for p in found["places"] if p["verdict"] == "off"]
+    shifts = [(x["shift_mm"], x["turn_deg"]) for x in found["together"] if x["goes"] and not x["as_placed"] and x["places"] >= wanted]
+    if wanted == 1 and len(off) == 1:
+        shifts = [(off[0]["out_of_line_mm"], 0.0)]
+    if found["verdict"] == "fail" and off and shifts:
+        found["lines_up"] = dict(zip(("shift_mm", "turn_deg"), shifts[0]))
     return found
 
 
@@ -360,7 +367,8 @@ def judged(found: Mapping[str, Any]) -> str:
         return f"{found['wanted']} x {named(found)}: UNMEASURED: {found['note']}"
     one = found["taken"] < 2
     return f"{found['wanted']} x {named(found)}: {found['verdict'].upper()}: {found['taken'] or 'no'} " + \
-        ("place takes and holds it" if one else "places take and hold it")
+        ("place takes and holds it" if one else "places take and hold it") + \
+        (f"; with part B shifted {to['shift_mm']:.2f} and turned {to['turn_deg']:.2f} degrees the holes line up" if (to := found.get("lines_up")) else "")
 
 
 def told(found: Mapping[str, Any]) -> List[str]:

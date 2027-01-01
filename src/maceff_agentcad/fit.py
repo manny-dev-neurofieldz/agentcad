@@ -1408,7 +1408,7 @@ def fit_record(res: Dict[str, Any], mate: Optional[str] = None, allow_mm3: float
         record["contacts"] = res["contacts"][:20]
         record["contact_regions"] = len(res["contacts"])
     if screw_verdicts(res):
-        record["screws"] = {name: {k: v[k] for k in ("size", "length_mm", "wanted", "taken", "verdict", "note") if k in v}
+        record["screws"] = {name: {k: v[k] for k in ("size", "length_mm", "wanted", "taken", "verdict", "lines_up", "note") if k in v}
                             for name, v in screw_verdicts(res).items()}
     for side in ("a", "b"):
         record[side] = os.path.abspath(res[side])

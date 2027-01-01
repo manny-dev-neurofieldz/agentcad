@@ -174,7 +174,8 @@ screws = 4
 
 - A place counts when the screw goes through both parts as they are posed and holds: through the whole nut, or as deep in the thread or the insert as a nut is high (2.4 for an M3), or all of a hole that is shorter. One that is too long for its hole, binds, or is threaded in both parts doesn't count. With no length named, a place counts when some length would do.
 - Fewer places than `screws` is a `fail`, and the command exits 1. More is a pass, and the count is told.
-- The pair is judged as posed, also where a shift of part B would let every screw in. Correct the pose or the holes.
+- A nut's height is the least that holds. A thread cut straight into plastic wants more, twice the screw's diameter as a rule of thumb: read how far the screw reaches from the place's own line.
+- The pair is judged as posed. Where a shift of part B would line up as many holes as the mate has screws, the failing line says how far: if only the screws locate the two parts, the holes are right and the pose is off; if a pin or a rim holds them, the holes are wrong.
 - The holes are judged as drawn, by `session finalize` too; add `--printed LIBRARY` to `fit` to judge them as they print.
 - A mesh on either side makes it `unmeasured`, which is no pass. The record keeps the screw, both counts and the verdict under `screws`. The project's page shows them in its fit table.
 - `--screw` asks about that screw instead of the declared ones, and says so. `--screws` without `--screw` is named on stderr as ignored.
