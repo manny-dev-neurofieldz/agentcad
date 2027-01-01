@@ -13,7 +13,7 @@ FILE, FOLDER, EITHER = "file", "folder", "file or folder"
 _FOLDERS = {"gallery", "plugin", "stage", "gcode thumbnails"}
 _EITHER = {"export", "printer get", "gcode view"}
 #: What the machine refuses, whatever the command was doing: never a fault of the program.
-_REFUSED = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
+_REFUSED = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EFBIG}
 
 
 def named(args) -> Iterator[Tuple[str, str, str]]:

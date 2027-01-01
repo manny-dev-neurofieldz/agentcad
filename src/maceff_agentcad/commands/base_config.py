@@ -48,6 +48,7 @@ def _say_mismatches(found):
 
 
 def cmd_base_config(args):
+    from maceff_agentcad import whole
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets.prusaslicer_conditions import mismatches
     from maceff_agentcad.targets import prusaslicer_presets as presets
@@ -61,10 +62,9 @@ def cmd_base_config(args):
         sidecar = out.with_name(stem + ".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(presets.format_ini(base, header), encoding="utf-8")
+        whole.write_text(out, presets.format_ini(base, header))
         record = dict(presets.provenance(base, bundle, version, percent_from), mismatches=apart)
-        sidecar.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n",
-                           encoding="utf-8")
+        whole.write_text(sidecar, json.dumps(record, indent=2, sort_keys=True) + "\n")
     except TargetError as e:
         return _refuse(e)
     except OSError as e:

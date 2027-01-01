@@ -9,6 +9,7 @@ import json
 from importlib import resources
 from pathlib import Path
 
+from maceff_agentcad import whole
 from maceff_agentcad.gcode.model import GCodeModel
 from maceff_agentcad.gcode.toolpaths import pack
 
@@ -124,6 +125,5 @@ def write_page(model: GCodeModel, out: Path, title: str = "toolpaths", budget_mb
         for tag in ("<!doctype html>", "<html>", "<head>", '<meta charset="utf-8">',
                     "</head>", "<body>", "</body>", "</html>"):
             html = html.replace(tag, "", 1)
-        (out.parent / "files.json").write_text("{}\n", encoding="utf-8")
-    out.write_text(html, encoding="utf-8")
-    return out
+        whole.write_text(out.parent / "files.json", "{}\n")
+    return whole.write_text(out, html)

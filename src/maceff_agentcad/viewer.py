@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Set
 from urllib.parse import quote, unquote
 
+from maceff_agentcad import whole
 from maceff_agentcad.templating import Page
 
 if TYPE_CHECKING:
@@ -47,7 +48,11 @@ def _preview_mesh(path: Path, target_bytes: int) -> Optional[Path]:
         reduction = max(0.0, min(0.95, 1.0 - target_bytes / max(size, 1)))
         preview = mesh.decimate_pro(reduction) if reduction > 0 else mesh
         out = path.with_name(path.stem + "_preview.stl")
-        preview.save(str(out), binary=True)
+        with whole.writing(out) as part:
+            preview.save(str(part), binary=True)
+            cut = whole.cut_short(part, "stl")
+            if cut:
+                raise OSError(f"it was not written to its end ({cut})")
         return out
     except Exception as e:  # any decimation failure means "link it"; the page still loads
         print(f"maceff_agentcad warning: mesh preview not built for {path.name} (linking instead): {e}", file=sys.stderr)
@@ -150,7 +155,6 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
     can pass the map straight through. The vendored scripts stay inline (an
     inline script is allowed; only external hosts are restricted).
     """
-    import shutil
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -171,13 +175,13 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
             if Path(img).exists():
                 dest = out_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(img, dest)
+                whole.copy(img, dest)
                 files[rel] = str(img)
     html = re.sub(r'<a href="([^"]+)" download class="stl-download">([^<]*)</a>',
                   lambda m: f'<span class="stl-download" style="opacity:.6">{m[2]}: {escape(unquote(m[1]))}</span>', html)
     page = out_dir / "index.html"
-    page.write_text(html, encoding="utf-8")
-    (out_dir / "files.json").write_text(json.dumps(files, indent=2), encoding="utf-8")
+    whole.write_text(page, html)
+    whole.write_text(out_dir / "files.json", json.dumps(files, indent=2))
     return page
 
 

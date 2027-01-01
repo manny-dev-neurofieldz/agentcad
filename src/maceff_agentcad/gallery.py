@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Union, Optional
 from urllib.parse import quote, unquote
 
+from maceff_agentcad import whole
 from maceff_agentcad.config import CONFIG_FILENAME
 from maceff_agentcad.textfile import cut_page
 
@@ -246,10 +247,10 @@ def build(folders: List[Union[Path, Card]], out_dir: Path, *, title: str = "mace
                 if target.exists():
                     shutil.rmtree(target)
                 target.mkdir(parents=True)
-                shutil.copy2(card.viewer, target / "index.html")
+                whole.copy(card.viewer, target / "index.html")
                 for f in files:
                     (target / f).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(card.folder / f, target / f)
+                    whole.copy(card.folder / f, target / f)
                 used += size
                 card.copied = True
                 link_href = f"{slug}/index.html"
@@ -270,9 +271,8 @@ def build(folders: List[Union[Path, Card]], out_dir: Path, *, title: str = "mace
         rendered.append(_CARD.format(image=image, link=link, engine=html.escape(card.engine),
                                      description=html.escape(card.description or ""), facts=_fmt_headline(card), note=note))
     page = out_dir / "index.html"
-    page.write_text(_PAGE.format(title=html.escape(title), count=len(cards),
-                                 built=datetime.now().strftime("%Y-%m-%d %H:%M"), cards="\n".join(rendered)),
-                    encoding="utf-8")
+    whole.write_text(page, _PAGE.format(title=html.escape(title), count=len(cards),
+                                 built=datetime.now().strftime("%Y-%m-%d %H:%M"), cards="\n".join(rendered)))
     return page
 
 

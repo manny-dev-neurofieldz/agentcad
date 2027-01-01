@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad import whole
 from maceff_agentcad.extent import volume_of
 from maceff_agentcad.params import BadValue, numbers
 from maceff_agentcad.textfile import Damaged, FileError
@@ -726,15 +727,16 @@ def _overlay_png(lo, lc, spec: str, out_dir: Path, window=None, name: Optional[s
         ax.set_title(title)
         stem += "_" + re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name))
     path = out_dir / f"{stem}.png"
-    fig.savefig(path, dpi=120, bbox_inches="tight"); plt.close(fig)
+    with whole.writing(path) as part:
+        fig.savefig(part, dpi=120, bbox_inches="tight")
+    plt.close(fig)
     return path
 
 
 def write_json(data: Dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, default=float), encoding="utf-8")
-    return path
+    return whole.write_text(path, json.dumps(data, indent=1, default=float))
 
 
 # --- a fillet on the live part ------------------------------------------------

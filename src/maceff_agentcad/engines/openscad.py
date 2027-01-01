@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from maceff_agentcad import carried, lifeline, scadecho
+from maceff_agentcad import carried, lifeline, scadecho, whole
 from maceff_agentcad.camera import CameraPreset, MULTI_VIEW_DEFAULT
 from maceff_agentcad.engine import (
     CADEngine, Defines, RenderResult, ExportResult, ValidationResult,
@@ -337,7 +337,10 @@ class OpenSCADEngine(CADEngine):
         source_path = Path(source_path)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        return whole.export(output_path, fmt, lambda place: self._export_to(place, source_path, fmt, defines))
 
+    def _export_to(self, output_path: Path, source_path: Path, fmt: str, defines: Defines) -> ExportResult:
+        """The export itself, to a place beside the one asked for."""
         t0 = time.monotonic()
         try:
             result = self._run(self.export_args(source_path, output_path, fmt, defines), timeout=300, source_path=source_path)

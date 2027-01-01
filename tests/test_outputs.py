@@ -98,7 +98,7 @@ def test_an_error_after_the_work_is_a_line_when_the_place_or_the_disk_is_at_faul
             raise error
         monkeypatch.setattr(cli.Path, "write_text", write)
         return run_cli(capsys, "gcode", "decode", a, "-o", target)
-    assert fails(OSError(28, "No space left on device")) == (1, "", "Error: No space left on device\n")
+    assert fails(OSError(28, "No space left on device")) == (1, "", f"Error: {target}: No space left on device\n")
     assert fails(FileNotFoundError(2, "No such file or directory", str(target)))[2] == f"Error: {target}: No such file or directory\n"
     with pytest.raises(FileNotFoundError):
         fails(FileNotFoundError(2, "No such file or directory", "/elsewhere"))      # ours: it keeps its traceback
