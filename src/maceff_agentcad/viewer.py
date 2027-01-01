@@ -180,8 +180,8 @@ def write_artifact(project: "DesignProject", out_dir: Path, title: Optional[str]
     html = re.sub(r'<a href="([^"]+)" download class="stl-download">([^<]*)</a>',
                   lambda m: f'<span class="stl-download" style="opacity:.6">{m[2]}: {escape(unquote(m[1]))}</span>', html)
     page = out_dir / "index.html"
-    whole.write_text(page, html)
-    whole.write_text(out_dir / "files.json", json.dumps(files, indent=2))
+    whole.put_text(page, html)
+    whole.put_text(out_dir / "files.json", json.dumps(files, indent=2))
     return page
 
 

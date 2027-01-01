@@ -18,7 +18,7 @@ def cmd_variants(args):
     print("\n".join(variants.render(res)))
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        whole.write_text(args.output, json.dumps(res, indent=2))
+        whole.put_text(args.output, json.dumps(res, indent=2))
         print(f"variants.json: {args.output}")
     return 0 if res["moves"] else 1
 

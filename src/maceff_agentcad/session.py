@@ -499,7 +499,7 @@ class DesignSession:
         (dest / "exports").mkdir()
         stem = f"{self.name}_v{it.number}"
         source = dest / "source" / f"{stem}{self.engine.file_extension}"
-        whole.write_text(source, it.source_code)
+        whole.put_text(source, it.source_code)
         if it.source_path:
             carried.write(carried.read(it.source_path), source)
         for view, img in it.image_paths.items():

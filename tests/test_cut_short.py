@@ -41,7 +41,7 @@ def test_a_file_that_shows_nothing_is_not_judged(text):
 def test_the_check_fails_a_cut_file_and_the_readers_warn(tmp_path, capsys):
     whole, half, toml = tmp_path / "whole.gcode", tmp_path / "half.gcode", tmp_path / "i.toml"
     text = marked(BODY_A)
-    whole.write_text(text + trailer("1h 2m 3s", 30.0, CONFIG_A))
+    whole.put_text(text + trailer("1h 2m 3s", 30.0, CONFIG_A))
     half.write_text(text[:text.index("M73 P70")])
     toml.write_text("[slice]\nlayer_height = 0.2\n")
     for intent in ((), ("--intent", toml)):
