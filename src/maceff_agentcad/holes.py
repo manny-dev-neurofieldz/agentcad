@@ -222,11 +222,31 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, float
     return out
 
 
+def _way_out(solid, foot, d, pocket: Mapping[str, float], above: bool, rounds, others) -> Dict[str, Any]:
+    """A six-sided pocket with what lies between it and the outside, away from its hole: ``mouth``, where that ends along
+    the axis, and ``way``, the narrowest width on it (0 where material closes it, None where nothing is in the way)."""
+    t, half, widths = pocket["high"] if above else pocket["low"], pocket["flats"] / 2, []
+    steps = [(p["low"], p["high"], min(p["r_low"], p["r_high"])) for p in rounds]
+    steps += [(x["low"], x["high"], x["flats"] / 2) for x in others if x is not pocket]
+    while True:
+        nxt = next((s for s in steps if abs((s[0] if above else s[1]) - t) < SAME_MM), None)
+        if nxt is None:
+            break
+        steps.remove(nxt)
+        t, half = nxt[1] if above else nxt[0], nxt[2]
+        widths.append(2 * half)
+    rim = _over_the_end(foot, d, t + (PAST_END if above else -PAST_END), half)[1:]
+    if all(_inside(solid, p) for p in rim):
+        widths.append(0.0)
+    return {**pocket, "mouth": t, "floor": pocket["low"] if above else pocket["high"], "way": min(widths, default=None)}
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
     found, halves = [], []
     for foot, d in _axes(faces):
         pieces = [p for f in faces if (p := _on_axis(f, foot, d))]
+        six, rounds = hexagons(flat, foot, d), _whole_pieces([p for p in pieces if p["hollow"]])
         for hollow in (True, False):
             for chain in _chains(_whole_pieces([p for p in pieces if p["hollow"] is hollow])):
                 straight = [p for p in chain if p["kind"] in ("cylinder", "cone")]
@@ -239,9 +259,9 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                 found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
                               "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
                                             _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None,
-                              "hexagons": [x for x in hexagons(flat, foot, d) if abs(x["low"] - high) < SAME_MM or abs(x["high"] - low) < SAME_MM]
-                              if what == "hole" else []})
-        round_ones = [p for p in _whole_pieces([p for p in pieces if p["hollow"]]) if p["kind"] == "cylinder"]
+                              "hexagons": [_way_out(solid, foot, d, x, abs(x["low"] - high) < SAME_MM, rounds, six) for x in six
+                                           if abs(x["low"] - high) < SAME_MM or abs(x["high"] - low) < SAME_MM] if what == "hole" else []})
+        round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01
                    # a hole can come as two half faces, and its half is no slot's end

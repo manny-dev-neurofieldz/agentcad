@@ -223,7 +223,7 @@ def test_a_slot_passes_by_its_width(b):
     (5.7, 2.9, "5.70 across the flats, takes the nut with 0.20 of play, 0.50 below the face"),
     (5.6, 2.0, "5.60 across the flats, takes the nut with 0.10 of play, standing 0.40 out"),
     (5.4, 2.4, "5.40 across the flats, is too narrow for the nut (5.5)"),
-    (6.4, 2.4, "6.40 across the flats, lets the nut (5.5) turn")])
+    (6.4, 2.4, "6.40 across the flats, lets the nut (5.5) turn, flush")])
 @pytest.mark.parametrize("side, turned", [(1, 0), (-1, 17)])
 def test_a_nuts_pocket_is_read_by_its_six_sides(b, side, turned, flats, deep, words):
     pocket = b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False, rotation=turned), deep / 2, both=True)
@@ -239,6 +239,45 @@ def test_a_nuts_pocket_shrinks_in_the_print_and_lies_any_way(b):
         return hardware.in_part("M3", read_holes(b.Rot(*turn) * shape), SMALL)["holes"][0]["says"]
     assert part((0, 0, 0))[1] == part((90, 0, 0))[1] == part((31, 20, 7))[1]
     assert part((0, 0, 0))[1] == "its six-sided pocket, 5.45 across the flats, is too narrow for the nut (5.5)"
+
+
+def _hex(b, flats, low, high):
+    return b.Pos(0, 0, low) * b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False), high - low)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("bore, words", [
+    (None, "but is reached only through 3.40, and the nut is 6.35 across its corners: the nut has to go in during the print"),
+    (6.0, "but is reached only through 6.00, and the nut is 6.35 across its corners: the nut has to go in during the print"),
+    (7.0, "takes the nut with 0.20 of play, 3.60 below the face")])
+def test_a_nut_gets_in_only_by_a_way_that_is_wide_enough(b, side, bore, words):
+    """A block from 0 to 10, a pocket from 4 to 7, and above it the screw's hole alone, or a wider bore."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(20, 20, 10) - b.Pos(0, 0, 5) * b.Cylinder(1.7, 10) - _hex(b, 5.7, 4, 7)
+    if bore:
+        shape = shape - b.Pos(0, 0, 8.5) * b.Cylinder(bore / 2, 3)
+    found = hardware.in_part("M3", read_holes(shape if side > 0 else b.Rot(180, 0, 0) * shape))["holes"]
+    said = [s for h in found for s in h["says"] if "six-sided" in s]
+    assert said and all(s.endswith(words) for s in said)
+
+
+def test_a_wider_six_sided_step_lets_the_nut_through_and_a_blind_pocket_does_not(b):
+    def says(*tools):
+        return [s for h in _judged(b, b.Cylinder(1.7, 10), *tools)["holes"] for s in h["says"] if "six-sided" in s]
+    assert says(_hex(b, 5.7, 0, 2.4), _hex(b, 7.0, 2.4, 5)) == ["its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, 2.60 below the face"]
+    blind = _judged(b, b.Pos(0, 0, -2.5) * b.Cylinder(1.7, 5), _hex(b, 5.7, 0, 3))["holes"][0]["says"]
+    assert "closed inside the part" in blind[1]
+
+
+@pytest.mark.parametrize("flats, words", [(6.0, "takes the nut with 0.50 of play"), (6.1, "takes the nut, which may turn in it (6.01"),
+                                          (6.36, "lets the nut (5.5) turn")])
+def test_a_nut_with_blunt_corners_turns_sooner(b, flats, words):
+    assert words in _judged(b, b.Cylinder(1.7, 10), _hex(b, flats, 2.6, 5))["holes"][0]["says"][1]
+
+
+def test_the_corners_of_a_nut_lie_between_its_flats_and_sharp_ones():
+    for size, t in hardware.TABLE.items():
+        assert 1.07 * t["nut"][0] < hardware.NUT_CORNERS_MM[size] < t["nut"][0] / 0.8660, size
 
 
 @pytest.mark.parametrize("side", [1, -1])

@@ -170,7 +170,7 @@ A part that is drawn already is asked with `--part PART`, a STEP file or a progr
 
 - You name the screw. The command never guesses it from a hole, since a hole of 2, 5 or 10 mm may as well be for a pin, a shaft or a wire. The holes that are not near the size are counted with their widths: look there for one drawn far off.
 - It reports and doesn't judge, so the exit status is 0 whatever it finds: whether a hole was meant to pass the screw or to hold its thread is yours to say.
-- A hole's narrowest round step decides what the screw does. A nut's pocket is read where its six sides stand round the hole's own axis at the hole's end; a slot the nut is pushed into from the side isn't. Nor is whether the screw is long enough or a tool gets to it. A mesh is refused.
+- A hole's narrowest round step decides what the screw does. A nut's pocket is read where its six sides stand round the hole's own axis at the hole's end. One that the nut can't get into from outside is told as one to drop the nut into during a paused print. A slot the nut is pushed into from the side isn't read, nor a pocket parted from its hole by a thin layer that is printed as a bridge and drilled through: silence doesn't mean that there is none. Nor is whether the screw is long enough or a tool gets to it. A mesh is refused.
 
 ## 5 The Views
 

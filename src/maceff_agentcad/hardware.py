@@ -36,6 +36,9 @@ _PRINTED = ("printer", "material", "xy_size_compensation", "left_out", "hole_mm"
 
 #: What a nut's pocket has over the nut, across the flats: the nut drops in and doesn't turn.
 NUT_PLAY_MM = 0.2
+#: The least a nut may be across its corners (ISO 4032: 1.13 times its least width across the flats). In a pocket that wide
+#: such a nut turns; one with sharp corners turns from flats / cos 30 up.
+NUT_CORNERS_MM = {"M2": 4.32, "M2.5": 5.45, "M3": 6.01, "M4": 7.66, "M5": 8.79, "M6": 11.05, "M8": 14.38}
 #: How far from its size (mm) a hole still counts as that size.
 NEAR_MM = 0.05
 #: How much narrower than CNC Kitchen's an insert's hole may be: ruthex asks for that.
@@ -202,18 +205,23 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
     return out
 
 
-def _nut(t: Mapping[str, Any], hole: Mapping[str, Any], change: float) -> List[str]:
+def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
     """What the six-sided pockets at a hole's ends are to the screw's nut."""
-    out, (flats, thick) = [], t["nut"]
+    out, (flats, thick) = [], TABLE[size]["nut"]
+    sharp = flats / math.cos(math.pi / 6)
     for x in hole.get("hexagons") or []:
         wide = x["flats"] + change
         pocket = f"its six-sided pocket, {wide:.2f} across the flats,"
         if wide < flats:
             out.append(f"{pocket} is too narrow for the nut ({flats:g})")
-        elif wide >= flats / math.cos(math.pi / 6):
-            out.append(f"{pocket} lets the nut ({flats:g}) turn")
+            continue
+        turns = (f"lets the nut ({flats:g}) turn" if wide >= sharp else f"takes the nut, which may turn in it ({NUT_CORNERS_MM[size]:g} across its corners at least)"
+                 if wide >= NUT_CORNERS_MM[size] else f"takes the nut with {wide - flats:.2f} of play")
+        if x["way"] is not None and x["way"] + change < sharp:
+            where = "is closed inside the part" if x["way"] == 0 else f"is reached only through {x['way'] + change:.2f}, and the nut is {sharp:.2f} across its corners"
+            out.append(f"{pocket} {turns}, but {where}: the nut has to go in during the print")
         else:
-            out.append(f"{pocket} takes the nut with {wide - flats:.2f} of play, {_below(x['high'] - x['low'] - thick)}")
+            out.append(f"{pocket} {turns}, {_below(abs(x['mouth'] - x['floor']) - thick)}")
     return out
 
 
@@ -243,7 +251,7 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if narrow:
             blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            says += _heads(t, across, h, narrow, change) + _nut(t, h, change)
+            says += _heads(t, across, h, narrow, change) + _nut(size, h, change)
         near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
                      "verdict": verdict, "says": says})
     return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),
