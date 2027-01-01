@@ -196,6 +196,8 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]
         away = -_dot([a - b for a, b in zip(f["place"], foot)], f["normal"])
         if away < SAME_MM or abs(_dot(f["normal"], d)) > 1e-4 or not f["corners"]:
             continue
+        if math.hypot(*_off_axis(f["place"], foot, d)) > 1.1 * away:
+            continue                               # a neighbour's side, in line with this one's
         along = [_dot(c, d) for c in f["corners"]]
         side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
         for g in groups:

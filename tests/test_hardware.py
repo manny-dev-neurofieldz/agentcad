@@ -315,6 +315,20 @@ def test_like_holes_with_other_pockets_are_told_apart(b):
                for x, n, k in ((-30, 2, 2), (-15, 2, 2), (0, 1, 2), (20, 1, 1)))
 
 
+@pytest.mark.parametrize("turned", [0, 30, 11])
+def test_equal_pockets_in_a_row_each_keep_their_six_sides(b, turned):
+    """The sides of pockets in a row lie in line: a neighbour's are none of this one's."""
+    from maceff_agentcad.holes import read_holes
+
+    shape = b.Box(70, 40, 5)
+    for x, y in ((-20, 0), (0, 0), (20, 0), (0, 12), (-10, -11.547)):
+        pocket = b.extrude(b.RegularPolygon(2.85, 6, major_radius=False, rotation=turned), 1.2, both=True)
+        shape = shape - b.Pos(x, y, 0) * b.Cylinder(1.7, 5) - b.Pos(x, y, -1.3) * pocket
+    found = hardware.in_part("M3", read_holes(shape))["holes"]
+    assert [(h["count"], h["says"][1:]) for h in found] == [
+        (5, ["its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"])]
+
+
 def test_other_pockets_are_no_nuts(b):
     for tool in (b.Box(5.7, 5.7, 2.4), b.extrude(b.RegularPolygon(2.85, 8, major_radius=False), 1.2, both=True)):
         assert len(_judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]) == 1
