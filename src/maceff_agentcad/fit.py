@@ -840,9 +840,11 @@ def contacts(a, b, threshold: float = 0.05, tol: Optional[float] = None, step: O
     lat_a, lat_b = _lattice(a, tol, step), _lattice(b, tol, step)
 
     def closest(points, other):
+        reach = threshold + other[4]
+        points = points[np.all((points >= other[0].min(axis=0) - reach) & (points <= other[0].max(axis=0) + reach), axis=1)]
         tree = cKDTree(other[0])
         # the nearest lattice point of the other is at most `spacing` farther than its surface: prune with it
-        candidates = points[tree.query(points)[0] <= threshold + other[4]]
+        candidates = points[tree.query(points)[0] <= reach] if len(points) else points
         dist = _surface_distances(candidates, other, tree) if len(candidates) else np.empty(0)
         near = dist <= threshold + 1e-6         # a gap of the threshold itself is within it, whichever way it rounds
         return candidates[near], dist[near]

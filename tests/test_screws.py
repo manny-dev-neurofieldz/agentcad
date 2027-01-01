@@ -427,3 +427,19 @@ def test_one_screw_may_be_asked_for_and_a_shallow_hole_names_one_length(capsys, 
     assert "1 x M3x10: PASS" in out, out + err
     top = cut(b.Pos(0, 0, 2.5) * b.Box(40, 40, 5), *holes(3.4, 0, 5))
     assert told(asked(top, base(*holes(2.5, -3.5, 0))))[-1].endswith("of the usual lengths 8")
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("hole_mm, taken", [(0.0, 3), (-0.15, 1), (-0.45, 0)])
+def test_screws_from_two_sides_in_a_long_part_with_a_slot(turn, hole_mm, taken):
+    """An angle 160 long round a block's end: one screw down in a thread, one down through a slot to a nut, one from the end.
+    Holes that print 0.15 small are too narrow for the threads, not for the nut's screw."""
+    side = b.Pos(80, 0, -5) * b.Rot(0, 90, 0)
+    angle = cut(b.Pos(2, 0, 2) * b.Box(164, 40, 4) + b.Pos(82, 0, -5) * b.Box(4, 40, 10), bore(3.4, 0, 4, -60), bore(3.4, 0, 4, 60),
+                side * b.Cylinder(1.7, 10))
+    block = cut(b.Pos(0, 0, -5) * b.Box(160, 40, 10), bore(2.5, -9, 0, -60), b.Pos(60.5, 0, -5) * b.extrude(b.SlotOverall(8, 3.4), 5, both=True),
+                side * b.Cylinder(1.25, 16))
+    for pair in ((angle, block), (block, angle)):
+        found = judge(asked(*pair, "M3", turn, hole_mm=hole_mm), 3)
+        assert found["taken"] == taken, told(found)
+        assert taken < 3 or len({tuple(round(abs(x), 2) for x in p["axis"]) for p in found["places"]}) == 2
