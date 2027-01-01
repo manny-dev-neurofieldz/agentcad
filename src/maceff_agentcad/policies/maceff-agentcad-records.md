@@ -3,7 +3,7 @@
 **Type**: Capability Policy (records)
 **Scope**: Any agent or person who writes or reads part, job or fit records, or derives owed work from them
 **Status**: ACTIVE
-**Commands**: maceff_agentcad records check, maceff_agentcad duties
+**Commands**: maceff_agentcad records check, maceff_agentcad records measured, maceff_agentcad duties
 
 ## Purpose
 
@@ -12,6 +12,7 @@ A part library keeps its history in record files: what each part is and how it f
 ## Reaching for It
 
 - Whether a library's part and print-job records read as their contracts say: `maceff_agentcad records check LIBRARY`.
+- By how much a printer misses the design in a material, before a clearance is chosen: `maceff_agentcad records measured LIBRARY` (section 3.2).
 - What the records say is owed (a verdict to record, a plan past its day, a fit to re-run): `maceff_agentcad duties LIBRARY`.
 - A fit record's content: `maceff-agentcad-fit`, section 6.
 
@@ -36,6 +37,10 @@ A part library keeps its history in record files: what each part is and how it f
 - Which verdicts can a print have, and what does each require?
 - Where does a sentence about the print go?
 
+**3.2 Sizes Measured on a Print**
+- How is what the calipers read kept, and which kinds of size are told apart?
+- What does a library of such sizes say about the next part's clearances?
+
 **4 The Check**
 - What does the check read, and what does it report?
 - Which problems are errors and which are warnings, and what do the exit codes mean?
@@ -55,7 +60,7 @@ A part library keeps its history in record files: what each part is and how it f
 - How is a structured field filled in from an older record without inventing anything?
 
 **7 Recipes**
-- How is a records library checked, and what does it say is owed?
+- How is a records library checked, what does it say is owed, and what were its prints measured at?
 
 **8 Constraints to Probe**
 - Which limits of the records check are found by a command first?
@@ -140,6 +145,26 @@ A job's verdict, and an item's, is one of:
 
 The first four say a print happened, so they need `[outcome] date_printed`; `cancelled` with a print date is a contradiction. A printed job with no verdict (or an empty one, as a template leaves it) reads as not judged yet, like `pending`. When the items carry their own verdicts, the job's sums them up: `pending` while any item is, `success` or `failed` when all items agree, otherwise `partial`. A sentence about the print goes in `[outcome] result` or any other key; the verdict is one word.
 
+### 3.2 Sizes Measured on a Print
+
+A printed hole comes out smaller than drawn and a peg often larger, by an amount that belongs to the printer, the material and the settings. A verdict does not keep it; a measured size does. Each is a table under the item it was read from:
+
+```toml
+[[item.measured]]
+what = "middle hole, across x"        # which size, in words
+kind = "hole"                         # hole | outside | height
+designed_mm = 6.2
+measured_mm = [6.02, 6.06, 6.04]      # one reading, or several of the same size
+```
+
+- `kind` is `hole` for what something goes into (a slot too), `outside` for a size across the layers' plane (a peg, a width), `height` for one up through the layers. A printer misses each by its own amount.
+- `designed_mm` is the size in the design that was printed, not the one wanted: a hole already drawn larger to come out right is designed at the larger size.
+- All four fields are required, and the job needs its `[outcome] date_printed`. A reading more than 1 mm and more than a tenth away from the design is a warning: a slip, or another size.
+
+`maceff_agentcad records measured <path> [--printer NAME] [--material NAME] [--json]` sums them up by `[job] printer` and `material`, as the records word them (case and spaces do not matter): by how much holes, outsides and heights come out large or small on average, the least and the greatest, and every size that says so. Several readings of one size count once, as their mean. Two things add up in a miss: a fixed part (the line's width, the first layer's bulge) and shrinkage, which grows with the length. So a long size shrinks by more than a short one, and a mean over both can even have the wrong sign for a small part: go by the measured sizes near yours. Where the sizes disagree by more than 0.2 mm, or some came out large and some small, the line says so. It exits 2 when nothing was measured on such a print.
+
+A clearance is a gap between two printed sizes, so take both misses into account: with holes 0.15 mm small and pegs 0.05 mm large, a peg drawn 0.2 mm smaller than its hole, 0.1 mm on each side, has no gap left. Change the `clearance` or the hole's size in the program, where a reader sees it. The numbers are what was measured, not a promise: one size is no rule, and another nozzle, layer height or slicer setting gives another miss, so write those in the record.
+
 ## 4 The Check
 
 `maceff_agentcad records check <path> [--json] [--stale-days N] [--as-of DATE]` reads every record under a folder (a library or a project), or one record file, and checks the structured fields above. It prints what it read (parts, jobs, how many printed and how many of those have no verdict, fit records, parts only the catalog lists), then each problem with its file and key:
@@ -201,7 +226,15 @@ $ maceff_agentcad duties fixtures/records_library
 [refit] re-run the fit of bracket and clip
 ```
 
-The check says the records are well formed; the duties say what they leave undone, each with the field it was read from. A `refit` duty appears when a source a fit measured has changed since the fit. Next: record the verdicts, then `maceff_agentcad duties` again.
+```console
+# recipe: fixtures
+$ maceff_agentcad records measured fixtures/records_library
+MK4, PLA:
+holes come out 0.15 mm small (2 size(s), from -0.16 to -0.14)
+outsides come out 0.05 mm large (1 size(s)); one size is no rule
+```
+
+The check says the records are well formed; the duties say what they leave undone, each with the field it was read from. A `refit` duty appears when a source a fit measured has changed since the fit. Next: record the verdicts, then `maceff_agentcad duties` again. The measured sizes say what to allow for in the next part: a peg for that hole, drawn 0.2 mm smaller than it, would have no gap left.
 
 ## 8 Constraints to Probe
 
@@ -221,6 +254,7 @@ The check says the records are well formed; the duties say what they leave undon
 ## 10 Anti-Patterns
 
 - **Prose in a structured field**: `verdict = "FITS at nominal, mostly"` cannot be read by a tool; write `verdict = "pass"` and put the sentence beside it.
+- **A size from memory**: a measured size written down without the calipers, or with the design's own number, makes the printer look exact.
 - **A guessed verdict**: marking an unjudged print `success` because nothing bad was reported hides the work of judging it.
 - **A date written twice**: a part record that repeats its jobs' print dates will disagree with them one day; the job record holds the date.
 - **A fit on one side**: the part that does not record the fit is the one whose next change breaks it unnoticed.

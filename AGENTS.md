@@ -69,6 +69,7 @@ This file was written by `maceff_agentcad plugin export --target agents-md`. It 
 - `maceff_agentcad projects`: List all maceff-agentcad projects
 - `maceff_agentcad qc`: Judge a project's latest iteration against its printer's design rules
 - `maceff_agentcad records check`: Check every record under a library or project folder, or one record file
+- `maceff_agentcad records measured`: By how much prints missed their design, per printer and material: holes, outsides, heights
 - `maceff_agentcad render`: Render CAD source to PNG images
 - `maceff_agentcad session finalize`: Finalize session: STL exports + HTML viewer
 - `maceff_agentcad session iterate`: Add iteration: render source file, record
@@ -1131,7 +1132,7 @@ Commands: `maceff_agentcad qc`, `maceff_agentcad poses`
 
 ### maceff-agentcad-records: Records: Part, Job and Fit Records Others Can Rely On
 
-Commands: `maceff_agentcad records check`, `maceff_agentcad duties`
+Commands: `maceff_agentcad records check`, `maceff_agentcad records measured`, `maceff_agentcad duties`
 
 **1 Record Files and Libraries**
 - Which files are records, and what does a library hold?
@@ -1152,6 +1153,10 @@ Commands: `maceff_agentcad records check`, `maceff_agentcad duties`
 - Which verdicts can a print have, and what does each require?
 - Where does a sentence about the print go?
 
+**3.2 Sizes Measured on a Print**
+- How is what the calipers read kept, and which kinds of size are told apart?
+- What does a library of such sizes say about the next part's clearances?
+
 **4 The Check**
 - What does the check read, and what does it report?
 - Which problems are errors and which are warnings, and what do the exit codes mean?
@@ -1171,7 +1176,7 @@ Commands: `maceff_agentcad records check`, `maceff_agentcad duties`
 - How is a structured field filled in from an older record without inventing anything?
 
 **7 Recipes**
-- How is a records library checked, and what does it say is owed?
+- How is a records library checked, what does it say is owed, and what were its prints measured at?
 
 **8 Constraints to Probe**
 - Which limits of the records check are found by a command first?
