@@ -235,7 +235,8 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
     t, change = TABLE[size], printed["hole_mm"] if printed is not None else 0.0
     least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
     near, others = [], []
-    for line, same in alike([h for h in holes if h["what"] in ("hole", "slot")]):
+    # holes alike in all but their nut's pockets are judged by themselves
+    for line, same in alike([h for h in holes if h["what"] in ("hole", "slot")], apart=lambda h: " ".join(_nut(size, h, change))):
         h = same[0]
         round_ones = [p for p in h["steps"] if p["kind"] == "cylinder"]
         if h["what"] == "hole" and not round_ones:

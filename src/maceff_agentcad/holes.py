@@ -346,14 +346,15 @@ def _place_words(h) -> str:
     return f"{_named(h['foot'], i)}, {'xyz'[i]} {_n(h['low'])} to {_n(h['high'])}"
 
 
-def alike(holes: Sequence[Dict[str, Any]], shown: int = 6) -> List[Tuple[str, List[Dict[str, Any]]]]:
-    """The holes that differ in their place alone, each kind with the line that tells it, the most first."""
-    groups: Dict[str, List[Dict[str, Any]]] = {}
+def alike(holes: Sequence[Dict[str, Any]], shown: int = 6, apart=lambda h: "") -> List[Tuple[str, List[Dict[str, Any]]]]:
+    """The holes that differ in their place alone, each kind with the line that tells it, the most first. ``apart``
+    gives a word for what the line doesn't tell: holes with different words are kept apart."""
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for h in holes:
-        groups.setdefault(_shape_words(h), []).append(h)
+        groups.setdefault((_shape_words(h), apart(h)), []).append(h)
     order = {"hole": 0, "slot": 1, "groove": 2, "round": 3}
     out = []
-    for words, same in sorted(groups.items(), key=lambda g: (order[g[1][0]["what"]], -len(g[1]), g[0])):
+    for (words, _), same in sorted(groups.items(), key=lambda g: (order[g[1][0]["what"]], -len(g[1]), g[0])):
         same = sorted(same, key=lambda h: [round(x, 3) for x in _along(h["foot"], h["axis"], h["low"])])
         places = "; ".join(_place_words(h) for h in same[:shown])
         more = f"; and {len(same) - shown} more" if len(same) > shown else ""

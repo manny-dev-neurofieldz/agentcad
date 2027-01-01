@@ -297,6 +297,24 @@ def test_a_broken_edge_at_a_nuts_pocket_belongs_to_its_depth(b, side):
     assert len(mouth) == 6 and says[1] == "its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"
 
 
+def test_like_holes_with_other_pockets_are_told_apart(b):
+    """Three holes of one width and length, over a pocket that fits, one too narrow, and none: each hole its own answer."""
+    from maceff_agentcad.holes import read_holes
+
+    def pocket(flats):
+        return b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False), 1.2, both=True)
+    shape = b.Box(70, 20, 5) - [b.Pos(x, 0, 0) * b.Cylinder(1.7, 5) for x in (-30, -15, 0, 20)]
+    shape = shape - b.Pos(-30, 0, -1.3) * pocket(5.7) - b.Pos(-15, 0, -1.3) * pocket(5.7) - b.Pos(0, 0, -1.3) * pocket(5.2)
+    shape = shape - b.Pos(20, 0, -1.3) * b.Box(12, 12, 2.4)
+    found = hardware.in_part("M3", read_holes(shape))["holes"]
+    nut = "its six-sided pocket, {:.2f} across the flats, {}"
+    told = {(h["count"], *h["says"][1:]) for h in found}
+    assert told == {(2, nut.format(5.7, "takes the nut with 0.20 of play, flush")),
+                    (1, nut.format(5.2, "is too narrow for the nut (5.5)")), (1,)}
+    assert all(f"x {x}," in next(h["line"] for h in found if h["count"] == n and len(h["says"]) == k)
+               for x, n, k in ((-30, 2, 2), (-15, 2, 2), (0, 1, 2), (20, 1, 1)))
+
+
 def test_other_pockets_are_no_nuts(b):
     for tool in (b.Box(5.7, 5.7, 2.4), b.extrude(b.RegularPolygon(2.85, 8, major_radius=False), 1.2, both=True)):
         assert len(_judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]) == 1
