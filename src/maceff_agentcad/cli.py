@@ -1937,6 +1937,13 @@ def cmd_fit(args):
         raise BadValue(f"--step {args.step:g}: a spacing is above 0 mm")
     if args.allow is not None and args.allow < 0:
         raise BadValue(f"--allow {args.allow:g}: a volume is 0 mm^3 or more")
+    change = None
+    if args.printed is not None:
+        from maceff_agentcad import records
+        try:
+            change = records.printed_change(args.printed, args.printer or "", args.material or "")
+        except (FileNotFoundError, ValueError) as e:
+            raise BadValue(f"--printed {args.printed}: {e}") from None
     if args.mates_from:
         mates_from = _here_or_project(args.mates_from)
         if not mates_from.exists():
@@ -2072,6 +2079,10 @@ def cmd_fit(args):
               f"+/- {v['tol_mm']:.3g} mm)")
         if v["verdict"] == "fail":
             failed_windows.append(name)
+    if change:
+        res["as_printed"] = fitmod.as_printed(res, change)
+        for line in fitmod.printed_words(res["as_printed"]):
+            print(f"  {line}")
     for row in res.get("insertion") or []:
         mark = "~" if row.get("estimated") else ""
         said = ("UNRESOLVED (closer than the lattice spacing)" if row.get("unresolved")
@@ -2442,6 +2453,13 @@ def _register_compare_fit(sub, groups):
                             "PROJECT; with no PROJECT, in both parts' own projects")
     p_fit.add_argument("--a-define", action="append", metavar="VAR=VAL", help="Override a parameter of part A (repeatable)")
     p_fit.add_argument("--b-define", action="append", metavar="VAR=VAL", help="Override a parameter of part B (repeatable)")
+    p_fit.add_argument("--printed", metavar="LIBRARY", default=None,
+                       help="Also say what is left of each window's gap once both parts are printed, by the sizes measured on "
+                            "prints in this library or project (maceff_agentcad records measured)")
+    p_fit.add_argument("--printer", metavar="NAME", default=None, help="With --printed: only prints from this printer")
+    p_fit.add_argument("--material", metavar="NAME", default=None, help="With --printed: only prints in this material")
+    _requires(p_fit, "--printer", "--printed")
+    _requires(p_fit, "--material", "--printed")
     _requires(p_fit, "--spin-axis", "--spin")
     _requires(p_fit, "--travel", "--sweep")
     _requires(p_fit, "--sweep-steps", "--sweep")

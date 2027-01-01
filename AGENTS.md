@@ -364,6 +364,10 @@ Commands: `maceff_agentcad fit`
 - When does a window fail, and when is it unmeasured?
 - What does the overall verdict say, and when does the command exit non-zero?
 
+**4.1 The Gap Once Printed**
+- What is left of a gap when both parts miss their design as earlier prints did?
+- For which gaps does that forecast hold, and what does it leave unchanged?
+
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?
 
