@@ -1584,7 +1584,7 @@ def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly
                                                      f"of the source's part parameter"})
             continue
         (a_src, a_defs, a_dir), (b_src, b_defs, b_dir) = sides
-        transform, frame, pose_info = None, None, {"mate": name}
+        transform, frame, pose_info, said_screws = None, None, {"mate": name}, [(project_dir, m.screw)]
         try:
             posed = mates_mod.pose_for(name, Path(a_src), Path(b_src))
             transform = posed["matrix"]
@@ -1593,13 +1593,19 @@ def declared_fits(project_dir: Path, own: str, sources: Dict[str, Any], assembly
                      side.axis.direction)
             pose_info.update(a_declared_in=str(posed["a_path"]), b_declared_in=str(posed["b_path"]),
                              notes=posed["notes"])
+            said_screws += [(posed["a_path"], posed["a"].screw), (posed["b_path"], posed["b"].screw)]
         except mates_mod.MateError as e:
             pose_info["notes"] = [f"posed as modelled ({e})"]
+        try:
+            held = mates_mod.agreed_screw(name, said_screws)
+        except mates_mod.MateError as e:
+            results.append({"mate": name, "pair": pair, "skipped": str(e)})
+            continue
         try:
             res = fit(Path(a_src), Path(b_src), a_defines=a_defs or None, b_defines=b_defs or None,
                       transform=transform, windows={name: m.window} if m.window else None, contact_mm=contact_mm,
                       out_dir=Path(out_dir) / name if out_dir is not None else None, frame=frame,
-                      mate_screws={name: m.screw} if m.screw else None)
+                      mate_screws={name: held} if held else None)
         except Exception as e:  # one mate that cannot be fitted never stops the others or the finalize
             results.append({"mate": name, "pair": pair, "skipped": f"fit failed: {said(e)}"})
             continue

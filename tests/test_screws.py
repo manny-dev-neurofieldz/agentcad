@@ -327,3 +327,48 @@ def test_a_failing_count_says_when_only_the_pose_is_off(turn):
     assert said(shifted[:1], 1, lid(*holes(3.4, 0, 4, CORNERS[:1]))) == "1 x M3: FAIL: no place takes and holds it; with part B shifted 0.50 and turned 0.00 degrees the holes line up"
     assert said(CORNERS) == "4 x M3: PASS: 4 places take and hold it"
     assert said(CORNERS, 4, lid(*holes(2.5, 0, 4))) == "4 x M3: FAIL: no place takes and holds it"     # threaded twice: no shift helps
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("deep, usual, taken", [(1.0, None, 4), (1.5, None, 0), (2.0, None, 0), (2.3, None, 0), (3.0, 8, 4), (3.5, 8, 4), (5.5, 8, 4)])
+def test_with_no_length_named_a_usual_one_has_to_hold(turn, deep, usual, taken):
+    """A lid 5 thick: 6, 8 and 10 are sold, 6.5, 7 and 7.3 are not."""
+    top = cut(b.Pos(0, 0, 2.5) * b.Box(40, 40, 5), *holes(3.4, 0, 5))
+    found = judge(asked(top, base(*holes(2.5, -deep, 0)), "M3", turn), 4)
+    text = " ".join(told(found))
+    assert found["taken"] == taken, text
+    assert ("no usual length fits" in text) == (taken == 0) and (usual is None or f"of the usual lengths {usual}" in text), text
+    for long in (6, 8, 10):
+        named = judge(asked(top, base(*holes(2.5, -deep, 0)), f"M3x{long}", turn), 4)
+        assert not (named["taken"] and not taken), (long, told(named))
+
+
+@pytest.mark.parametrize("one, other", [(("M3x10", 4), ("M3x10", 5)), (("M3x10", 5), ("M3x10", 4)), (("M3x10", 4), ("M3x8", 4))])
+def test_two_sides_that_differ_are_an_error_that_names_both(capsys, pair, one, other):
+    at, say = pair
+    parts = (at / "lid" / "lid.step", at / "base" / "base.step")
+    for where, (which, many) in (("lid", one), ("base", other)):
+        say(f'screw = "{which}"\nscrews = {many}\n', where)
+    words = f"says {one[1]} x {one[0]}", f"says {other[1]} x {other[0]}", "lid", "base"
+    for argv in (parts, parts[::-1]):
+        code, out, err = ran(capsys, *argv, "--mate", "lid")
+        assert code == 2 and all(w in err for w in words), err
+    (at / "maceff-agentcad.toml").write_text('[mates.lid]\nparts = ["lid", "base"]\n', encoding="utf-8")
+    sources = {"box": (at / "lid" / "lid.step", {}, at), **{n: (at / n / f"{n}.step", {}, at / n) for n in ("lid", "base")}}
+    left, = declared_fits(at, "box", sources, assembly=True)
+    assert all(w in left["skipped"] for w in words)
+
+
+def test_two_sides_that_agree_are_one_and_finalize_reads_a_part_s_side(capsys, pair):
+    at, say = pair
+    say('screw = "M3x10"\nscrews = 4\n'), say('screw = "M3x0.5x10"\nscrews = 4\n', "base")
+    code, out, err = ran(capsys, at / "lid" / "lid.step", at / "base" / "base.step", "--mate", "lid", "--mates-from", at / "lid")
+    assert code == 0 and out.count("4 x M3x10: PASS") == 1, out + err
+    say("", "base")
+    (at / "maceff-agentcad.toml").write_text('[mates.lid]\nparts = ["lid", "base"]\n', encoding="utf-8")
+    sources = {"box": (at / "lid" / "lid.step", {}, at), **{n: (at / n / f"{n}.step", {}, at / n) for n in ("lid", "base")}}
+    done, = declared_fits(at, "box", sources, assembly=True)
+    assert done["record"]["screws"]["lid"]["verdict"] == "pass"
+    (at / "maceff-agentcad.toml").write_text('[mates.lid]\nparts = ["lid", "base"]\nscrew = "M3x8"\nscrews = 4\n', encoding="utf-8")
+    code, out, err = ran(capsys, at / "lid" / "lid.step", at / "base" / "base.step", "--mate", "lid")
+    assert code == 2 and "4 x M3x8" in err and "4 x M3x10" in err            # the assembly's against the part's
