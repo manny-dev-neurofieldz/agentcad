@@ -19,6 +19,8 @@ _GRID = 9
 MOSTLY = 0.55
 #: The thickest layer (mm) between a hole and its pocket that is taken for one printed as a bridge, to be drilled through.
 BRIDGE_MM = 0.6
+#: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
+SIDE_LEAST = 0.4
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -223,6 +225,11 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]
             continue
         if math.hypot(*_off_axis(f["place"], foot, d)) > 1.1 * away:
             continue                               # a neighbour's side, in line with this one's
+        n = f["normal"]
+        w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+        beside = [_dot(c, w) for c in f["corners"]]
+        if max(beside) - min(beside) < SIDE_LEAST * 2 * away / math.sqrt(3):
+            continue                               # too short: the far side of a neighbour, one of six round this axis
         along = [_dot(c, d) for c in f["corners"]]
         side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
         for g in groups:

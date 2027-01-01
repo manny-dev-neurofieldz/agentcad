@@ -329,6 +329,30 @@ def test_equal_pockets_in_a_row_each_keep_their_six_sides(b, turned):
         (5, ["its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"])]
 
 
+@pytest.mark.parametrize("pitch, middle", [(6.5, 5.7), (6.0, 5.7), (12, 5.7), (6.5, 5.2), (12, None)])
+def test_six_neighbours_round_a_pocket_make_no_pocket_of_their_own(b, pitch, middle):
+    """The far sides of six neighbours look at the middle from one distance, 60 degrees apart, but are too short."""
+    from maceff_agentcad.holes import read_holes
+
+    shape = b.Box(50, 50, 5) - b.Cylinder(1.7, 5)
+    for x, y in [(pitch * c, pitch * s) for c, s in ((1, 0), (-1, 0), (0.5, 0.8660254), (-0.5, 0.8660254), (0.5, -0.8660254), (-0.5, -0.8660254))]:
+        shape = shape - b.Pos(x, y, -1.3) * b.extrude(b.RegularPolygon(2.85, 6, major_radius=False, rotation=30), 1.2, both=True)
+    if middle:
+        shape = shape - b.Pos(0, 0, -1.3) * b.extrude(b.RegularPolygon(middle / 2, 6, major_radius=False, rotation=30), 1.2, both=True)
+    says = hardware.in_part("M3", read_holes(shape))["holes"][0]["says"]
+    fits = {5.7: ["takes the nut with 0.20 of play, flush"], 5.2: ["is too narrow for the nut (5.5)"], None: []}[middle]
+    assert says[1:] == [f"its six-sided pocket, {middle:.2f} across the flats, {w}" for w in fits]
+
+
+def test_a_pocket_with_rounded_corners_is_still_a_nuts(b):
+    from maceff_agentcad.holes import read_holes
+
+    pocket = b.extrude(b.RegularPolygon(2.85, 6, major_radius=False), 1.2, both=True)
+    pocket = b.fillet(pocket.edges().filter_by(b.Axis.Z), 1.5)
+    shape = b.Box(20, 20, 5) - b.Cylinder(1.7, 5) - b.Pos(0, 0, -1.3) * pocket
+    assert hardware.in_part("M3", read_holes(shape))["holes"][0]["says"][1].startswith("its six-sided pocket, 5.70 across the flats, takes")
+
+
 def test_other_pockets_are_no_nuts(b):
     for tool in (b.Box(5.7, 5.7, 2.4), b.extrude(b.RegularPolygon(2.85, 8, major_radius=False), 1.2, both=True)):
         assert len(_judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]) == 1
