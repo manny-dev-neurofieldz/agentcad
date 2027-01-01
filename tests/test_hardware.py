@@ -459,7 +459,7 @@ def _long(b, name, *tools, over=0.0, turn=(0, 0, 0)):
     for tool in tools:
         shape = shape - tool
     found = hardware.in_part(name, read_holes(b.Rot(*turn) * shape), over=over)
-    return [[w for w in h["says"] if " long, with " in w] for h in found["holes"]]
+    return [[w for w in h["says"] if " long" in w and "with " in w] for h in found["holes"]]
 
 
 @pytest.mark.parametrize("turn", [(0, 0, 0), (180, 0, 0), (31, 20, 7)])
@@ -493,7 +493,7 @@ def test_a_screw_in_its_own_thread_stops_at_the_bottom(b, name, words, point):
 
 def test_a_screw_below_a_wider_mouth_has_less_thread_in_the_hole(b):
     tools = (_bore(b, 2.5, 0, 10), _bore(b, 3.4, 8, 10))
-    assert "6 long, with its head on the face, it has 4.00 of its thread in the hole" in _long(b, "M3x6", *tools)[0]
+    assert "6 long from +z, with its head on the face, it has 4.00 of its thread in the hole" in _long(b, "M3x6", *tools)[0]
     assert any("doesn't reach the hole for its thread: 0.50 short" in w for w in _long(b, "M3x1.5x2", _bore(b, 2.5, 0, 10), _bore(b, 3.4, 7.5, 10))[0])
 
 
@@ -503,6 +503,33 @@ def test_a_screw_through_a_nuts_slot_meets_what_lies_beyond(b):
     assert open_ended[0] == ["12 long, with its head on the face, it goes through the nut, 6.30 past it"]
     blind = _long(b, "M3x12", _bore(b, 3.4, 2, 10), slot)
     assert sorted(blind) == [[], ["12 long, with its head on the face, it is 4.00 too long: it meets material before its head sits"]]
+
+
+@pytest.mark.parametrize("turn", [0, 180])
+def test_a_screw_needs_room_before_its_hole(b, turn):
+    """Two plates 3 thick and 5 apart, held at one side: the lower one's hole has the gap before it, and its nut behind."""
+    from maceff_agentcad.holes import read_holes
+    def says(name, *tools, **kw):
+        shape = b.Pos(0, 0, 5.5) * b.Box(20, 20, 11) - b.Pos(3, 0, 5.5) * b.Box(20, 20, 5)
+        for tool in tools:
+            shape = shape - b.Pos(3, 0, 0) * tool
+        found = hardware.in_part(name, read_holes(b.Rot(turn, 0, 0) * shape), **kw)["holes"]
+        return [w for h in found for w in h["says"] if "long" in w]
+    nut = (_bore(b, 3.4, 0, 3), _hex(b, 5.7, 0, 2.4))
+    assert says("M3x10", *nut) == ["there is only 5.00 of room in front of this hole: a screw 10 long doesn't get in"]
+    assert says("M3x5", *nut) == ["5 long, with its head on the face, it goes through the nut, 2.00 past it"]
+    assert says("M3x5", *nut, over=1) == ["there is only 4.00 of room in front of this hole: a screw 5 long doesn't get in"]
+    # a plain hole is entered from outside alone
+    assert says("M3x8", _bore(b, 3.4, 0, 3)) == ["8 long, with its head on the face, it stands 5.00 out at the far side"]
+
+
+def test_two_ends_with_different_answers_are_named(b):
+    tools = (_bore(b, 2.5, 0, 10), _bore(b, 3.4, 6, 10))
+    assert [w for w in _block_says(b, *tools, size="M3x8")[0][0] if " long" in w] == [
+        "8 long from +z, with its head on the face, it has 4.00 of its thread in the hole",
+        "8 long from -z, with its head on the face, it has 6.00 of its thread in the hole"]
+    assert [w for w in _block_says(b, _bore(b, 2.5, 0, 10), size="M3x8")[0][0] if " long" in w] == [
+        "8 long, with its head on the face, it has 8.00 of its thread in the hole"]
 
 
 def test_a_countersunk_screws_length_begins_at_its_top(b):

@@ -313,10 +313,16 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
     whole, _ = _joined(hole, narrow)
     filled = [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
     ends = [above for above in (True, False) if whole["open"][1 if above else 0] is not False and above not in filled]
+    # what is free before each end, for the screw to be put in straight
+    before = {True: (hole["stops"][1], whole["high"]), False: (hole["stops"][0], whole["low"])}
+    room = {above: math.inf if before[above][0] is None else abs(before[above][0] - before[above][1]) - over for above in ends}
+    if ends and max(room.values()) < long - 1e-6:
+        return [f"there is only {max(0.0, *room.values()):.2f} of room in front of this hole: a screw {long:g} long doesn't get in"]
+    ends = [above for above in ends if room[above] >= long - 1e-6]
     if over or not any(s["above"] in ends for s in seats):
         face = f"with its head on {over:g} of another part" if over else "with its head on the face"
         seats = [{"above": above, "deep": -over, "head": face} for above in ends]
-    out = []
+    told: List[Tuple[bool, str]] = []
     for seat in seats:
         above = seat["above"]
         if above not in ends:
@@ -346,10 +352,13 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
             what = f"ends {max(end - tip, 0):.2f} above the bottom"
         else:
             what = f"stands {tip - end:.2f} out at the far side" if tip >= end else f"ends {end - tip:.2f} inside the hole"
-        words = f"{long:g} long, {seat['head']}, it {what}"
-        if words not in out:
-            out.append(words)
-    return out
+        if all(words != f"{seat['head']}, it {what}" for _, words in told):
+            told.append((above, f"{seat['head']}, it {what}"))
+    if len({above for above, _ in told}) < 2:
+        return [f"{long:g} long, {words}" for _, words in told]
+    # two ends with different answers are named
+    side = {True: _way(hole["axis"])[0], False: _way(tuple(-x for x in hole["axis"]))[0]}
+    return [f"{long:g} long from {side[above]}, {words}" for above, words in told]
 
 
 def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None, over: float = 0.0) -> Dict[str, Any]:
