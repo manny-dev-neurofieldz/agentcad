@@ -158,10 +158,10 @@ A gap as drawn is not the gap in the hand: printed holes come out small and pegs
 
 ### 4.2 Screws, Nuts and Inserts
 
-Bought hardware is the other half of a mate that no program builds, and its sizes are looked up, not remembered. `maceff_agentcad hardware M3` gives what a screw of that thread needs of the part, for M2 to M8: the clearance hole (close, normal, loose), the hole to cut the thread in, the pockets for a socket head, a button head, a nut and a washer, the countersink, and the hole for a heat-set insert. Each row names its standard; the insert's hole is what two common makers ask for, and another maker's sheet decides for its own. `--json` prints the same rows for a program to read.
+Bought hardware is the other half of a mate that no program builds, and its sizes are looked up, not remembered. `maceff_agentcad hardware M3` gives what a screw of that thread needs of the part, for M2 to M8: the clearance hole (close, normal, loose), the hole to cut the thread in, the pockets for a socket head, a button head, a nut and a washer, the countersink, and the hole for a heat-set insert. Each row names its standard. An insert is told by its outside diameter, since the same thread comes in more than one: an M3 insert 4.6 mm wide wants a 4.0 mm hole, one 5 mm wide a 4.4 mm hole. Measure yours; another maker's sheet decides for its own. `--json` prints the same rows for a program to read.
 
 - The sizes are the ones wanted on the print. With `--printed LIBRARY` each row also says what to draw, since a printed hole comes out smaller than drawn (`maceff-agentcad-records`, section 3.2). `--printer` and `--material` choose the prints. Only what lies across the layers' plane is corrected, and it is the mean of the holes measured: a hole lying on its side also sags at the top.
-- A head's pocket is as much wider than the head as the normal hole is than the screw: a screw that can move in its hole takes its head along. The nut's pocket has 0.2 mm of play across the flats, so that the nut drops in and cannot turn.
+- A head's pocket is as much wider than the head as the normal hole is than the screw: a screw that can move in its hole takes its head along. So the pocket goes with the normal hole; with the loose one make it wider by as much. The countersink's depth is that of a 90 degree cone that ends at the normal hole. The nut's pocket has 0.2 mm of play across the flats, so that the nut drops in and cannot turn.
 - A blind hole for an insert is drawn about 1 mm deeper than the insert is long, for the plastic it pushes ahead, and keeps the wall the row names.
 - Write the size into the program as a named parameter, with where it comes from: `bore = 3.54  # M3 normal clearance, 3.4 on the print`. Then check the pair: the screw's path, and a tool's way to its head.
 
@@ -228,7 +228,7 @@ The holes for an M3 screw, and what to draw for them on that printer:
 # recipe: fixtures
 $ maceff_agentcad hardware M3 --printed fixtures/records_library
 clearance hole, normal         3.40 -> draw 3.55   (ISO 273)
-heat-set insert hole           4.00 -> draw 4.15   (ruthex, CNC Kitchen: 3, 4 or 5.7 long, 1.6 of wall around the hole)
+hole for an insert 4.6 wide    4.00 -> draw 4.15   (CNC Kitchen; the insert 3, 4 or 5.7 long, its hole 1 deeper, 1.6 of wall around it; ruthex asks for up to 0.1 less)
 drawn for MK4, PLA: its holes come out 0.15 mm small on average
 ```
 

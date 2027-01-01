@@ -37,6 +37,11 @@ def test_an_unknown_size_names_the_ones_there_are(name):
         hardware.find(name)
 
 
+def table_rows(path):
+    with open(path, encoding="utf-8") as f:
+        return [{k.strip(): v for k, v in r.items() if k} for r in csv.DictReader(f)]
+
+
 def test_the_table_agrees_with_another_one():
     """bd_warehouse keeps the same standards in its own tables, entered by other people."""
     data = Path(pytest.importorskip("bd_warehouse").__file__).parent / "data"
@@ -46,12 +51,15 @@ def test_the_table_agrees_with_another_one():
             return {r["Size"].strip(): {k.strip(): v for k, v in r.items() if k} for r in csv.DictReader(f)}
     holes, washers = table("clearance_hole_sizes"), table("plain_washer_parameters")
     socket, button, nuts = table("socket_head_cap_parameters"), table("button_head_parameters"), table("hex_nut_parameters")
+    inserts = [r for r in table_rows(data / "heatset_nut_parameters.csv") if r.get("CNCKitchen:dc")]
     for size, t in hardware.TABLE.items():
         fine = f"{size}-{t['pitch']:g}"
         assert t["clearance"] == tuple(float(holes[size][k]) for k in ("Close", "Normal", "Loose")), size
         assert t["socket"] == tuple(float(socket[fine][f"iso4762:{k}"]) for k in ("dk", "k")), size
         assert t["nut"] == tuple(float(nuts[fine][f"iso4032:{k}"]) for k in ("s", "m")), size
         assert t["washer"] == tuple(float(washers[size][f"iso7089:{k}"]) for k in ("d2", "h")), size
+        theirs = {(float(r["CNCKitchen:s"]), float(r["CNCKitchen:dc"])) for r in inserts if r["Size"].startswith(fine + "-")}
+        assert {(outside, hole) for outside, hole, _, _ in t["insert"]} == theirs, size
         if t["button"]:
             assert t["button"] == tuple(float(button[fine][f"iso7380_1:{k}"]) for k in ("dk", "k")), size
 
@@ -63,10 +71,13 @@ def test_what_goes_in_fits_and_its_pocket_follows_the_screw():
         rows = _rows(size)
         assert rows["socket head pocket"]["mm"] == pytest.approx(t["socket"][0] + normal - t["d"])
         assert rows["nut pocket, across the flats"]["mm"] > t["nut"][0]
-        assert rows["heat-set insert hole"]["mm"] > t["d"]
+        for outside, hole, _, _ in t["insert"]:
+            assert t["d"] < rows[f"hole for an insert {outside:g} wide"]["mm"] == hole < outside
         if t["countersunk"]:                         # a 90 degree cone from the sharp edge to the shank is that deep
             across, high = t["countersunk"]
             assert high == pytest.approx((across - t["d"]) / 2, abs=0.011), size
+            cone = rows["countersink, 90 degrees"]             # as drawn it ends at the hole, not at the shank
+            assert cone["mm"] - 2 * cone["deep_mm"] == pytest.approx(normal), size
         assert ("button head pocket" in rows) == (t["button"] is not None)
 
 
