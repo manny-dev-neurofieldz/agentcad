@@ -174,6 +174,8 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
             wide = 2 * p["r_low"] + change
             inserts = _insert(t, wide, p["high"] - p["low"], True)
             out += [f"its {wide:.2f} pocket {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
+            if t["d"] < wide <= t["clearance"][2] + NEAR_MM and not inserts:
+                continue                           # the screw's own way into its thread, no pocket
             took = []
             for head in ("socket", "button"):
                 if t[head] and wide >= t[head][0]:
@@ -190,12 +192,28 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
                 continue                           # a broken edge, no seat for a head
             bore = min((2 * min(q["r_low"], q["r_high"]) + change for q in on_the_way), default=head)
             if bore < head - NEAR_MM:
-                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: a countersunk head, up to {head:g} across, doesn't get in")
+                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: only a head narrower than that gets in, and a countersunk one "
+                           f"is up to {head:g} across")
                 continue
             angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
             sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
             out.append(f"its {wide:.2f} countersink takes a countersunk head, {_below(sunk)}" if abs(angle - 90) < 2 else
                        f"its countersink is {angle:.3g} degrees: a metric countersunk head is 90")
+    return out
+
+
+def _nut(t: Mapping[str, Any], hole: Mapping[str, Any], change: float) -> List[str]:
+    """What the six-sided pockets at a hole's ends are to the screw's nut."""
+    out, (flats, thick) = [], t["nut"]
+    for x in hole.get("hexagons") or []:
+        wide = x["flats"] + change
+        pocket = f"its six-sided pocket, {wide:.2f} across the flats,"
+        if wide < flats:
+            out.append(f"{pocket} is too narrow for the nut ({flats:g})")
+        elif wide >= flats / math.cos(math.pi / 6):
+            out.append(f"{pocket} lets the nut ({flats:g}) turn")
+        else:
+            out.append(f"{pocket} takes the nut with {wide - flats:.2f} of play, {_below(x['high'] - x['low'] - thick)}")
     return out
 
 
@@ -225,7 +243,7 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if narrow:
             blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            says += _heads(t, across, h, narrow, change)
+            says += _heads(t, across, h, narrow, change) + _nut(t, h, change)
         near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
                      "verdict": verdict, "says": says})
     return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),

@@ -7,7 +7,7 @@ open, closed, or open in part; two half-round ends that face each other are a sl
 """
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from maceff_agentcad.changes import MAX_FACES, SAME_DIR, SAME_MM, _along, _dot, _n, _named, _one_way, _parallel, _way
 
@@ -178,8 +178,52 @@ def _slots(solid, d, halves) -> List[Dict[str, Any]]:
     return out
 
 
+def _flat_faces(solid) -> List[Dict[str, Any]]:
+    """The plane faces of a solid: a point, the way out of the material, and the corners."""
+    out = []
+    for f in solid.faces():
+        if str(f.geom_type).split(".")[-1].lower() == "plane":
+            p, n = f.center(), f.normal_at()
+            out.append({"place": (p.X, p.Y, p.Z), "normal": (n.X, n.Y, n.Z), "corners": [(v.X, v.Y, v.Z) for v in f.vertices()]})
+    return out
+
+
+def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, float]]:
+    """The six-sided pockets round an axis, a nut's: six faces along it that look at it from one distance, 60 degrees apart.
+    Each with where it begins and ends along the axis, a broken edge at its mouth included, and its width across the flats."""
+    groups: List[List[Dict[str, Any]]] = []
+    for f in flat:
+        away = -_dot([a - b for a, b in zip(f["place"], foot)], f["normal"])
+        if away < SAME_MM or abs(_dot(f["normal"], d)) > 1e-4 or not f["corners"]:
+            continue
+        along = [_dot(c, d) for c in f["corners"]]
+        side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
+        for g in groups:
+            if all(abs(side[k] - g[0][k]) < SAME_MM for k in ("away", "low", "high")):
+                g.append(side)
+                break
+        else:
+            groups.append([side])
+    want = [-1.0, -0.5, -0.5, 0.5, 0.5, 1.0]                     # the cosines of 0, 60, ... 300 degrees
+    out = []
+    for g in groups:
+        if len(g) != 6 or any(abs(x - y) >= 1e-3 for x, y in zip(sorted(_dot(g[0]["normal"], s["normal"]) for s in g), want)):
+            continue
+        low, high, away = g[0]["low"], g[0]["high"], g[0]["away"]
+        for f in flat:                             # the slope from a side to the face around
+            if not 0.05 < abs(_dot(f["normal"], d)) < 0.99 or any(math.hypot(*_off_axis(c, foot, d)) > 2 * away for c in f["corners"]):
+                continue
+            along = [_dot(c, d) for c in f["corners"]]
+            if abs(min(along) - g[0]["high"]) < SAME_MM:
+                high = max(high, *along)
+            elif abs(max(along) - g[0]["low"]) < SAME_MM:
+                low = min(low, *along)
+        out.append({"low": low, "high": high, "flats": 2 * away})
+    return out
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
-    faces = _round_faces(solid)
+    faces, flat = _round_faces(solid), _flat_faces(solid)
     found, halves = [], []
     for foot, d in _axes(faces):
         pieces = [p for f in faces if (p := _on_axis(f, foot, d))]
@@ -194,7 +238,9 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                     what = "groove"                # it goes round a core
                 found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
                               "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
-                                            _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None})
+                                            _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None,
+                              "hexagons": [x for x in hexagons(flat, foot, d) if abs(x["low"] - high) < SAME_MM or abs(x["high"] - low) < SAME_MM]
+                              if what == "hole" else []})
         round_ones = [p for p in _whole_pieces([p for p in pieces if p["hollow"]]) if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01
