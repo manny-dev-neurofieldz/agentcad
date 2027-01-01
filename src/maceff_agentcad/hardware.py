@@ -213,9 +213,14 @@ def _joined(hole: Mapping[str, Any], narrow: Mapping[str, Any]) -> Tuple[Mapping
     return hole, skins
 
 
+def _stands(room: float) -> str:
+    return f"something stands in it {max(room, 0.0) / 2:.2f} from the hole's axis"
+
+
 def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> Tuple[List[str], List[Dict[str, Any]]]:
     """What the wider steps of a hole take: a head in a round pocket, a countersunk one in a cone that opens outward.
-    And where those heads sit: from which end (``above``), and how deep below its face a screw's length begins."""
+    And where those heads sit: from which end (``above``), and how deep below its face a screw's length begins; ``head`` is
+    None where something stands in the way of every head."""
     out, play = [], max(across - t["d"], 0.0)         # a screw in its own thread stays in the middle
     hole, skins = _joined(hole, narrow)
     seats: List[Dict[str, Any]] = []
@@ -230,21 +235,28 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
         on_the_way = [q for q in hole["steps"] if (q["low"] >= p["high"] - 1e-3 if above else q["high"] <= p["low"] + 1e-3)]
         if hole["open"][1 if above else 0] is False or any(min(q["r_low"], q["r_high"]) < outer - 1e-3 for q in on_the_way):
             continue                               # a ring inside the hole, or a closed end: nothing gets there
+        free = min((q["clear"] for q in (p, *on_the_way) if q.get("clear") is not None), default=math.inf)
+        room = 2 * free + change                   # a head turns round the screw's axis, so what stands in its pocket counts from there
         if p["kind"] == "cylinder" and p["r_low"] > narrow["r_low"] + 1e-3:
             wide = 2 * p["r_low"] + change
-            inserts = _insert(t, wide, p["high"] - p["low"], True)
+            inserts = _insert(t, wide, p["high"] - p["low"], True) if free == math.inf else []
             out += [f"its {wide:.2f} pocket{past} {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
             if t["d"] < wide and _most(wide, t["clearance"][2] + NEAR_MM) and not inserts:
                 continue                           # the screw's own way into its thread, no pocket
-            took = []
+            took, kept_out = [], []
             for head in ("socket", "button"):
-                if t[head] and _least(wide, t[head][0]):
+                if t[head] and _least(wide, t[head][0]) and not _least(room, t[head][0]):
+                    kept_out.append(f"a {head} head needs {t[head][0] / 2:.2f}")
+                elif t[head] and _least(wide, t[head][0]):
                     rubs = "" if _least(wide, t[head][0] + play - NEAR_MM) else f", tight: {t[head][0] + play:.2f} lets it follow the screw"
                     took.append(f"a {head} head, {_below(deep - t[head][1])}{rubs}")
             least = min(t[h][0] for h in ("socket", "button") if t[h])
             if took:
                 seats.append({"above": above, "deep": deep, "head": f"with its head in the {wide:.2f} pocket"})
-                out.append(f"its {wide:.2f} pocket{past} takes {'; '.join(took)}")
+                out.append(f"its {wide:.2f} pocket{past} takes {'; '.join(took)}" + (f"; {_stands(room)}: {kept_out[0]}" if kept_out else ""))
+            elif kept_out:
+                seats.append({"above": above, "deep": deep, "head": None})
+                out.append(f"its {wide:.2f} pocket{past} takes no head: {_stands(room)}, {' and '.join(kept_out)}")
             elif not inserts:
                 out.append(f"its {wide:.2f} pocket{past} takes no head: the smallest is {least:g} across")
         elif p["kind"] == "cone" and outer > inner and abs(inner - narrow["r_low"]) < 1e-3 and t["countersunk"]:
@@ -255,6 +267,10 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
             if not _least(bore, head - NEAR_MM):
                 out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: only a head narrower than that gets in, and a countersunk one "
                            f"is up to {head:g} across")
+                continue
+            if not _least(room, head):
+                seats.append({"above": above, "deep": deep, "head": None})
+                out.append(f"its {wide:.2f} countersink takes no head: {_stands(room)}, a countersunk head needs {head / 2:.2f}")
                 continue
             angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
             sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
@@ -407,6 +423,8 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
     seats = _heads(t, 2 * narrow["r_low"] + change, hole, narrow, change)[1]
     whole, _ = _joined(hole, narrow)
     filled = [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
+    filled += [s["above"] for s in seats if s["head"] is None]
+    seats = [s for s in seats if s["head"] is not None]
     ends = [above for above in (True, False) if whole["open"][1 if above else 0] is not False and above not in filled]
     # what is free before each end, for the screw to be put in straight
     before = {True: (hole["stops"][1], whole["high"]), False: (hole["stops"][0], whole["low"])}
@@ -489,7 +507,8 @@ def _judged(size: str, h: Mapping[str, Any], change: float, long: Optional[float
     if rod is not None:                                          # the wall is this wide, and something stands in the hole
         left = max(rod + change, 0.0)                            # nothing more is said: it may stand in a head's pocket too
         word, said = _in_the_hole(t, left)
-        return drawn, ["blocked" if word == "narrow" else word, f"something stands in the hole and leaves {left:.2g} of it: {said}"]
+        why = f"something stands in the hole and leaves {left:.2g} of it" if h.get("neck") is None else f"the hole narrows to {left:.2f} inside"
+        return drawn, ["blocked" if word == "narrow" else word, f"{why}: {said}"]
     if narrow:
         blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
         says += _insert(t, across, narrow["high"] - narrow["low"], not blind)

@@ -34,6 +34,8 @@ _SLOPES, _LEVEL = math.cos(math.radians(46)), 0.9998
 _ROUND_ABOUT = 96
 #: How many lines across a hole are sent through it where something stands in it.
 _LINES = 41
+#: On how many rings round its axis, and at how many places of each, a pocket is asked for something standing in it.
+_RINGS, _ON_A_RING = 20, 64
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -407,11 +409,14 @@ def _rod(solid: _Material, hole: Mapping[str, Any]) -> Optional[float]:
     """The widest straight rod that goes through a hole with something standing in it, a bar, a pin or a neighbour's post;
     None where nothing does. The wall tells how wide a hole was drilled, and a later feature may fill it again. Lines along
     the axis are sent through: a few to see whether anything is there, and then ``_LINES`` across, so that the width is good
-    to about a fortieth of the hole's. The last of a blind hole is left out, where a floor may slope."""
+    to about a fortieth of the hole's. The last of a blind hole is left out, where a floor may slope. A countersink at its end
+    belongs to the way through, a drill's point doesn't; where the hole's own steps are narrower than its straight ones,
+    that width is the rod's (``neck``)."""
     import numpy as np
     round_ones = [p for p in hole["steps"] if p["kind"] == "cylinder"]
     r, d = min(p["r_low"] for p in round_ones), hole["axis"]
-    low, high = round_ones[0]["low"] + PAST_END, round_ones[-1]["high"] - PAST_END
+    wide = [p for p in hole["steps"] if p["kind"] != "sphere" and min(p["r_low"], p["r_high"]) > r - SAME_MM]
+    low, high = wide[0]["low"] + PAST_END, wide[-1]["high"] - PAST_END
     floor = min(2 * r, (high - low) / 2)
     low, high = low + (floor if hole["open"][0] is False else 0.0), high - (floor if hole["open"][1] is False else 0.0)
     if high <= low:
@@ -434,7 +439,37 @@ def _rod(solid: _Material, hole: Mapping[str, Any]) -> Optional[float]:
         return None
     room = r - np.hypot(*places.T)
     near = np.sqrt(((places[:, None] - places[full][None]) ** 2).sum(-1)).min(1) - step / 2
-    return max(0.0, 2 * float(np.minimum(room, near).max()))
+    rod = max(0.0, 2 * float(np.minimum(room, near).max()))
+    neck = 2 * min(min(p["r_low"], p["r_high"]) for p in hole["steps"] if round_ones[0]["low"] <= p["low"] <= round_ones[-1]["low"])
+    if neck < 2 * r - SAME_MM and rod > neck - 2 * step:
+        hole["neck"] = neck
+        return neck
+    return rod
+
+
+def _clear(solid: _Material, hole: Mapping[str, Any], step: Mapping[str, Any]) -> Optional[float]:
+    """How far from a hole's axis the first of something lies that stands in one of its wider steps, a head's pocket or a
+    countersink; None where nothing does. Lines along the axis are sent through the step, from its wall where that slopes."""
+    d, a, b = hole["axis"], step["r_low"], step["r_high"]
+    tall, most = step["high"] - step["low"], max(a, b)
+
+    def filled(radius: float, turn: int) -> bool:
+        part = (radius - min(a, b)) / abs(b - a) if radius > min(a, b) and a != b else 0.0      # the cone's own wall is below that
+        low = step["low"] + (part * tall if b > a else 0.0) + PAST_END
+        high = step["high"] - (part * tall if a > b else 0.0) - PAST_END
+        if high <= low:
+            return False
+        p = _over_the_end(hole["foot"], d, low, radius / 0.8, _ON_A_RING)[1 + turn]
+        return _inside(solid, p) or (far := solid.reach(p, d)) is not None and far < high - low
+    for k in range(_RINGS):
+        met = [turn for turn in range(_ON_A_RING) if filled(most * (k + 0.5) / _RINGS, turn)]
+        if met:
+            free, full = most * max(k - 0.5, 0.0) / _RINGS, most * (k + 0.5) / _RINGS
+            for _ in range(6):
+                middle = (free + full) / 2
+                free, full = (free, middle) if any(filled(middle, turn) for turn in met) else (middle, full)
+            return free
+    return None
 
 
 def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
@@ -531,6 +566,10 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
         for h in here:
             h["stops"] = _stops(solid, h)
             h["rod"] = _rod(solid, h)
+            least = min(p["r_low"] for p in h["steps"] if p["kind"] == "cylinder")
+            for p in h["steps"]:
+                if p["kind"] in ("cylinder", "cone") and min(p["r_low"], p["r_high"]) > least - SAME_MM and max(p["r_low"], p["r_high"]) > least + SAME_MM:
+                    p["clear"] = _clear(solid, h, p)
             h["shell"] = cache(partial(_shell, solid, foot, d))
             h["walls"] = cache(partial(_walls, solid, h))          # slow to measure, and asked for a few holes only
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
@@ -563,7 +602,11 @@ def _open_side(p) -> str:
 
 def _filled_words(h) -> str:
     rod = h.get("rod")
-    return "" if rod is None else f", with something standing in it that leaves room for a straight rod of {rod:.2g}" if rod > 0.05 * \
+    in_steps = [p for p in h["steps"] if p.get("clear") is not None]
+    if rod is None and in_steps:
+        p = min(in_steps, key=lambda p: p["clear"])
+        return f", with something standing in its {_n(2 * max(p['r_low'], p['r_high']))} step, {p['clear']:.2f} from its axis"
+    return "" if rod is None or h.get("neck") is not None else f", with something standing in it that leaves room for a straight rod of {rod:.2g}" if rod > 0.05 * \
         min(p["r_low"] for p in h["steps"] if p["kind"] == "cylinder") else ", with something standing in it that closes it"
 
 
@@ -590,7 +633,7 @@ def _shape_words(h) -> str:
     else:
         # told from the open end, or from the top
         upward = bool(h["open"]) and h["open"][0] is True and h["open"][1] is not True
-        filled = h.get("rod") is not None                # then a gap in its wall is no opening, or not for certain
+        filled = h.get("rod") is not None and h.get("neck") is None                # then a gap in its wall is no opening, or not for certain
         steps = [_step_words(p, upward, filled) for p in (h["steps"] if upward else h["steps"][::-1])]
         one = h["steps"][0] if len(steps) == 1 and h["steps"][0]["kind"] == "cylinder" else None
         head = f"{h['what']} d {_n(2 * one['r_low'])} {along}{'' if filled else _open_side(one)}" if one else f"{h['what']} {along}, {', then '.join(steps)}"
@@ -651,7 +694,7 @@ def record(holes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         else:
             rec["steps"] = [{"kind": p["kind"], "from": p["low"] - h["low"], "to": p["high"] - h["low"],
                              "d_from": 2 * p["r_low"], "d_to": 2 * p["r_high"],
-                             "turn_deg": math.degrees(p["turn"])} for p in h["steps"]]
+                             "turn_deg": math.degrees(p["turn"]), **({"clear": p["clear"]} if p.get("clear") is not None else {})} for p in h["steps"]]
             if h.get("rod") is not None:
                 rec["rod"] = h["rod"]
         out.append(rec)

@@ -106,9 +106,13 @@ def _inside_out(shape) -> None:
 
 
 def _harvest(b3d, namespace: Dict[str, Any], defines: Dict[str, str], warnings: List[str]):
-    """The shape a source produced: build(**params) first, else a named module-level object. One that is inside out is
-    refused."""
+    """The shape a source produced: build(**params) first, else a named module-level object. One that is empty or
+    inside out is refused."""
+    from maceff_agentcad.textfile import FileError
+
     shape = _found(b3d, namespace, defines, warnings)
+    if getattr(shape, "_wrapped", None) is None or not shape.vertices() and not shape.faces():
+        raise FileError("it ran, and the part it gives is empty: there is no shape in it")
     _inside_out(shape)
     return shape
 
