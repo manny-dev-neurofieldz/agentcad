@@ -37,8 +37,14 @@ NUT_PLAY_MM = 0.2
 NEAR_MM = 0.05
 #: How much narrower than CNC Kitchen's an insert's hole may be: ruthex asks for that.
 INSERT_LESS_MM = 0.1
+#: How much wider than an insert asks for a hole may be and still be told beside it: about what a print takes away again.
+INSERT_MORE_MM = 0.3
 #: How far past a screw's narrowest and widest hole (mm) a hole is still judged for it.
 REACH_MM = 0.3
+
+
+def _or(words: Sequence[str]) -> str:
+    return " or ".join(filter(None, (", ".join(words[:-1]), words[-1])))
 
 
 def find(name: str) -> str:
@@ -84,7 +90,7 @@ def sizes(name: str, printed: Optional[Mapping[str, Any]] = None) -> Dict[str, A
     for outside, hole, wall, lengths in t["insert"]:
         said = [f"{v:g}" for v in lengths]
         rows.append(dict(what=f"hole for an insert {outside:g} wide", mm=hole,
-                         source=f"CNC Kitchen; the insert {' or '.join(filter(None, (', '.join(said[:-1]), said[-1])))} long, its hole "
+                         source=f"CNC Kitchen; the insert {_or(said)} long, its hole "
                                 f"1 deeper, {wall:g} of wall around it; ruthex asks for up to 0.1 less"))
     for row in rows:
         row["mm"] = round(row["mm"], 3)
@@ -119,7 +125,7 @@ def _in_the_hole(t: Mapping[str, Any], across: float) -> Tuple[str, str]:
     close, normal, loose = t["clearance"]
     if across < t["thread"] - NEAR_MM:
         return "narrow", f"too narrow: {t['thread']:g} is the hole to cut its thread in"
-    if across <= t["thread"] + max(0.2 * t["pitch"], NEAR_MM):      # the nut's own thread may be that wide (ISO 965, 6H)
+    if across <= t["thread"] + max(0.2 * t["pitch"], NEAR_MM):      # close to where a nut's thread may still begin
         return "thread", f"its thread can be cut here ({t['thread']:g} wanted)"
     if across <= t["d"]:
         return "between", f"neither: too wide for a good thread ({t['thread']:g}), too narrow for the screw to pass"
@@ -136,9 +142,10 @@ def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> 
     for outside, hole, _, lengths in t["insert"]:
         if hole - INSERT_LESS_MM - 1e-6 <= across <= hole + NEAR_MM + 1e-6:
             room = [f"{v:g}" for v in lengths if v + (0 if through else 1) <= deep + 1e-6]
-            out.append(f"takes an insert {outside:g} wide" + (f", {' or '.join(room)} long" if room else
+            out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
                        f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
-    return out
+    return out or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
+                   if 0 < across - hole <= INSERT_MORE_MM + 1e-6]
 
 
 def _below(mm: float) -> str:
@@ -147,7 +154,7 @@ def _below(mm: float) -> str:
 
 def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> List[str]:
     """What the wider steps of a hole take: a head in a round pocket, a countersunk one in a cone that opens outward."""
-    out, play = [], across - t["d"]
+    out, play = [], max(across - t["d"], 0.0)         # a screw in its own thread stays in the middle
     for p in hole["steps"]:
         if p is narrow:
             continue
@@ -159,18 +166,26 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
             continue                               # a ring inside the hole, or a closed end: nothing gets there
         if p["kind"] == "cylinder" and p["r_low"] > narrow["r_low"] + 1e-3:
             wide = 2 * p["r_low"] + change
-            out += [f"its {wide:.2f} pocket {words}" for words in _insert(t, wide, p["high"] - p["low"], True)]
+            inserts = _insert(t, wide, p["high"] - p["low"], True)
+            out += [f"its {wide:.2f} pocket {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
             took = []
             for head in ("socket", "button"):
                 if t[head] and wide >= t[head][0]:
                     rubs = "" if wide >= t[head][0] + play - NEAR_MM else f", tight: {t[head][0] + play:.2f} lets it follow the screw"
                     took.append(f"a {head} head, {_below(deep - t[head][1])}{rubs}")
             least = min(t[h][0] for h in ("socket", "button") if t[h])
-            out.append(f"its {wide:.2f} pocket takes {'; '.join(took)}" if took else f"its {wide:.2f} pocket takes no head: the smallest is {least:g} across")
+            if took:
+                out.append(f"its {wide:.2f} pocket takes {'; '.join(took)}")
+            elif not inserts:
+                out.append(f"its {wide:.2f} pocket takes no head: the smallest is {least:g} across")
         elif p["kind"] == "cone" and outer > inner and abs(inner - narrow["r_low"]) < 1e-3 and t["countersunk"]:
             wide, head = 2 * outer + change, t["countersunk"][0]
             if wide < (across + head) / 2:
                 continue                           # a broken edge, no seat for a head
+            bore = min((2 * min(q["r_low"], q["r_high"]) + change for q in on_the_way), default=head)
+            if bore < head - NEAR_MM:
+                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: a countersunk head, up to {head:g} across, doesn't get in")
+                continue
             angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
             sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
             out.append(f"its {wide:.2f} countersink takes a countersunk head, {_below(sunk)}" if abs(angle - 90) < 2 else
@@ -204,8 +219,7 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if narrow:
             blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            if verdict in ("passes", "wide", "binds"):
-                says += _heads(t, across, h, narrow, change)
+            says += _heads(t, across, h, narrow, change)
         near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
                      "verdict": verdict, "says": says})
     return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),

@@ -176,13 +176,37 @@ def test_a_hole_between_two_classes_is_the_smaller_one(b):
 def test_an_insert_wants_its_width_and_its_depth(b):
     def says(wide, deep):
         return _judged(b, b.Pos(0, 0, 5 - deep / 2) * b.Cylinder(wide / 2, deep))["holes"][0]["says"]
-    assert says(4.0, 7)[1:] == ["takes an insert 4.6 wide, 3 or 4 or 5.7 long"]
+    assert says(4.0, 7)[1:] == ["takes an insert 4.6 wide, 3, 4 or 5.7 long"]
     assert says(4.0, 5)[1:] == ["takes an insert 4.6 wide, 3 or 4 long"]
     assert says(3.9, 5)[1:] == ["takes an insert 4.6 wide, 3 or 4 long"]
     assert "only 3 deep" in says(4.0, 3)[1]
     assert says(4.4, 5)[1:] == ["takes an insert 5 wide, 4 long"]
     over_a_screw_hole = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(2, 4))["holes"][0]["says"]
-    assert "its 4.00 pocket takes an insert 4.6 wide, 3 or 4 long" in over_a_screw_hole
+    assert over_a_screw_hole[1:] == ["its 4.00 pocket takes an insert 4.6 wide, 3 or 4 long"]
+
+
+def test_a_hole_drawn_wider_for_an_insert_names_the_insert(b):
+    def says(wide, **kw):
+        return _judged(b, b.Pos(0, 0, 1.5) * b.Cylinder(wide / 2, 7), **kw)["holes"][0]["says"]
+    assert says(4.2)[1:] == ["0.20 wider than an insert 4.6 wide wants (4)"]
+    assert says(4.15, printed=SMALL)[1:] == ["takes an insert 4.6 wide, 3, 4 or 5.7 long"]
+    assert len(says(3.6)) == 1
+    over = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3) * b.Cylinder(2.1, 4))["holes"][0]["says"]
+    assert over[1:] == ["its 4.20 pocket is 0.20 wider than an insert 4.6 wide wants (4)"]
+
+
+def test_a_pocket_over_a_thread_hole_says_its_heads_too(b):
+    found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 3.5) * b.Cylinder(3, 3))["holes"][0]
+    assert found["verdict"] == "thread"
+    assert found["says"][1:] == ["its 6.00 pocket takes a socket head, flush; a button head, 1.35 below the face"]
+
+
+@pytest.mark.parametrize("bore, words", [
+    (5.2, "its 5.20 countersink lies under a 5.20 bore: a countersunk head, up to 6.72 across, doesn't get in"),
+    (6.8, "its 5.20 countersink takes a countersunk head, 2.24 below the face")])
+def test_a_countersink_under_a_bore_takes_what_the_bore_lets_through(b, bore, words):
+    says = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 1.55) * b.Cone(1.7, 2.6, 0.9), b.Pos(0, 0, 3.5) * b.Cylinder(bore / 2, 3))["holes"][0]["says"]
+    assert words in says
 
 
 def test_a_ring_inside_a_hole_is_no_pocket(b):
