@@ -537,10 +537,10 @@ class DesignSession:
             "findings": with_tray(tray, qc) if qc else tray,        # as judged now: the tag's page does not judge again
             "note": note or "",
         }
-        (dest / "TAG.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
-        (dest / "maceff-agentcad.toml").write_text(
-            f'[project]\nname = "{self.name}"\nengine = "{self.config.engine}"\n'
-            f'description = "tag {name} of {self.name}: iteration {it.number}"\n', encoding="utf-8"
+        whole.put_text(dest / "TAG.json", json.dumps(record, indent=2, default=str))
+        whole.put_text(
+            dest / "maceff-agentcad.toml", f'[project]\nname = "{self.name}"\nengine = "{self.config.engine}"\n'
+            f'description = "tag {name} of {self.name}: iteration {it.number}"\n'
         )
         return dest
 

@@ -6,6 +6,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -57,6 +58,70 @@ def test_a_file_in_a_locked_folder_is_written_over_in_place(tmp_path, monkeypatc
     monkeypatch.setattr(os, "access", lambda path, mode: str(path) == str(there))
     with whole.writing(there) as part:
         assert part == there
+
+
+def test_a_file_that_may_not_be_written_to_is_not_replaced(tmp_path, monkeypatch):
+    there = tmp_path / "a.txt"
+    there.write_text("mine")
+    monkeypatch.setattr(os, "access", lambda path, mode: str(path) != str(there))
+    with pytest.raises(PermissionError) as e:
+        whole.put_text(there, "new")
+    assert e.value.filename == str(there) and there.read_text() == "mine" and leftovers(tmp_path) == []
+
+
+WRITES = """
+import sys, time
+from maceff_agentcad import whole
+with whole.writing(sys.argv[1]) as part:
+    part.write_text("half")
+    print("writing", flush=True)
+    try:
+        time.sleep(60)
+    except Exception:
+        print("held up", flush=True)
+"""
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP", "SIGINT"])
+def test_a_command_ended_by_a_signal_leaves_nothing_and_dies_of_it(tmp_path, name):
+    out = tmp_path / "out"
+    out.mkdir()
+    number = getattr(signal, name)
+    run = subprocess.Popen([sys.executable, "-c", WRITES, str(out / "a.txt")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    assert run.stdout.readline() == "writing\n"
+    run.send_signal(number)
+    rest, _ = run.communicate(timeout=20)
+    assert run.returncode == -number and rest == "" and not any(out.iterdir())
+
+
+def test_a_handler_somebody_set_is_left_alone(tmp_path):
+    def mine(number, frame):
+        pass
+    before = signal.signal(signal.SIGTERM, mine)
+    try:
+        with whole.writing(tmp_path / "a.txt") as part:
+            part.write_text("x")
+            assert signal.getsignal(signal.SIGTERM) is mine
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        whole.put_text(tmp_path / "a.txt", "y")
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_an_export_stopped_by_timeout_leaves_no_hidden_folder(tmp_path):
+    pytest.importorskip("build123d")
+    (tmp_path / "ball.py").write_text("import time\n" + BALL.replace("    return", "    time.sleep(30)\n    return"))
+    out = tmp_path / "out"
+    out.mkdir()
+    run = subprocess.Popen([sys.executable, "-c", "from maceff_agentcad.cli import main; main()", "export", str(tmp_path / "ball.py"), "-o", str(out / "b.stl")])
+    for _ in range(600):
+        if leftovers(out):
+            break
+        time.sleep(0.05)
+    assert leftovers(out)
+    run.terminate()
+    assert run.wait(timeout=20) == -signal.SIGTERM and not any(out.iterdir())
 
 
 def stl(n, head=b"made by hand"):
