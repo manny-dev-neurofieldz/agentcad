@@ -621,6 +621,34 @@ def test_a_pocket_for_an_insert_wants_material_too_and_a_plain_hole_does_not(b):
     assert len(_block_says(b, edge * _bore(b, 3.4, 0, 10))[0][0]) == 1
 
 
+@pytest.mark.parametrize("wide, wall, told", [
+    (4.2, 1.45, "only 1.45 of material round its 4.20 hole at the thinnest: an insert wants 1.6 round a hole of 4"),
+    (4.2, 1.52, None), (4.2, 3.0, None), (4.2, 0.3, "only 0.30 of material round its 4.20 hole at the thinnest: an insert wants 1.6 round a hole of 4"),
+    (4.28, 1.40, "only 1.40 of material round its 4.28 hole at the thinnest: an insert wants 1.6 round a hole of 4"),
+    (3.6, 0.5, None)])
+def test_a_hole_drawn_wide_for_an_insert_is_told_its_thin_wall_too(b, wide, wall, told):
+    """What was drawn wider than the insert's hole comes back in the print, so it counts as material."""
+    says, _ = _block_says(b, b.Pos(10 - wide / 2 - wall, 0, 0) * _bore(b, wide, 2, 10))
+    assert [w for w in says[0] if "material round" in w] == ([told] if told else [])
+
+
+def test_a_wall_is_judged_alike_as_drawn_and_as_printed(b):
+    from maceff_agentcad.holes import read_holes
+    for wall, thin in ((1.45, 1), (1.52, 0)):
+        hole = b.Pos(10 - 2.1 - wall, 0, 0) * _bore(b, 4.2, 2, 10)
+        for printed in (None, dict(SMALL, hole_mm=-0.2)):
+            says = hardware.in_part("M3", read_holes(b.Pos(0, 0, 5) * b.Box(20, 20, 10) - hole), printed)["holes"][0]["says"]
+            assert sum("material round" in w for w in says) == thin, (wall, printed)
+
+
+def test_a_pocket_drawn_wide_for_an_insert_is_told_its_thin_wall_if_it_is_deep_enough(b):
+    edge = b.Pos(6.7, 0, 0)
+    deep, _ = _block_says(b, edge * _bore(b, 3.4, 0, 10), edge * _bore(b, 4.2, 5, 10))
+    assert deep[0][-1] == "only 1.20 of material round its 4.20 pocket at the thinnest: an insert wants 1.6 round a hole of 4"
+    shallow, _ = _block_says(b, edge * _bore(b, 3.4, 0, 10), edge * _bore(b, 4.2, 8, 10))
+    assert not any("material round" in w for w in shallow[0])
+
+
 @pytest.mark.parametrize("size, bore, from_, far", [("M5", 5.5, 4.2, 3.5), ("M8", 9.0, 6.2, 5.0)])
 def test_an_overhang_just_under_the_top_of_a_nut_counts(b, size, bore, from_, far):
     from maceff_agentcad.holes import read_holes
