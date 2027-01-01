@@ -45,9 +45,9 @@ def test_a_link_stays_a_link_and_a_device_is_written_in_place(tmp_path):
     (tmp_path / "far").mkdir()
     (tmp_path / "far" / "b.txt").write_text("old")
     (tmp_path / "a.txt").symlink_to(tmp_path / "far" / "b.txt")
-    whole.write_text(tmp_path / "a.txt", "new")
+    whole.put_text(tmp_path / "a.txt", "new")
     assert (tmp_path / "a.txt").is_symlink() and (tmp_path / "far" / "b.txt").read_text() == "new"
-    whole.write_text(os.devnull, "x")
+    whole.put_text(os.devnull, "x")
     assert not os.path.isfile(os.devnull)
 
 

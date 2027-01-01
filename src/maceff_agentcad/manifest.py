@@ -75,7 +75,7 @@ class PrintManifest:
         path = Path(path)
         if not self.created:
             self.created = datetime.now().isoformat()
-        return whole.write_text(path, json.dumps(asdict(self), indent=2))
+        return whole.put_text(path, json.dumps(asdict(self), indent=2))
 
     @classmethod
     def load(cls, path: Path) -> "PrintManifest":

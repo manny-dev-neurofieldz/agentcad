@@ -41,13 +41,13 @@ def writing(path) -> Iterator[Path]:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def write_text(path, text: str) -> Path:
+def put_text(path, text: str) -> Path:
     with writing(path) as part:
         part.write_text(text, encoding="utf-8")
     return Path(path)
 
 
-def write_bytes(path, content: bytes) -> Path:
+def put_bytes(path, content: bytes) -> Path:
     with writing(path) as part:
         part.write_bytes(content)
     return Path(path)
