@@ -24,7 +24,9 @@ BRIDGE_MM = 0.6
 SIDE_LEAST = 0.4
 #: How far over a face (mm) material beside a hole is looked for: at a wall's foot, and just under the tops of the heads and
 #: nuts of M2 to M8, which are 1.6 to 8 high.
-WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.9, 5.9, 7.9)
+WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.6, 4.9, 5.9, 6.7, 7.9)
+#: At how many depths of a hole the material round it is measured.
+_SHELL_AT = 15
 #: In how many directions round a hole a wall is looked for.
 _ROUND_ABOUT = 96
 #: The surfaces a round hole is made of.
@@ -382,6 +384,18 @@ def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
     return out
 
 
+def _shell(solid: _Material, foot, d, low: float, high: float, radius: float) -> float:
+    """The least material round a hole of this radius between two places on its axis, square to it; infinite where it goes on
+    for good, 0 where the hole's side is open."""
+    least = math.inf
+    for k in range(_SHELL_AT):
+        middle, *rim = _over_the_end(foot, d, low + (high - low) * (k + 0.5) / _SHELL_AT, (radius + PAST_END) / 0.8, _ROUND_ABOUT)
+        for p in rim:
+            far = solid.reach(p, [a - b for a, b in zip(p, middle)]) if _inside(solid, p) else -PAST_END
+            least = least if far is None else min(least, far + PAST_END)
+    return least
+
+
 def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[Dict[str, Any]]]:
     """The nearest material that stands over the face round each end of a hole: ``away``, how far from the axis at each
     height over the face (``WALL_AT_MM``, those where some is), and
@@ -431,6 +445,7 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
         _behind(solid, foot, d, here)
         for h in here:
             h["stops"] = _stops(solid, h)
+            h["shell"] = cache(partial(_shell, solid, foot, d))
             h["walls"] = cache(partial(_walls, solid, h))          # slow to measure, and asked for a few holes only
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
