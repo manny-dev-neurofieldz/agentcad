@@ -993,7 +993,8 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
         windows: Optional[Dict[str, Sequence[float]]] = None,
         sweep_axis: Optional[str] = None, sweep_travel: float = 10.0, sweep_steps: int = 10,
         sample_step: Optional[float] = None, contact_mm: Optional[float] = 0.05,
-        out_dir: Optional[Path] = None, frame: Optional[Sequence[Sequence[float]]] = None) -> Dict[str, Any]:
+        out_dir: Optional[Path] = None, frame: Optional[Sequence[Sequence[float]]] = None,
+        screw: Optional[str] = None, hole_mm: float = 0.0) -> Dict[str, Any]:
     for source in (a_source, b_source):
         if not Path(source).is_file():
             raise FileNotFoundError(f"{source} is not a file: a part is a build123d program, a STEP file or an STL")
@@ -1008,6 +1009,12 @@ def fit(a_source: Path, b_source: Path, *, a_defines=None, b_defines=None,
                  else {"offset": list(offset), "spin_deg": spin_deg, "spin_axis": spin_axis}),
     }
     meshes = {side: part.summary() for side, part in (("a", a), ("b", b)) if _is_mesh(part)}
+    if screw is not None:
+        from maceff_agentcad.screws import screws
+        if meshes:
+            raise ValueError(f"--screw {screw}: part {' and '.join(s.upper() for s in meshes)} is a mesh, which has no holes that can be measured "
+                             "exactly; give its STEP file or program")
+        result["screws"] = screws(a, b, screw, hole_mm)
     from maceff_agentcad.probe import loose_faces
     loose = {side: n for side, part in (("a", a), ("b", b_shape)) if not _is_mesh(part) and (n := loose_faces(part))}
     if loose:
