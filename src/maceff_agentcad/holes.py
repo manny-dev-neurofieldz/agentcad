@@ -143,9 +143,13 @@ class _Material:
 
     def is_open(self, p, way) -> bool:
         """Whether nothing of the solid lies in a direction from a place outside it."""
+        return self.reach(p, way) is None
+
+    def reach(self, p, way) -> Optional[float]:
+        """How far it is in a direction from a place outside the solid to the first of it; None where nothing is."""
         from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
         self._line.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*way)), 0.0, 1e6)
-        return self._line.NbPnt() == 0
+        return min((self._line.WParameter(i) for i in range(1, self._line.NbPnt() + 1)), default=None)
 
 
 def _inside(solid, p) -> bool:
@@ -357,6 +361,21 @@ def _behind(solid, foot, d, holes: Sequence[Dict[str, Any]]) -> None:
                 h["behind"].append({"above": met[0], "skin": met[1], "hole": k})
 
 
+def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
+    """Where along its axis the first material lies past each end of a hole, None where nothing does; a thin layer
+    before a pocket is taken for drilled through."""
+    out: List[Optional[float]] = []
+    for end, side in ((hole["low"], -1.0), (hole["high"], 1.0)):
+        above = side > 0
+        skins = [b["skin"] for b in hole["behind"] if b["above"] is above]
+        skins += [x["skin"] for x in (*hole["hexagons"], *hole["nut_slots"]) if (x["low"] >= hole["high"] - SAME_MM) is above]
+        start = end + side * (max(skins, default=0.0) + PAST_END)
+        p = _along(hole["foot"], hole["axis"], start)
+        far = 0.0 if _inside(solid, p) else solid.reach(p, tuple(side * x for x in hole["axis"]))
+        out.append(None if far is None else start + side * far if far else end)
+    return out
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
     solid = _Material(solid)
@@ -379,7 +398,10 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                               "hexagons": [{**_way_out(solid, foot, d, x, met[0], rounds, six), "skin": met[1]} for x in six
                                            if (met := _parted(solid, foot, d, (low, high), (x["low"], x["high"])))] if what == "hole" else [],
                               "nut_slots": nut_slots(solid, flat, foot, d, (low, high), six) if what == "hole" else [], "behind": []})
-        _behind(solid, foot, d, [h for h in found[first:] if h["what"] == "hole" and any(p["kind"] == "cylinder" for p in h["steps"])])
+        here = [h for h in found[first:] if h["what"] == "hole" and any(p["kind"] == "cylinder" for p in h["steps"])]
+        _behind(solid, foot, d, here)
+        for h in here:
+            h["stops"] = _stops(solid, h)
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01

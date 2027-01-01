@@ -57,6 +57,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 **4.2 Screws, Nuts and Inserts**
 - How large are the hole for a screw, the pocket for its head or nut, and the hole for a heat-set insert, and what is drawn to get them?
 - Does a screw pass, bind or find room for its thread in the holes of a part that is drawn already, and does its head sit in the pocket?
+- Is a screw of a given length long enough to get through its nut, and does it meet the bottom of a hole?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?
@@ -170,7 +171,8 @@ A part that is drawn already is asked with `--part PART`, a STEP file or a progr
 
 - You name the screw. The command never guesses it from a hole, since a hole of 2, 5 or 10 mm may as well be for a pin, a shaft or a wire. The holes that are not near the size are counted with their widths: look there for one drawn far off.
 - It reports and doesn't judge, so the exit status is 0 whatever it finds: whether a hole was meant to pass the screw or to hold its thread is yours to say.
-- A hole's narrowest round step decides what the screw does. A nut's pocket is read where its six sides stand round the hole's own axis at the hole's end. One that the nut can't get into from outside is told as one to drop the nut into during a paused print. A pocket parted from its hole by up to 0.6 mm is told with it, and the material between is named: a layer printed as a bridge, which is drilled through afterwards. A slot is read where two walls stand at one distance from the hole's axis and it is open at the side: its width holds the nut, its height is what the nut has along the screw, and behind the hole it needs room for the nut's corner. The holes over and under such a slot are two, and each names it. A room closed on all sides with no six walls isn't read, nor a square nut's, nor a pocket that runs into its neighbour: silence doesn't mean that there is none. Nor is it told whether the screw is long enough or a tool gets to it. A mesh is refused.
+- A hole's narrowest round step decides what the screw does. A nut's pocket is read where its six sides stand round the hole's own axis at the hole's end. One that the nut can't get into from outside is told as one to drop the nut into during a paused print. A pocket parted from its hole by up to 0.6 mm is told with it, and the material between is named: a layer printed as a bridge, which is drilled through afterwards. A slot is read where two walls stand at one distance from the hole's axis and it is open at the side: its width holds the nut, its height is what the nut has along the screw, and behind the hole it needs room for the nut's corner. The holes over and under such a slot are two, and each names it. A room closed on all sides with no six walls isn't read, nor a square nut's, nor a pocket that runs into its neighbour: silence doesn't mean that there is none. Nor is it told whether a tool gets to the screw. A mesh is refused.
+- Name a length, `M3x12`, and each hole says how far that screw gets: through the nut and how far past it, short of it, how much of its thread is in the hole, or that it meets material before its head sits. The head sits in the hole's own pocket or countersink where there is one, else on the face; a cylindrical head's length begins under the head, a countersunk one's at its top. Where another part lies between, `--over MM` gives its thickness, and the head sits on that. Where the two ends of a hole give different answers, each is named, `from +z`. An end with less room before it than the screw is long is left out, and a hole with no other is told as one the screw doesn't get into. How much thread is enough is yours to decide. Single numbers below 2 are a pitch (`M3x0.5`); write both as `M3x0.5x12`.
 
 ## 5 The Views
 
@@ -254,6 +256,17 @@ judged for MK4, PLA: its holes come out 0.15 mm small on average
 ```
 
 Without `--printed` the same holes read "passes, as in a close hole (3.2)". Next: draw them 3.55, the normal hole's row above, and ask again.
+
+Whether a screw 12 long holds 2 mm of another part on that plate:
+
+```console
+# recipe: examples
+$ maceff_agentcad hardware M3x12 --part examples/peg_plate/source/peg_plate.py -D part=plate -D hole_d=3.4 --over 2
+passes, as in a normal hole (3.4)
+12 long, with its head on 2 of another part, it stands 4.00 out at the far side
+```
+
+A nut is 2.4 high, so it goes on with 1.6 to spare. Next: set the nut into the plate, and ask how far the screw gets then.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 

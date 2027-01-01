@@ -897,6 +897,8 @@ COMMANDS = (
         Cell("--part", ("--part", "{D}/block.step"), CHANGES),
         Cell("--part", ("--part", "{D}/block.stl"), REFUSES),
         Cell("--define", ("-D", "bore=6"), SAYS),
+        Cell("--over", ("--over", "3"), SAYS),
+        Cell("--over", ("--part", "{D}/block.step", "--over", "3"), REFUSES),
     )),
     Command(("duties",), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml",),
                           "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(

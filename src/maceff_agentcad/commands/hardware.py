@@ -9,7 +9,7 @@ def cmd_hardware(args):
     from maceff_agentcad import hardware
 
     try:
-        size = hardware.find(args.size)
+        size, long = hardware.find(args.size), hardware.length(args.size)
         printed = None
         if args.printed:
             from maceff_agentcad import records
@@ -26,12 +26,14 @@ def cmd_hardware(args):
             read = holes.read_holes(shape)
             if read is None:
                 raise ValueError(f"{args.part} has too many faces for its holes to be told one by one")
-            found = {**hardware.in_part(size, read, printed), "part": str(args.part)}
+            found = {**hardware.in_part(args.size, read, printed, over=args.over or 0.0), "part": str(args.part)}
     except (ValueError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
     if not args.part:
         found = hardware.sizes(size, printed)
+        if long and not args.json:
+            print(f"{args.size}: the length changes none of these sizes; with --part it is followed through the holes of a part")
     told = hardware.told_in_part if args.part else hardware.told
     print(json.dumps(found, indent=2) if args.json else "\n".join(told(found)))
     return 0
@@ -41,9 +43,11 @@ def register(subparsers, groups):
     from maceff_agentcad.hardware import TABLE
 
     p = subparsers.add_parser("hardware", help="The holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert")
-    p.add_argument("size", help=f"The thread: {', '.join(TABLE)}")
+    p.add_argument("size", help=f"The thread: {', '.join(TABLE)}; with --part also a screw of a length, as M3x12")
     p.add_argument("--part", metavar="PART", help="Instead say what this screw does in each hole of a part (a STEP file or a build123d program): "
-                                                  "passes, binds, can cut its thread; and which heads and inserts its pockets take")
+                                                  "passes, binds, can cut its thread; which heads, nuts and inserts its pockets take; and how far a screw "
+                                                  "of that length gets")
+    p.add_argument("--over", type=float, metavar="MM", help="With --part and a length: this much of another part lies under the screw's head, which then sits on that")
     p.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help="With --part: override a parameter of the program (repeatable)")
     p.add_argument("--printed", metavar="LIBRARY", help="Also say what to draw, or with --part judge the holes as they come out, from the holes measured on earlier prints in this "
                                                         "library or project (maceff_agentcad records measured)")
@@ -52,6 +56,7 @@ def register(subparsers, groups):
     p.add_argument("--json", action="store_true", help="Print it as JSON (schema maceff_agentcad.hardware/1, with --part maceff_agentcad.hardware.part/1)")
     from maceff_agentcad.cli import _requires        # here, not at import: the CLI imports this module
     _requires(p, "--define", "--part")
+    _requires(p, "--over", "--part")
     _requires(p, "--printer", "--printed")
     _requires(p, "--material", "--printed")
     p.set_defaults(func=cmd_hardware)
