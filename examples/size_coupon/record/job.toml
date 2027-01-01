@@ -16,7 +16,8 @@ part = "size_coupon"
 quantity = 1
 
 # One reading, or better one along x and one along y: measured_mm = [5.81, 5.84]
-# Holes: from above, with the inner jaws. Posts: halfway up. Leave a size out by deleting its table.
+# Holes: from above, with the inner jaws; the 4 mm hole better with the largest drill shank or pin that goes in,
+# since the jaws' flats read a small hole too small. Posts: halfway up. Leave a size out by deleting its table.
 
 [[item.measured]]
 what = "hole 4"

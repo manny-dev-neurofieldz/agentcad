@@ -4,6 +4,7 @@ fill in, and a filled one is what ``records measured`` sums up."""
 import re
 import runpy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -56,3 +57,13 @@ def test_a_filled_record_is_summed_up(tmp_path):
     found = records.load(_filled(tmp_path, lambda s: [s["designed_mm"] + off[s["kind"]]] * 2))
     assert not [p for p in found.problems if p.severity == "error"]
     assert {g["kind"]: round(g["mean_mm"], 6) for g in records.misses(found)} == off
+
+
+def test_a_library_with_nothing_measured_is_told_what_to_print(tmp_path, capsys):
+    (tmp_path / "job.toml").write_text('[job]\ndate = "2026-01-31"\n[[item]]\npart = "clip"\n', encoding="utf-8")
+    from maceff_agentcad.commands.records import cmd_records_measured
+    assert cmd_records_measured(SimpleNamespace(path=str(tmp_path), printer="", material="", json=False)) == 2
+    assert "examples/size_coupon" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="examples/size_coupon"):
+        records.printed_change(tmp_path)
+    assert (COUPON / "source" / "size_coupon.py").is_file()
