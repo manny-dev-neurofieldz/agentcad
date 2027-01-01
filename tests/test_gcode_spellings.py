@@ -33,6 +33,35 @@ def small(text):
     return MOVE.sub(lambda m: m.group(0).lower(), text)
 
 
+def words(change):
+    """Each word of each move, written another way."""
+    return lambda text: MOVE.sub(lambda m: m.group(1) + " " + " ".join(change(w) for w in m.group(2).split()) + " ", text)
+
+
+def capital_g_small_words(text):
+    return words(str.lower)(text)
+
+
+def parted(text):
+    return words(lambda w: f"{w[0]} {w[1:]}")(text)
+
+
+def signed(text):
+    return words(lambda w: w if w[1:2] == "-" else f"{w[0]}+{w[1:]}")(text)
+
+
+def two_digits(text):
+    return re.sub(r"(?m)^G([0-3]) ", r"G0\1 ", text)
+
+
+def remarks(text):
+    return MOVE.sub(lambda m: m.group(0).rstrip() + " (to X1 Y2)", text)
+
+
+def tabs(text):
+    return MOVE.sub(lambda m: "  " + m.group(0).replace(" ", "\t"), text)
+
+
 def inches(text):
     text = re.sub(r"(?m)^G21\b", "G20", text)
     return "G20\n" + MOVE.sub(lambda m: m.group(1) + " " + NUMBER.sub(lambda w: f"{w.group(1)}{float(w.group(2)) / 25.4:.7f}", m.group(2)), text)
@@ -59,7 +88,7 @@ def told(text):
             "retractions": len(back.retractions), "retracted": sum(r.length for r in back.retractions)}
 
 
-@pytest.mark.parametrize("way", [numbered, tight, small, inches, relative])
+@pytest.mark.parametrize("way", [numbered, tight, small, capital_g_small_words, parted, signed, two_digits, remarks, tabs, inches, relative])
 def test_the_same_print_written_another_way_reads_the_same(way):
     first, other = told(TEXT), told(way(TEXT))
     assert first["filament"] > 100 and first["retractions"] > 0
@@ -71,6 +100,17 @@ def test_an_ordinary_file_is_not_touched_and_lines_keep_their_numbers():
     assert model.plain(TEXT) is TEXT
     for way in (numbered, tight, small):
         assert model.plain(way(TEXT)).count("\n") == TEXT.count("\n")
+
+
+def test_a_spelling_nobody_knows_is_said_and_not_read_as_nothing(capsys, tmp_path):
+    from maceff_agentcad import cli
+    for name, text, warned in (("odd", MOVE.sub(lambda m: m.group(1) + " " + m.group(2).replace("E", "E="), TEXT), True), ("known", TEXT, False)):
+        file = tmp_path / f"{name}.gcode"
+        file.write_text(text)
+        cli.main(["gcode", "summary", str(file)])
+        assert ("no filament was read" in capsys.readouterr().err) == warned
+        cli.main(["gcode", "summary", str(file), "--json"])
+        assert ('"unread": true' in capsys.readouterr().out) == warned
 
 
 def test_names_and_messages_keep_their_letters():

@@ -20,8 +20,11 @@ DEFAULT_FILAMENT_DIAMETER = 1.75
 
 _WORD = re.compile(r"([A-Z])(-?\d*\.?\d+)")
 
-#: Lines that are legal but not as slicers write them: numbered, without spaces, in small letters, in inches.
-_UNUSUAL = re.compile(r"(?m)^[ \t]*(?:[Nn]\d|[GM]\d+[A-FH-Z]|[gm]\d|G20\b)")
+#: A line that is not written as slicers write it: a move that is anything but "G1 X10.5 Y-.3 E.2", or numbered,
+#: indented, in small letters, without a space after its command, in inches.
+_UNUSUAL = re.compile(r"(?m)^(?:[ \t]*[Nn]\d|[ \t]+[GMgm]|[gm]\d|[GM][ \t]*0\d|[GM][ \t]+\d|[GM]\d+[A-Za-z]|G20\b"
+                      r"|G[0-3](?![\d.])(?!(?: [A-Z]-?\d*\.?\d+)*[ \t\r]*(?:;|$)))")
+_MOVES = re.compile(r"(?im)^[^;\n(]{0,12}?G[ \t]*0*[0-3](?!\d)")
 _LENGTHS = re.compile(r"([XYZEIJRF])(-?\d*\.?\d+)")
 _FREE_TEXT = ("M117", "M118", "M486", "M555", "M862")          # their words are names and messages
 
@@ -35,11 +38,12 @@ def plain(text: str) -> str:
     for raw in text.split("\n"):
         code, sep, comment = raw.partition(";")
         code = re.sub(r"\*\d+\s*$", "", re.sub(r"^\s*[Nn]\d+\s*", "", code)) if re.match(r"\s*[Nn]\d", code) else code
-        head = re.match(r"\s*([GMTgmt]\d+(?:\.\d+)?)(.*)", code, re.S)
+        head = re.match(r"\s*([GMTgmt])\s*(\d+)((?:\.\d+)?)(.*)", code, re.S)
         if head:
-            name, rest = head.group(1).upper(), head.group(2)
+            name, rest = f"{head.group(1).upper()}{int(head.group(2))}{head.group(3)}", head.group(4)
             if not name.startswith(_FREE_TEXT):
-                rest = re.sub(r"\s*([A-Z])\s*(?=[-+.\d])", r" \1", rest.upper()).replace("+", "")
+                rest = re.sub(r"\([^)]*\)", " ", rest)          # a remark the way CAM programs write it
+                rest = re.sub(r"\s*([A-Z])\s*\+?(?=[-.\d])", r" \1", rest.upper())
                 if name in ("G20", "G21"):
                     inches = name == "G20"
                 elif inches and name in ("G0", "G1", "G2", "G3", "G92"):
@@ -92,6 +96,7 @@ class GCodeModel:
     final_retraction: float                   # a retraction at the end never primed again (<= 0)
     features_known: bool
     unknown_features: Dict[str, int] = field(default_factory=dict)
+    unread: bool = False                      # the text has moves, and no filament was read from any
     m73_marks: List[Tuple[int, float]] = field(default_factory=list)   # (layer index at the line, M73 R in seconds); -1 before the first layer
 
     @property
@@ -297,7 +302,7 @@ def parse(text: str) -> GCodeModel:
             x, y = nx, ny
     if layers:                                       # raising the head at the end is no part of the last layer
         layers[-1].time_est -= parking
-    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, m73_marks)
+    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, not paths and bool(_MOVES.search(text)), m73_marks)
 
 
 _KNOWN = {
