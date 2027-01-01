@@ -375,6 +375,7 @@ maceff_agentcad records measured LIBRARY/          # by how much prints missed t
 maceff_agentcad fit A B --mate NAME --printed LIBRARY/   # what such misses leave of a mate's gap
 maceff_agentcad hardware M3 --printed LIBRARY/     # holes and pockets for an M3 screw, nut, insert, and what to draw for them
 maceff_agentcad hardware M3 --part part.step --printed LIBRARY/   # what an M3 screw does in the holes of a part, as they come out of the printer
+maceff_agentcad hardware --part part.step    # which screws each hole of a part would suit, M2 to M8
 maceff_agentcad hardware M3x12 --part part.step --over 3   # how far a screw 12 long gets there, with 3 mm of another part under its head
 maceff_agentcad duties LIBRARY/                    # the work the records say is owed, with its evidence
 maceff_agentcad duties LIBRARY/ --as-of 2026-03-11 --json

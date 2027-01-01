@@ -448,6 +448,78 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
     return [f"{long:g} long from {side[above]}, {words}" for above, words in told]
 
 
+def cache_by_id(ask):
+    """``ask`` of a hole, asked once for each: a hole is a mapping, which can't be a key itself."""
+    known: Dict[int, Any] = {}
+
+    def once(h):
+        if id(h) not in known:
+            known[id(h)] = ask(h)
+        return known[id(h)]
+    return once
+
+
+def _asked(holes: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+    """The holes a screw can be asked about: a cone by itself has no width to pass."""
+    return [h for h in holes if h["what"] == "slot" or h["what"] == "hole" and any(p["kind"] == "cylinder" for p in h["steps"])]
+
+
+def _judged(size: str, h: Mapping[str, Any], change: float, long: Optional[float] = None, over: float = 0.0) -> Tuple[float, List[str]]:
+    """A hole's width as drawn, and what is to be said of it with the verdict first; nothing for one not near the size."""
+    t = TABLE[size]
+    least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
+    round_ones = [p for p in h["steps"] if p["kind"] == "cylinder"]
+    narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
+    drawn = 2 * narrow["r_low"] if narrow else h["width"]
+    across = drawn + change
+    if not least - 1e-6 <= across <= most + 1e-6:
+        return drawn, []
+    says = list(_in_the_hole(t, across))
+    if narrow:
+        blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
+        says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
+        more = _heads(t, across, h, narrow, change)[0] + _nut(size, h, change)
+        says += more + [BRIDGED] * any(" of material, " in w for w in more)
+        says += _round_inserts(t, h, narrow, change) + _room(size, h, narrow, change, says[0])
+        says += _reach(size, long, over, h, narrow, change, says[0]) if long else []
+    return drawn, says
+
+
+def every_size(holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """Which screws of the table each hole of a part would suit: those that pass it, or can cut their thread in it, or have an
+    insert that it is for, each with all ``in_part`` says of it there. ``others`` are the widths of the holes that suit none."""
+    from maceff_agentcad.holes import alike
+
+    change = printed["hole_mm"] if printed is not None else 0.0
+
+    @cache_by_id
+    def fits(h):
+        out, told = [], [(size, _judged(size, h, change)[1]) for size in TABLE]
+        # a hole a little wide for one screw's insert is most often the plain hole of a larger screw
+        passed = any(says and says[0] == "passes" for _, says in told)
+        for size, says in told:
+            insert = any(w.startswith("takes an insert") and ", but " not in w or not passed and " wider than an insert " in w and " pocket " not in w
+                         for w in says)
+            if insert or says and says[0] in ("passes", "thread"):
+                # of a hole that suits for its insert alone nothing is said of the bare screw in it
+                out.append((size, says[:1] + says[1 if says[0] in ("passes", "thread") else 2:]))
+        return out
+
+    asked = _asked(holes)
+    with_it = {id(b["hole"]) for h in asked if fits(h) for b in h.get("behind") or []}    # a pocket told with its hole isn't told again
+    asked = [h for h in asked if id(h) not in with_it]
+    near, others = [], []
+    for line, same in alike(asked, apart=lambda h: repr(fits(h))):
+        drawn = _judged("M3", same[0], change)[0]
+        if fits(same[0]):
+            near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(drawn + change, 3),
+                         "fits": [{"size": size, "verdict": says[0], "says": says[1:]} for size, says in fits(same[0])]})
+        else:
+            others += [round(drawn, 3)] * len(same)
+    return {"schema": "maceff_agentcad.hardware.every/1", "sizes": list(TABLE), "holes": near, "others": sorted(others),
+            **({"printed": {k: printed.get(k) for k in _PRINTED}} if printed is not None else {})}
+
+
 def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str, Any]] = None, over: float = 0.0) -> Dict[str, Any]:
     """What a screw of this size does in each hole of a part (``holes.read_holes``): in those near its size, whether it
     passes, binds or can cut its thread, and what the wider steps take. With ``printed`` the holes are judged as they come
@@ -460,30 +532,14 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         raise ValueError(f"--over {over:g}: the thickness of what lies under the head, in mm, can't be less than 0")
     if over and long is None:
         raise ValueError(f"--over {over:g} says what lies under the head of a screw of some length: name that too, as {size}x12")
-    t, change = TABLE[size], printed["hole_mm"] if printed is not None else 0.0
-    least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
+    change = printed["hole_mm"] if printed is not None else 0.0
     near, others, with_it = [], [], []
 
+    @cache_by_id
     def judged(h):
-        """The hole's width as drawn, and what is to be said of it with the verdict first; nothing for one not near the size."""
-        round_ones = [p for p in h["steps"] if p["kind"] == "cylinder"]
-        narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
-        drawn = 2 * narrow["r_low"] if narrow else h["width"]
-        across = drawn + change
-        if not least <= across <= most:
-            return drawn, []
-        says = list(_in_the_hole(t, across))
-        if narrow:
-            blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
-            says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            more = _heads(t, across, h, narrow, change)[0] + _nut(size, h, change)
-            says += more + [BRIDGED] * any(" of material, " in w for w in more)
-            says += _round_inserts(t, h, narrow, change) + _room(size, h, narrow, change, says[0])
-            says += _reach(size, long, over, h, narrow, change, says[0]) if long else []
-        return drawn, says
+        return _judged(size, h, change, long, over)
 
-    # a cone by itself has no width to pass
-    asked = [h for h in holes if h["what"] == "slot" or h["what"] == "hole" and any(p["kind"] == "cylinder" for p in h["steps"])]
+    asked = _asked(holes)
     # holes alike in all but what lies at their ends are judged by themselves
     for line, same in alike(asked, apart=lambda h: " ".join(judged(h)[1])):
         drawn, says = judged(same[0])
@@ -506,21 +562,30 @@ def _whose(printed: Mapping[str, Any]) -> str:
 
 
 def told_in_part(found: Mapping[str, Any]) -> List[str]:
-    """``in_part`` as lines of text."""
+    """``in_part`` or ``every_size`` as lines of text."""
     from maceff_agentcad.records import told_left_out
 
-    printed = found.get("printed")
-    lines = [f"{found['size']} in the holes near its size, {'as printed' if printed else 'as drawn'}:"] if found["holes"] else \
-            [f"no hole of this part is near {found['size']}"]
+    printed, as_ = found.get("printed"), "as printed" if found.get("printed") else "as drawn"
+    if "size" in found:
+        no = f"not near {found['size']}"
+        lines = [f"{found['size']} in the holes near its size, {as_}:"] if found["holes"] else [f"no hole of this part is near {found['size']}"]
+    else:
+        every = f"{found['sizes'][0]} to {found['sizes'][-1]}"
+        no = f"for none of {every}"
+        lines = [f"which screws of {every} the holes would suit, {as_} (a hole may as well be for a pin or a shaft):"] if found["holes"] else \
+                [f"no hole of this part suits a screw of {every}"]
     for h in found["holes"]:
         lines.append(f"  {h['line']}")
         if printed:
             lines.append(f"    {h['across_mm']:.2f} across once printed")
-        lines += [f"    {words}" for words in h["says"]]
+        lines += [f"    {words}" for words in h.get("says", [])]
+        for fit in h.get("fits", []):
+            first, *more = fit["says"]
+            lines += [f"    {fit['size']}: {first}", *(f"      {words}" for words in more)]
     if found["others"]:
         widths = sorted(set(found["others"]))
         said = ", ".join(f"{w:g}" for w in widths[:12]) + (f" and {len(widths) - 12} more widths" if len(widths) > 12 else "")
-        lines.append(f"not near {found['size']}: {len(found['others'])} other hole(s), {said} across")
+        lines.append(f"{no}: {len(found['others'])} other hole(s), {said} across")
     if printed:
         lines.append(f"judged for {_whose(printed)}")
         lines += told_left_out(printed)
