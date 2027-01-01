@@ -1944,6 +1944,12 @@ def cmd_fit(args):
             change = records.printed_change(args.printed, args.printer or "", args.material or "")
         except (FileNotFoundError, ValueError) as e:
             raise BadValue(f"--printed {args.printed}: {e}") from None
+    if args.screw is not None:
+        from maceff_agentcad import hardware
+        try:
+            hardware.find(args.screw), hardware.length(args.screw)
+        except ValueError as e:
+            raise BadValue(f"--screw: {e}") from None
     if args.mates_from:
         mates_from = _here_or_project(args.mates_from)
         if not mates_from.exists():
@@ -2034,7 +2040,8 @@ def cmd_fit(args):
                          sweep_axis=args.sweep, sweep_travel=10.0 if args.travel is None else args.travel,
                          out_dir=Path(args.output_dir) if args.output_dir else None,
                          sweep_steps=10 if args.sweep_steps is None else args.sweep_steps, sample_step=args.step,
-                         contact_mm=None if args.contact_mm < 0 else args.contact_mm, frame=frame)
+                         contact_mm=None if args.contact_mm < 0 else args.contact_mm, frame=frame, screw=args.screw,
+                         hole_mm=change["hole_mm"] if change and "hole" not in change["missing"] else 0.0)
     except (ValueError, FileNotFoundError) as e:     # e.g. an OpenSCAD part: fit reads exact shapes only
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(2)
@@ -2083,6 +2090,13 @@ def cmd_fit(args):
         res["as_printed"] = fitmod.as_printed(res, change)
         for line in fitmod.printed_words(res["as_printed"]):
             print(f"  {line}")
+    if "screws" in res:
+        from maceff_agentcad.screws import told
+        for line in told(res["screws"]):
+            print(f"  {line}")
+        if change:
+            print("  the holes for it are judged as drawn: none was measured on those prints" if "hole" in change["missing"] else
+                  "  the holes for it are judged as they come out of the printer")
     for row in res.get("insertion") or []:
         mark = "~" if row.get("estimated") else ""
         said = ("UNRESOLVED (closer than the lattice spacing)" if row.get("unresolved")
@@ -2440,6 +2454,9 @@ def _register_compare_fit(sub, groups):
     p_fit.add_argument("--sweep", default=None, choices=["x", "y", "z"], help="Insertion sweep axis")
     p_fit.add_argument("--travel", type=float, default=None, help="With --sweep: insertion sweep travel in mm (default 10)")
     p_fit.add_argument("--sweep-steps", type=int, default=None, help="With --sweep: positions along the insertion sweep (default 10)")
+    p_fit.add_argument("--screw", metavar="SIZE", default=None,
+                       help="Also follow a metric screw through both parts: M3 says where their holes line up, whether it goes "
+                            "through and how long it must be; M3x12 what one of that length does")
     p_fit.add_argument("--step", type=float, default=None,
                        help="Surface sampling spacing in mm for window clearances and contacts "
                             "(default: part A's diagonal / 100)")

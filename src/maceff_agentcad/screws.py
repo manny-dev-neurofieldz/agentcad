@@ -1,0 +1,365 @@
+"""A screw through two parts that stand together: whether their holes line up, what holds the screw, and how long it must be.
+
+The holes come from ``holes.read_holes`` of both parts in one frame, and what a hole is to the screw from ``hardware``."""
+
+import math
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from maceff_agentcad import hardware as hw
+from maceff_agentcad.holes import PAST_END, _along, _dot, _inside, _Material, _named, _off_axis, _shape_words, _way
+
+#: Two holes are one screw's when their axes are this parallel (the cosine of a degree).
+_PARALLEL = math.cos(math.radians(1))
+#: How much room (mm) there may be between two holes on one axis for a screw to be meant to cross it.
+ACROSS_MM = 10.0
+#: How near (mm) a hole's end must come to the other part to be told as ending on it.
+ON_IT_MM = 1.0
+HELD_TWICE = "both parts hold its thread: the screw keeps them apart as they are and doesn't clamp them, one of them has to let it pass"
+#: Lengths (mm) metric screws are commonly sold in.
+USUAL = (3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100)
+
+
+class _Hole:
+    """A hole of one of the parts, its heights told along a direction both parts share."""
+
+    def __init__(self, part: str, hole: Mapping[str, Any], size: str, change: float):
+        self.part, self.hole, self.change, self.screw = part, hole, change, hw.TABLE[size]["d"]
+        drawn, says = hw._judged(size, hole, change)
+        self.near, self.across, self.word = bool(says), drawn + change, says[0] if says else ""
+        self.says = says[1] if says else ""
+        takes = [w for w in says if w.startswith("takes an insert")]
+        wider = [w for w in says if " wider than an insert " in w and " pocket " not in w]
+        # a hole a little wide for an insert is most often the plain hole of a larger screw, unless it ends in the part
+        insert = takes or (wider if False in hole["open"] else [])
+        round_ones = [p for p in hole["steps"] if p["kind"] == "cylinder"]
+        self.narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
+        self.role = "thread" if self.word == "thread" else "insert" if insert and self.word != "passes" else \
+            "passes" if self.word in ("passes", "wide") else "stuck"
+        if self.role == "insert":
+            self.says = insert[0]
+        elif self.role == "passes" and wider and self.word == "wide":
+            self.says += f"; {wider[0]}"
+        self.turn(hole["axis"])
+
+    def turn(self, d) -> None:
+        """Count the heights along ``d``, which is this hole's axis or its opposite."""
+        self.d, self.way = tuple(d), 1.0 if _dot(self.hole["axis"], d) > 0 else -1.0
+        self.low, self.high = sorted((self.at(self.hole["low"]), self.at(self.hole["high"])))
+
+    def at(self, t: float) -> float:
+        return self.way * t
+
+    def outward(self, up: bool) -> bool:
+        """Which end of the hole, in its own counting, looks ``up``."""
+        return up if self.way > 0 else not up
+
+    def place(self, toward=None) -> Tuple[float, ...]:
+        """A point of its axis; of a slot, the place along it that is nearest to ``toward``."""
+        foot = self.hole["foot"]
+        if self.hole["what"] != "slot" or toward is None:
+            return tuple(foot)
+        free = (self.hole["length"] - self.hole["width"]) / 2
+        along = _dot([a - b for a, b in zip(toward, foot)], self.hole["way"])
+        return _along(foot, self.hole["way"], max(-free, min(free, along)))
+
+    @property
+    def free(self) -> float:
+        """How far the screw's axis may lie from the hole's."""
+        return max(self.across - self.screw, 0.0) / 2 if self.role == "passes" else 0.0
+
+
+def _apart(p, q, d) -> float:
+    return math.hypot(*_off_axis([a - b for a, b in zip(p, q)], (0.0, 0.0, 0.0), d))
+
+
+def _first(solids: Sequence[_Material], p, way) -> Optional[float]:
+    """How far it is from a place to the first of some solids; 0 inside one, None where nothing lies."""
+    if any(_inside(s, p) for s in solids):
+        return 0.0
+    return min((far for s in solids if (far := s.reach(p, way)) is not None), default=None)
+
+
+def _meet(a: _Hole, b: _Hole, solids) -> bool:
+    """Whether two holes are for one screw: on one axis but for an error, their bores over each other, nothing between."""
+    if abs(_dot(a.hole["axis"], b.hole["axis"])) < _PARALLEL:
+        return False
+    b.turn(a.d)
+    here = a.place(b.place())
+    if _apart(here, b.place(here), a.d) >= (a.across + b.across) / 2:
+        return False
+    first, then = (a, b) if a.low + a.high <= b.low + b.high else (b, a)
+    gap = then.low - first.high
+    if gap > ACROSS_MM:
+        return False
+    if gap <= 2 * PAST_END:
+        return True
+    far = _first(solids, _along(_on(first, a.d), a.d, first.high + PAST_END), a.d)
+    return far is None or far >= gap - 2 * PAST_END
+
+
+def _on(h: _Hole, d) -> Tuple[float, ...]:
+    """The place on a hole's axis whose height along ``d`` is 0."""
+    return _off_axis(h.hole["foot"], (0.0, 0.0, 0.0), d)
+
+
+def _room_for_one(members: Sequence[_Hole], d) -> Tuple[float, bool]:
+    """How far the holes' axes are apart at most, and whether one straight screw still goes through them all."""
+    u = _off_axis(min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d))), (0.0, 0.0, 0.0), d)
+    u = tuple(x / math.hypot(*u) for x in u)
+    v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
+    fixed = [m.place() for m in members if m.hole["what"] != "slot"] or [members[0].place()]
+    toward = tuple(sum(c) / len(fixed) for c in zip(*fixed))
+    rounds = [(_dot(p, u), _dot(p, v), m.free) for m in members for p in [m.place(toward)]]
+    apart = max(math.hypot(x - s, y - t) for x, y, _ in rounds for s, t, _ in rounds)
+    tries = [(x, y) for x, y, _ in rounds]
+    for i, (x, y, r) in enumerate(rounds):
+        for s, t, q in rounds[i + 1:]:
+            far = math.hypot(s - x, t - y)
+            if far < 1e-9 or far > r + q + 1e-6:
+                continue
+            along = (far * far + r * r - q * q) / (2 * far)
+            off = math.sqrt(max(r * r - along * along, 0.0))
+            for side in (off, -off):
+                tries.append((x + (along * (s - x) - side * (t - y)) / far, y + (along * (t - y) + side * (s - x)) / far))
+    return apart, any(all(math.hypot(a - x, b - y) <= r + 1e-6 for x, y, r in rounds) for a, b in tries)
+
+
+def _groups(near: Sequence[_Hole], solids) -> List[List[_Hole]]:
+    left, out = list(near), []
+    while left:
+        group = [left.pop(0)]
+        for m in group:                            # grows while it is gone through
+            joined = [h for h in left if _meet(m, h, solids)]
+            group += joined
+            left = [h for h in left if all(h is not j for j in joined)]
+        d = group[0].hole["axis"]
+        for m in group:
+            m.turn(d)
+        out.append(sorted(group, key=lambda m: m.low + m.high))
+    return out
+
+
+def _head(t, m: _Hole, up: bool) -> Tuple[float, str]:
+    """Where a screw's length begins on this hole's outer end, and how its head lies there."""
+    if m.narrow is not None:
+        whole, _ = hw._joined(m.hole, m.narrow)
+        for seat in hw._heads(t, m.across, m.hole, m.narrow, m.change)[1]:
+            if seat["above"] is m.outward(up):
+                face = whole["high"] if seat["above"] else whole["low"]
+                return m.at(face - seat["deep"] if seat["above"] else face + seat["deep"]), f"{seat['head'].replace('with ', '', 1)} of part {m.part}" \
+                    if "pocket" in seat["head"] else f"a countersunk head in part {m.part}"
+    return (m.high if up else m.low), f"its head on the face of part {m.part}"
+
+
+def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
+    """Where a nut's pocket at this hole's outer end begins, on the screw's side; None where it has none."""
+    return next((m.at(n["at"]) for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up)), None)
+
+
+def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str]]:
+    """Whether the head lies on the upper end, and what the screw's length has to be, or what one of a given length does."""
+    t, thick = hw.TABLE[size], hw.TABLE[size]["nut"][1]
+    holders = [m for m in members if m.role in ("thread", "insert")]
+    if len({m.part for m in holders}) > 1:
+        return True, [HELD_TWICE]
+    first, last = members[0], members[-1]
+    if holders:
+        holds = holders[0]
+        up = members.index(holds) < (len(members) - 1) / 2 or holds is first     # the head's side: where the other part is
+    else:
+        holds = None
+        nuts = {False: _nut(size, first, False), True: _nut(size, last, True)}
+        up = nuts[True] is None or nuts[False] is not None
+        if nuts[True] is None and nuts[False] is None:       # the head goes where there is a seat for it
+            seats = {False: "face" not in _head(t, first, False)[1], True: "face" not in _head(t, last, True)[1]}
+            up = seats[True] if seats[True] is not seats[False] else last.part == "A" or first.part != "A"      # else on part A
+    top, end = (last, first) if up else (first, last)
+    begins, seated = _head(t, top, up)
+    sign = -1.0 if up else 1.0
+
+    def into(height: float) -> float:
+        return (height - begins) * sign
+    # the first material in the screw's way past the last hole, of either part
+    side = tuple(sign * x for x in first.d)
+    far = end.low if up else end.high
+    k = 1 if end.outward(not up) else 0
+    stop = end.hole["stops"][k] if "stops" in end.hole else None
+    tip = end.hole["steps"][-1 if k else 0] if end.hole["steps"] else None
+    if stop is not None and tip["kind"] == "cone" and end.hole["open"][k] is False:
+        stop = tip["low"] if k else tip["high"]              # a drill's point has no room for the screw's end
+    stops = [into(end.at(stop))] if stop is not None else []
+    skins = [x for x in (*(end.hole.get("behind") or []), *(end.hole.get("hexagons") or []), *(end.hole.get("nut_slots") or [])) if x["skin"] > hw.NEAR_MM]
+    if end.hole["open"][k] is not False and not skins and \
+            (past := _first(solids, _along(_on(end, first.d), first.d, far + sign * PAST_END), side)) is not None:
+        stops.append(into(far) + past)
+    most = min(stops, default=math.inf)
+    if holds is None:
+        pocket = nuts[not up]
+        least = into(far if pocket is None else pocket) + thick
+        what = f"{least:.2f} to go through a nut {'on the face' if pocket is None else 'in the pocket'} of part {end.part} ({least - thick:.2f} clamped, the nut {thick:g})"
+
+        def does(v):
+            return f"goes through the nut, {v - least:.2f} past it" if v >= least - 1e-6 else f"is {least - v:.2f} too short for the nut"
+        fits = [v for v in USUAL if least - 1e-6 <= v <= most][:2]
+    else:
+        step = holds.narrow
+        near, ends = sorted((into(holds.at(step["low"])), into(holds.at(step["high"])))) if step else (into(holds.high if up else holds.low), into(holds.low if up else holds.high))
+        name = "insert" if holds.role == "insert" else "thread"
+        what = f"{near:.2f} clamped, to where its {name} begins in part {holds.part}, {min(ends, most):.2f} to the end of that hole"
+
+        def does(v):
+            got = min(v, ends) - near
+            return f"reaches {got:.2f} into the {'hole of the insert' if name == 'insert' else 'hole for its thread'}" if got > 0.005 else \
+                f"is {near - v:.2f} too short to reach part {holds.part}'s {name}"
+        fits = [v for v in USUAL if near + t["d"] - 1e-6 <= v <= min(most, ends + t["d"])][-2:]
+    begin = f"with {seated}"
+    if long is not None:
+        return up, [f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))]
+    limit = f", {most:.2f} at most" if most < math.inf and holds is None else ""
+    usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else "; no usual length fits" if most < math.inf else ""
+    return up, [f"length, {begin}: {what}{limit}{usual}"]
+
+
+def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:
+    d, says = members[0].d, []
+    apart, goes = _room_for_one(members, d)
+    stuck = [m for m in members if m.role == "stuck"]
+    verdict = "stuck" if stuck else "off" if not goes else "through"
+    if not goes:
+        allowed = sum(m.free for m in members) if len(members) == 2 else None
+        says.append(f"the holes are {apart:.2f} out of line, and the screw doesn't go through them"
+                    + (f": they leave it {allowed:.2f}" if allowed is not None else "") if not stuck else f"the holes are {apart:.2f} out of line")
+    elif apart > hw.NEAR_MM:
+        says.append(f"the holes are {apart:.2f} out of line, which the screw's play allows")
+    for one, other in zip(members, members[1:]):
+        if other.low - one.high > hw.NEAR_MM:
+            says.append(f"{other.low - one.high:.2f} of room between the parts" if one.part != other.part else
+                        f"{other.low - one.high:.2f} between the two holes of part {one.part}")
+    up = True
+    if verdict == "through":
+        up, more = _length(size, members, solids, long)
+        says += more
+        verdict = "held twice" if more == [HELD_TWICE] else verdict
+    says = [f"part {m.part}: {_shape_words(m.hole)}: {m.says}" for m in (members[::-1] if up else members)] + says      # the head's side first
+    return {"at": _on(members[0], d), "axis": d, "verdict": verdict, "out_of_line_mm": round(apart, 3), "says": says,
+            "parts": [m.part for m in members], "widths_mm": [round(m.across, 3) for m in members]}
+
+
+def _together(size: str, groups: Sequence[Sequence[_Hole]]) -> List[Dict[str, Any]]:
+    """Whether every screw of a pattern goes in at once, with part B shifted and turned as well as it can be: for the places
+    along one direction, two or more, how far the worst is out of line as the parts stand and how far then."""
+    left, out = [g for g in groups if all(m.role != "stuck" for m in g)], []
+    while left:
+        d = left[0][0].d
+        here = [g for g in left if abs(_dot(g[0].d, d)) >= _PARALLEL]
+        left = [g for g in left if abs(_dot(g[0].d, d)) < _PARALLEL]
+        u = _off_axis(min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d))), (0.0, 0.0, 0.0), d)
+        u = tuple(x / math.hypot(*u) for x in u)
+        v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
+        pairs = []
+        for g in here:
+            for a in (m for m in g if m.part == "A"):
+                for b in (m for m in g if m.part == "B"):
+                    p, q = a.place(b.place()), b.place(a.place(b.place()))
+                    slots = [(_dot(m.hole["way"], u), _dot(m.hole["way"], v)) for m in (a, b) if m.hole["what"] == "slot"]
+                    pairs.append((_dot(p, u), _dot(p, v), _dot(q, u), _dot(q, v), a.free + b.free, slots))
+        if len(here) < 2:
+            continue
+        mid = [sum(p[k] for p in pairs) / len(pairs) for k in (2, 3)]
+        wide = max(math.hypot(p[2] - mid[0], p[3] - mid[1]) for p in pairs) or 1.0
+
+        def off(x, y, turn):
+            c, s, worst = math.cos(turn / wide), math.sin(turn / wide), []
+            for pu, pv, qu, qv, free, slots in pairs:
+                du, dv = mid[0] + c * (qu - mid[0]) - s * (qv - mid[1]) + x - pu, mid[1] + s * (qu - mid[0]) + c * (qv - mid[1]) + y - pv
+                for su, sv in slots:                 # along a slot there is room
+                    along = du * su + dv * sv
+                    du, dv = du - along * su, dv - along * sv
+                worst.append((math.hypot(du, dv) - free, math.hypot(du, dv)))
+            return max(worst)[0], max(w[1] for w in worst)
+        best, (short, worst) = (0.0, 0.0, 0.0), off(0, 0, 0)
+        as_placed, fits, reach = worst, short <= 1e-3, 1.5 * worst
+        if worst <= hw.NEAR_MM:
+            continue
+        while reach > 1e-4:                          # the worst grows evenly away from its least, so the net closes round that
+            best = min(((best[0] + i * reach / 3, best[1] + j * reach / 3, best[2] + k * reach / 3) for i in range(-3, 4) for j in range(-3, 4)
+                        for k in range(-3, 4)), key=lambda at: off(*at)[0])
+            reach *= 0.6
+        short, worst = off(*best)
+        out.append({"axis": d, "places": len(here), "as_placed": fits, "worst_mm": round(as_placed, 3), "least_worst_mm": round(worst, 3), "lacks_mm": round(max(short, 0.0), 3),
+                    "shift_mm": round(math.hypot(best[0], best[1]), 3), "turn_deg": round(math.degrees(abs(best[2]) / wide), 3), "goes": short <= 1e-3})
+    return out
+
+
+def _alone(h: _Hole, others: Sequence[_Hole], theirs) -> Optional[str]:
+    """Where a hole ends on the other part, which has no hole there; None where it doesn't meet it."""
+    for up in (True, False):
+        side, face = (1.0 if up else -1.0), (h.high if up else h.low)
+        if h.hole["open"][1 if h.outward(up) else 0] is False:
+            continue
+        far = _first(theirs, _along(_on(h, h.d), h.d, face + side * PAST_END), tuple(side * x for x in h.d))
+        if far is not None and far <= ON_IT_MM:
+            off = [_apart(h.place(o.place()), o.place(h.place()), h.d) for o in others if abs(_dot(o.hole["axis"], h.d)) >= _PARALLEL]
+            other = "B" if h.part == "A" else "A"
+            return f"part {h.part}: {_shape_words(h.hole)}: ends on part {other}, which has no hole there" + \
+                (f"; its nearest one for this screw is {min(off):.2f} away" if off else "")
+    return None
+
+
+def screws(a, b, name: str, hole_mm: float = 0.0, over: Any = None) -> Dict[str, Any]:
+    """What a screw of this size does in two parts placed together: each place where holes of both are in line, and the holes
+    that end on the other part where that has none. ``hole_mm`` is what a print adds to a hole's width."""
+    from maceff_agentcad.holes import read_holes
+
+    size, long = hw.find(name), hw.length(name)
+    near, solids = [], {}
+    for part, shape in (("A", a), ("B", b)):
+        read = read_holes(shape)
+        if read is None:
+            raise ValueError(f"part {part} has too many faces for its holes to be told one by one")
+        solids[part] = [_Material(s) for s in shape.solids()]
+        near += [h for x in hw._asked(read) if (h := _Hole(part, x, size, hole_mm)).near]
+    # a hole with the other part's peg in it is no screw's
+    near = [h for h in near if not any(_inside(s, _along(h.hole["foot"], h.hole["axis"], (h.hole["low"] + h.hole["high"]) / 2))
+                                       for s in solids["B" if h.part == "A" else "A"])]
+    both = [*solids["A"], *solids["B"]]
+    places, alone, free, groups = [], [], 0, _groups(near, both)
+    for group in groups:
+        if len({m.part for m in group}) == 2:
+            places.append(_told(size, group, both, long))
+            continue
+        for h in group:
+            other = "B" if h.part == "A" else "A"
+            said = _alone(h, [o for o in near if o.part == other], solids[other]) if h.role != "stuck" else None
+            if said:
+                alone.append({"at": _on(h, h.d), "axis": h.d, "verdict": "no hole", "says": [said], "parts": [h.part]})
+            else:
+                free += 1
+    return {"size": size, **({"length_mm": long} if long else {}), "places": places + alone, "elsewhere": free,
+            "together": _together(size, [g for g in groups if len({m.part for m in g}) == 2])}
+
+
+def told(found: Mapping[str, Any]) -> List[str]:
+    """``screws`` as lines of text, places that differ in nothing else told together."""
+    groups: Dict[Tuple, List[Mapping[str, Any]]] = {}
+    for p in found["places"]:
+        groups.setdefault((p["verdict"], *p["says"]), []).append(p)
+    lines = []
+    for (_, *says), same in groups.items():
+        where = []
+        for p in same[:6]:
+            _, i = _way(p["axis"])
+            where.append(_named(p["at"], i) if i is not None else _named(p["at"]))
+        more = f"; and {len(same) - 6} more" if len(same) > 6 else ""
+        lines.append(f"{f'{len(same)} x ' if len(same) > 1 else ''}{found['size']} along {_way(same[0]['axis'])[0].lstrip('+')} at {'; '.join(where)}{more}")
+        lines += [f"  {words}" for words in says]
+    for x in found["together"]:
+        here = f"the {x['places']} places along {_way(x['axis'])[0].lstrip('+')} together: as placed the worst is {x['worst_mm']:.2f} out of line"
+        lines.append(f"{here}, and every screw goes in" if x["as_placed"] else
+                     f"{here}; with part B shifted {x['shift_mm']:.2f} and turned {x['turn_deg']:.2f} degrees it is {x['least_worst_mm']:.2f}, and "
+                     + ("every screw goes in" if x["goes"] else f"the worst lacks {x['lacks_mm']:.2f}: not all the screws go in at once"))
+    if not lines:
+        lines.append(f"no hole for {found['size']} of either part meets the other part")
+    if found["elsewhere"]:
+        lines.append(f"{found['elsewhere']} other hole(s) near {found['size']} don't meet the other part")
+    return lines

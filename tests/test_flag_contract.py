@@ -723,6 +723,8 @@ COMMANDS = (
         Cell("--b-mates", ("--b-mates", "{D}/alt_key"), SAYS),
         Cell("--window", ("--window", "w=-3.6,-4,0.5,3.6,4,3.5"), CHANGES),
         Cell("--mates-from", ("--mates-from", "{D}/slot"), CHANGES),
+        Cell("--screw", ("--screw", "M3"), {"program": CHANGES, "step": CHANGES, "stl": REFUSES}),
+        Cell("--screw", ("--screw", "M7"), REFUSES),
         Cell("--sweep", ("--sweep", "z"), CHANGES),
         Cell("--travel", ("--travel", "4"), CHANGES, needs=("--sweep", "z")),
         Cell("--travel", ("--travel", "4"), SAYS),

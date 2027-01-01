@@ -372,6 +372,7 @@ maceff_agentcad records check LIBRARY/             # every record under a folder
 maceff_agentcad records check parts/x/part.toml    # one record, its own fields only
 maceff_agentcad records check LIBRARY/ --json      # the whole reading (schema maceff_agentcad.records/1)
 maceff_agentcad records measured LIBRARY/          # by how much prints missed their design, per printer and material
+maceff_agentcad fit A B --mate NAME --screw M3      # do the screw holes of both line up, and how long must the screw be
 maceff_agentcad fit A B --mate NAME --printed LIBRARY/   # what such misses leave of a mate's gap
 maceff_agentcad hardware M3 --printed LIBRARY/     # holes and pockets for an M3 screw, nut, insert, and what to draw for them
 maceff_agentcad hardware M3 --part part.step --printed LIBRARY/   # what an M3 screw does in the holes of a part, as they come out of the printer

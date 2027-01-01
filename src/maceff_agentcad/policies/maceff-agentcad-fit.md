@@ -46,6 +46,10 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 - Which numbers stay exact with a mesh on a side, and which become estimates?
 - What does the fit record say about a mesh side and its resolution?
 
+**3.3 Screws Through Both Parts**
+- Do the screw holes of two parts line up, and does every screw of a pattern go in at once?
+- How long must the screw be that holds them together?
+
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?
 - What does the overall verdict say, and when does the command exit non-zero?
@@ -144,6 +148,18 @@ With a mesh on a side, two things change and the rest does not:
 - `clearance_mm`, the windows and the contacts use exact point-to-triangle distances from the points of a lattice on each surface (`--step` sets its spacing). With a mesh on a side the smallest clearance is read to the lattice spacing, stated beside it; it is 0 when the estimated interference is not.
 
 `fit.json` and `--record` carry `mesh_sides` (for each mesh side: its source, triangle count and mean edge length), `interference_estimated`, `interference_spacing_mm` and `interference_uncertainty_mm3` (and, when unresolved, `interference_unresolved`, `interference_estimate_mm3` and `interference_note`), so a record says which side was a mesh and at what resolution. The cut views need exact shapes and are skipped, with a note on stderr, when a side is a mesh; the assembled and exploded views are written.
+
+### 3.3 Screws Through Both Parts
+
+`--screw M3` follows a screw through the pair as it is posed. Each place where a hole of A and a hole of B lie on one axis is told with what each hole does for that screw (`maceff_agentcad hardware`, section 4.2), and then:
+
+- How far the two are out of line, and whether the screw still goes through. Two holes it passes leave it half the play of each: a 3.4 hole over a 3.4 hole leaves an M3 0.4. Over a thread or an insert only the one hole gives way, and 0.2 is left.
+- Whether a pattern goes in together. A pair of holes can always be lined up; four can't. Where the worst pair is out of line, part B is shifted and turned about the screws' direction as well as it can be, and what is left is told. The pose itself is not changed: if the parts are held by something else, a pin or a rim, go by the pairs as placed.
+- What holds the screw: the thread or the insert in one of the parts, else a nut, in its pocket or on the face. Two parts that both hold the thread are named, since such a screw doesn't clamp them.
+- How long it must be: how much is clamped, where the nut or the hole ends, and the usual lengths that fit. In a thread or an insert those reach at least once the screw's diameter into the hole. Name a length, `M3x12`, and it says what that one does. Room between the parts is named and counts toward the length.
+- A hole that ends on the other part, where that has no hole for the screw, with how far off the nearest one is. It may be the mistake itself, or a hole for something else.
+
+A hole through the part that is a little wider than an insert wants counts as one the screw passes, since it is most often the plain hole of a larger screw (4.5 is an M4's), and both are said; a blind one counts as the insert's. Only holes near the screw's size are asked, so a partner drawn for another size shows as a missing one; `hardware --part` without a size says what it would suit. Holes up to 10 mm apart are one screw's, a slot gives way along its length, and a hole with the other part's peg in it is left out. With `--printed` the holes are judged as they come out of the printer. Washers aren't counted, nor is it asked whether a tool gets to the head, or whether the nut and head have room on their face (`hardware --part` says that of each part by itself). It reports and doesn't judge: neither the verdict nor the exit status changes. `fit.json` has it under `screws`, a record does not keep it, and a mesh on either side is refused.
 
 ## 4 Verdicts
 
@@ -283,6 +299,18 @@ M4: its thread can be cut here (3.3 wanted)
 ```
 
 Next: choose by what the part is for, and ask again with that screw named.
+
+Two of the example plates laid on each other, with holes for an M3:
+
+```console
+# recipe: examples
+$ maceff_agentcad fit examples/peg_plate/source/peg_plate.py examples/peg_plate/source/peg_plate.py --a-define part=plate --b-define part=plate --a-define hole_d=2.5 --b-define hole_d=3.4 --map offset=0,0,6 --screw M3
+interference 0 mm^3
+3 x M3 along z at
+with its head on the face of part B: 6.00 clamped, to where its thread begins in part A, 12.00 to the end of that hole
+```
+
+Next: pick a length from the line's end, and ask again with `--screw M3x10`.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 
