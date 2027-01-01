@@ -1957,7 +1957,7 @@ def cmd_fit(args):
         raise BadValue(f"--screws {args.screws}: a pair is held by 1 screw or more")
     if args.screws is not None and args.screw is None:
         print("maceff_agentcad: --screws ignored: it says how many, and --screw which", file=sys.stderr)
-    held = {}                                   # the screws the mates declare: name -> (which, how many)
+    held, held_in = {}, {}                      # the screws the mates declare: name -> (which, how many), and where
     if args.mates_from:
         mates_from = _here_or_project(args.mates_from)
         if not mates_from.exists():
@@ -1988,7 +1988,7 @@ def cmd_fit(args):
             except mates.MateError as e:
                 raise BadValue(f"--mates-from {args.mates_from}: {e}") from None
             if declared:
-                held[name] = declared
+                held[name], held_in[name] = declared, str(mates_from)
             if not windowed:
                 continue
             try:
@@ -2033,9 +2033,14 @@ def cmd_fit(args):
             stated = [m for m in (p["a"], side, p["b"]) if m is not None and m.nominal_mm is not None]
             if side is not None and stated:
                 nominals.setdefault(name, (stated[0].nominal_mm, stated[0].tol_mm))
-            screwed = [m.screw for m in (p["a"], above[0] if above else None, p["b"]) if m is not None and m.screw]
+            try:
+                screwed = mates.agreed_screw(name, [(held_in.get(name), held.get(name)), (p["a_path"], p["a"].screw), (p["b_path"], p["b"].screw),
+                                                    *([(above[1], above[0].screw)] if above else [])])
+            except mates.MateError as e:
+                print(f"Error: {e}", file=sys.stderr)
+                sys.exit(2)
             if screwed:
-                held.setdefault(name, screwed[0])
+                held[name] = screwed
         for note in first["notes"]:
             print(f"  pose: {note}")
     elif args.map:

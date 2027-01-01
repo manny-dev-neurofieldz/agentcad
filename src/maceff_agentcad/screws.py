@@ -158,7 +158,8 @@ def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
 
 def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str], bool]:
     """Whether the head lies on the upper end; what the screw's length has to be, or what one of a given length does; and whether
-    it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole), and not too long."""
+    it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole), and not too long. With no length
+    given, whether one of the usual lengths does."""
     t, thick = hw.TABLE[size], hw.TABLE[size]["nut"][1]
     holders = [m for m in members if m.role in ("thread", "insert")]
     if len({m.part for m in holders}) > 1:
@@ -214,14 +215,15 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
             short = f", less than a nut is high ({thick:g})" if v < needs - 1e-6 else ""
             return f"reaches {got:.2f} into the {'hole of the insert' if name == 'insert' else 'hole for its thread'}{short}" if got > 0.005 else \
                 f"is {near - v:.2f} too short to reach part {holds.part}'s {name}"
-        fits = [v for v in USUAL if near + t["d"] - 1e-6 <= v <= min(most, ends + t["d"])][-2:]
+        fits = [v for v in USUAL if near + t["d"] - 1e-6 <= v <= min(most, ends + t["d"])][-2:] or \
+            [v for v in USUAL if needs - 1e-6 <= v <= most + hw.NEAR_MM][:1]             # a shallow hole: what still holds
     begin = f"with {seated}"
     if long is not None:
         return up, [f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
             needs - 1e-6 <= long <= most + hw.NEAR_MM
     limit = f", {most:.2f} at most" if most < math.inf and holds is None else ""
     usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else "; no usual length fits" if most < math.inf else ""
-    return up, [f"length, {begin}: {what}{limit}{usual}"], needs <= most + hw.NEAR_MM
+    return up, [f"length, {begin}: {what}{limit}{usual}"], bool(fits)
 
 
 def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:

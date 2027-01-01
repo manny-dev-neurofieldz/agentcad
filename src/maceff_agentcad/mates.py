@@ -98,6 +98,18 @@ def screw_of(name: str, entry: Dict[str, Any]) -> Optional[Tuple[str, int]]:
     return screw, many
 
 
+def agreed_screw(name: str, said: Sequence[Tuple[Any, Optional[Tuple[str, int]]]]) -> Optional[Tuple[str, int]]:
+    """The one screw and count that every declaration of a mate names, of ``(where, screw)`` pairs; None where none does.
+    Two that differ are a MateError that names both: which one holds the pair can't be told from here."""
+    from maceff_agentcad import hardware
+    named = [(where, screw) for where, screw in said if screw]
+    for where, (screw, many) in named[1:]:
+        first, (which, count) = named[0]
+        if (hardware.find(screw), hardware.length(screw), many) != (hardware.find(which), hardware.length(which), count):
+            raise MateError(f"mate {name}: {first} says {count} x {which} and {where} says {many} x {screw}; they have to agree, or only one of them says it")
+    return named[0][1] if named else None
+
+
 def parse(name: str, entry: Dict[str, Any]) -> Mate:
     """One ``[mates.<name>]`` table as a Mate."""
     def number(key: str) -> Optional[float]:
