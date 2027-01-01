@@ -371,6 +371,7 @@ Commands: `maceff_agentcad fit`, `maceff_agentcad hardware`
 
 **4.2 Screws, Nuts and Inserts**
 - How large are the hole for a screw, the pocket for its head or nut, and the hole for a heat-set insert, and what is drawn to get them?
+- Does a screw pass, bind or find room for its thread in the holes of a part that is drawn already, and does its head sit in the pocket?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?

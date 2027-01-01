@@ -894,6 +894,9 @@ COMMANDS = (
         Cell("--printer", ("--printed", "{D}/lib", "--printer", "Form 3"), REFUSES),
         Cell("--material", ("--printed", "{D}/lib", "--material", "PETG"), REFUSES),
         Cell("--json", ("--json",), CHANGES),
+        Cell("--part", ("--part", "{D}/block.step"), CHANGES),
+        Cell("--part", ("--part", "{D}/block.stl"), REFUSES),
+        Cell("--define", ("-D", "bore=6"), SAYS),
     )),
     Command(("duties",), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml",),
                           "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(
