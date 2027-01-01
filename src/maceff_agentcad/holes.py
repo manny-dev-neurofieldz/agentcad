@@ -7,7 +7,7 @@ open, closed, or open in part; two half-round ends that face each other are a sl
 """
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from maceff_agentcad.changes import MAX_FACES, SAME_DIR, SAME_MM, _along, _dot, _n, _named, _one_way, _parallel, _way
 
@@ -17,6 +17,8 @@ PAST_END = 0.01
 _GRID = 9
 #: The part of a full turn from which a hollow cylinder is a hole with its side open: more than a slot's round end.
 MOSTLY = 0.55
+#: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
+SIDE_LEAST = 0.4
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -178,11 +180,90 @@ def _slots(solid, d, halves) -> List[Dict[str, Any]]:
     return out
 
 
+def _flat_faces(solid) -> List[Dict[str, Any]]:
+    """The plane faces of a solid: a point, the way out of the material, and the corners."""
+    out = []
+    for f in solid.faces():
+        if str(f.geom_type).split(".")[-1].lower() == "plane":
+            p, n = f.center(), f.normal_at()
+            out.append({"place": (p.X, p.Y, p.Z), "normal": (n.X, n.Y, n.Z), "corners": [(v.X, v.Y, v.Z) for v in f.vertices()]})
+    return out
+
+
+def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]:
+    """The six-sided pockets round an axis, a nut's: six faces along it that look at it from one distance, 60 degrees apart.
+    Each with where it begins and ends along the axis, a broken edge at its mouth included, and its width across the flats."""
+    groups: List[List[Dict[str, Any]]] = []
+    for f in flat:
+        away = -_dot([a - b for a, b in zip(f["place"], foot)], f["normal"])
+        if away < SAME_MM or abs(_dot(f["normal"], d)) > 1e-4 or not f["corners"]:
+            continue
+        if math.hypot(*_off_axis(f["place"], foot, d)) > 1.1 * away:
+            continue                               # a neighbour's side, in line with this one's
+        n = f["normal"]
+        w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+        beside = [_dot(c, w) for c in f["corners"]]
+        if max(beside) - min(beside) < SIDE_LEAST * 2 * away / math.sqrt(3):
+            continue                               # too short: the far side of a neighbour, one of six round this axis
+        along = [_dot(c, d) for c in f["corners"]]
+        side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
+        for g in groups:
+            if all(abs(side[k] - g[0][k]) < SAME_MM for k in ("away", "low", "high")):
+                g.append(side)
+                break
+        else:
+            groups.append([side])
+    want = [-1.0, -0.5, -0.5, 0.5, 0.5, 1.0]                     # the cosines of 0, 60, ... 300 degrees
+    out = []
+    for g in groups:
+        if len(g) != 6 or any(abs(x - y) >= 1e-3 for x, y in zip(sorted(_dot(g[0]["normal"], s["normal"]) for s in g), want)):
+            continue
+        low, high, away = g[0]["low"], g[0]["high"], g[0]["away"]
+        for f in flat:                             # the slope from a side to the face around
+            if not 0.05 < abs(_dot(f["normal"], d)) < 0.99 or any(math.hypot(*_off_axis(c, foot, d)) > 2 * away for c in f["corners"]):
+                continue
+            along = [_dot(c, d) for c in f["corners"]]
+            if abs(min(along) - g[0]["high"]) < SAME_MM:
+                high = max(high, *along)
+            elif abs(max(along) - g[0]["low"]) < SAME_MM:
+                low = min(low, *along)
+        out.append({"low": low, "high": high, "flats": 2 * away, "normal": g[0]["normal"]})
+    return out
+
+
+def _in_line(a, b) -> bool:
+    """Whether two six-sided steps of one axis stand corner behind corner, by a side's direction of each."""
+    turned = math.degrees(math.acos(max(-1.0, min(1.0, _dot(a, b))))) % 60
+    return min(turned, 60 - turned) < 1.0
+
+
+def _way_out(solid, foot, d, pocket: Mapping[str, Any], above: bool, rounds, others) -> Dict[str, Any]:
+    """A six-sided pocket with what lies between it and the outside, away from its hole: ``mouth``, where that ends along
+    the axis, and ``way``, the narrowest width on it for the corners of what goes in (a six-sided step in line with the
+    pocket has room for them in its own corners; 0 where material closes it, None where nothing is in the way)."""
+    t, half, widths = pocket["high"] if above else pocket["low"], pocket["flats"] / 2, []
+    steps = [(p["low"], p["high"], min(p["r_low"], p["r_high"]), 1.0) for p in rounds]
+    steps += [(x["low"], x["high"], x["flats"] / 2, 1 / math.cos(math.pi / 6) if _in_line(x["normal"], pocket["normal"]) else 1.0)
+              for x in others if x is not pocket]
+    while True:
+        nxt = next((s for s in steps if abs((s[0] if above else s[1]) - t) < SAME_MM), None)
+        if nxt is None:
+            break
+        steps.remove(nxt)
+        t, half = nxt[1] if above else nxt[0], nxt[2]
+        widths.append(2 * half * nxt[3])
+    rim = _over_the_end(foot, d, t + (PAST_END if above else -PAST_END), half)[1:]
+    if all(_inside(solid, p) for p in rim):
+        widths.append(0.0)
+    return {**pocket, "mouth": t, "floor": pocket["low"] if above else pocket["high"], "way": min(widths, default=None)}
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
-    faces = _round_faces(solid)
+    faces, flat = _round_faces(solid), _flat_faces(solid)
     found, halves = [], []
     for foot, d in _axes(faces):
         pieces = [p for f in faces if (p := _on_axis(f, foot, d))]
+        six, rounds = hexagons(flat, foot, d), _whole_pieces([p for p in pieces if p["hollow"]])
         for hollow in (True, False):
             for chain in _chains(_whole_pieces([p for p in pieces if p["hollow"] is hollow])):
                 straight = [p for p in chain if p["kind"] in ("cylinder", "cone")]
@@ -194,8 +275,10 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                     what = "groove"                # it goes round a core
                 found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
                               "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
-                                            _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None})
-        round_ones = [p for p in _whole_pieces([p for p in pieces if p["hollow"]]) if p["kind"] == "cylinder"]
+                                            _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None,
+                              "hexagons": [_way_out(solid, foot, d, x, abs(x["low"] - high) < SAME_MM, rounds, six) for x in six
+                                           if abs(x["low"] - high) < SAME_MM or abs(x["high"] - low) < SAME_MM] if what == "hole" else []})
+        round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01
                    # a hole can come as two half faces, and its half is no slot's end
@@ -272,14 +355,15 @@ def _place_words(h) -> str:
     return f"{_named(h['foot'], i)}, {'xyz'[i]} {_n(h['low'])} to {_n(h['high'])}"
 
 
-def alike(holes: Sequence[Dict[str, Any]], shown: int = 6) -> List[Tuple[str, List[Dict[str, Any]]]]:
-    """The holes that differ in their place alone, each kind with the line that tells it, the most first."""
-    groups: Dict[str, List[Dict[str, Any]]] = {}
+def alike(holes: Sequence[Dict[str, Any]], shown: int = 6, apart=lambda h: "") -> List[Tuple[str, List[Dict[str, Any]]]]:
+    """The holes that differ in their place alone, each kind with the line that tells it, the most first. ``apart``
+    gives a word for what the line doesn't tell: holes with different words are kept apart."""
+    groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     for h in holes:
-        groups.setdefault(_shape_words(h), []).append(h)
+        groups.setdefault((_shape_words(h), apart(h)), []).append(h)
     order = {"hole": 0, "slot": 1, "groove": 2, "round": 3}
     out = []
-    for words, same in sorted(groups.items(), key=lambda g: (order[g[1][0]["what"]], -len(g[1]), g[0])):
+    for (words, _), same in sorted(groups.items(), key=lambda g: (order[g[1][0]["what"]], -len(g[1]), g[0])):
         same = sorted(same, key=lambda h: [round(x, 3) for x in _along(h["foot"], h["axis"], h["low"])])
         places = "; ".join(_place_words(h) for h in same[:shown])
         more = f"; and {len(same) - shown} more" if len(same) > shown else ""

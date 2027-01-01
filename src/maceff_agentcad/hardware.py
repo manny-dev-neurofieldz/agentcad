@@ -36,6 +36,9 @@ _PRINTED = ("printer", "material", "xy_size_compensation", "left_out", "hole_mm"
 
 #: What a nut's pocket has over the nut, across the flats: the nut drops in and doesn't turn.
 NUT_PLAY_MM = 0.2
+#: The least a nut may be across its corners (ISO 4032: 1.13 times its least width across the flats). In a pocket that wide
+#: such a nut turns; one with sharp corners turns from flats / cos 30 up.
+NUT_CORNERS_MM = {"M2": 4.32, "M2.5": 5.45, "M3": 6.01, "M4": 7.66, "M5": 8.79, "M6": 11.05, "M8": 14.38}
 #: How far from its size (mm) a hole still counts as that size.
 NEAR_MM = 0.05
 #: How much narrower than CNC Kitchen's an insert's hole may be: ruthex asks for that.
@@ -174,6 +177,8 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
             wide = 2 * p["r_low"] + change
             inserts = _insert(t, wide, p["high"] - p["low"], True)
             out += [f"its {wide:.2f} pocket {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
+            if t["d"] < wide <= t["clearance"][2] + NEAR_MM and not inserts:
+                continue                           # the screw's own way into its thread, no pocket
             took = []
             for head in ("socket", "button"):
                 if t[head] and wide >= t[head][0]:
@@ -190,12 +195,33 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
                 continue                           # a broken edge, no seat for a head
             bore = min((2 * min(q["r_low"], q["r_high"]) + change for q in on_the_way), default=head)
             if bore < head - NEAR_MM:
-                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: a countersunk head, up to {head:g} across, doesn't get in")
+                out.append(f"its {wide:.2f} countersink lies under a {bore:.2f} bore: only a head narrower than that gets in, and a countersunk one "
+                           f"is up to {head:g} across")
                 continue
             angle = 2 * math.degrees(math.atan2(outer - inner, p["high"] - p["low"]))
             sunk = (wide - head) / 2 + deep - (p["high"] - p["low"])
             out.append(f"its {wide:.2f} countersink takes a countersunk head, {_below(sunk)}" if abs(angle - 90) < 2 else
                        f"its countersink is {angle:.3g} degrees: a metric countersunk head is 90")
+    return out
+
+
+def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
+    """What the six-sided pockets at a hole's ends are to the screw's nut."""
+    out, (flats, thick) = [], TABLE[size]["nut"]
+    sharp = flats / math.cos(math.pi / 6)
+    for x in hole.get("hexagons") or []:
+        wide = x["flats"] + change
+        pocket = f"its six-sided pocket, {wide:.2f} across the flats,"
+        if wide < flats:
+            out.append(f"{pocket} is too narrow for the nut ({flats:g})")
+            continue
+        turns = (f"lets the nut ({flats:g}) turn" if wide >= sharp else f"takes the nut, which may turn in it ({NUT_CORNERS_MM[size]:g} across its corners at least)"
+                 if wide >= NUT_CORNERS_MM[size] else f"takes the nut with {wide - flats:.2f} of play")
+        if x["way"] is not None and x["way"] + change < sharp:
+            where = "is closed inside the part" if x["way"] == 0 else f"is reached only through {x['way'] + change:.2f}, and the nut is {sharp:.2f} across its corners"
+            out.append(f"{pocket} {turns}, but {where}: the nut has to go in during the print")
+        else:
+            out.append(f"{pocket} {turns}, {_below(abs(x['mouth'] - x['floor']) - thick)}")
     return out
 
 
@@ -209,7 +235,8 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
     t, change = TABLE[size], printed["hole_mm"] if printed is not None else 0.0
     least, most = t["thread"] - REACH_MM, max([t["clearance"][2], *(i[1] for i in t["insert"])]) + REACH_MM
     near, others = [], []
-    for line, same in alike([h for h in holes if h["what"] in ("hole", "slot")]):
+    # holes alike in all but their nut's pockets are judged by themselves
+    for line, same in alike([h for h in holes if h["what"] in ("hole", "slot")], apart=lambda h: " ".join(_nut(size, h, change))):
         h = same[0]
         round_ones = [p for p in h["steps"] if p["kind"] == "cylinder"]
         if h["what"] == "hole" and not round_ones:
@@ -225,7 +252,7 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
         if narrow:
             blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
-            says += _heads(t, across, h, narrow, change)
+            says += _heads(t, across, h, narrow, change) + _nut(size, h, change)
         near.append({"line": line, "count": len(same), "drawn_mm": round(drawn, 3), "across_mm": round(across, 3),
                      "verdict": verdict, "says": says})
     return {"schema": "maceff_agentcad.hardware.part/1", "size": size, "holes": near, "others": sorted(others),

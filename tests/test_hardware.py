@@ -202,7 +202,7 @@ def test_a_pocket_over_a_thread_hole_says_its_heads_too(b):
 
 
 @pytest.mark.parametrize("bore, words", [
-    (5.2, "its 5.20 countersink lies under a 5.20 bore: a countersunk head, up to 6.72 across, doesn't get in"),
+    (5.2, "its 5.20 countersink lies under a 5.20 bore: only a head narrower than that gets in, and a countersunk one is up to 6.72 across"),
     (6.8, "its 5.20 countersink takes a countersunk head, 2.24 below the face")])
 def test_a_countersink_under_a_bore_takes_what_the_bore_lets_through(b, bore, words):
     says = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 1.55) * b.Cone(1.7, 2.6, 0.9), b.Pos(0, 0, 3.5) * b.Cylinder(bore / 2, 3))["holes"][0]["says"]
@@ -216,6 +216,153 @@ def test_a_ring_inside_a_hole_is_no_pocket(b):
 def test_a_slot_passes_by_its_width(b):
     found = _judged(b, b.extrude(b.SlotOverall(12, 3.4), 10, both=True))
     assert [h["verdict"] for h in found["holes"]] == ["passes"]
+
+
+@pytest.mark.parametrize("flats, deep, words", [
+    (5.7, 2.4, "5.70 across the flats, takes the nut with 0.20 of play, flush"),
+    (5.7, 2.9, "5.70 across the flats, takes the nut with 0.20 of play, 0.50 below the face"),
+    (5.6, 2.0, "5.60 across the flats, takes the nut with 0.10 of play, standing 0.40 out"),
+    (5.4, 2.4, "5.40 across the flats, is too narrow for the nut (5.5)"),
+    (6.4, 2.4, "6.40 across the flats, lets the nut (5.5) turn, flush")])
+@pytest.mark.parametrize("side, turned", [(1, 0), (-1, 17)])
+def test_a_nuts_pocket_is_read_by_its_six_sides(b, side, turned, flats, deep, words):
+    pocket = b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False, rotation=turned), deep / 2, both=True)
+    found = _judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, side * (5 - deep / 2)) * pocket)["holes"][0]
+    assert found["says"] == ["passes, as in a normal hole (3.4)", f"its six-sided pocket, {words}"]
+
+
+def test_a_nuts_pocket_shrinks_in_the_print_and_lies_any_way(b):
+    def part(turn):
+        from maceff_agentcad.holes import read_holes
+        pocket = b.extrude(b.RegularPolygon(2.8, 6, major_radius=False), 2.4)
+        shape = b.Box(20, 20, 10) - b.Cylinder(1.8, 10) - b.Pos(0, 0, 2.6) * pocket
+        return hardware.in_part("M3", read_holes(b.Rot(*turn) * shape), SMALL)["holes"][0]["says"]
+    assert part((0, 0, 0))[1] == part((90, 0, 0))[1] == part((31, 20, 7))[1]
+    assert part((0, 0, 0))[1] == "its six-sided pocket, 5.45 across the flats, is too narrow for the nut (5.5)"
+
+
+def _hex(b, flats, low, high):
+    return b.Pos(0, 0, low) * b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False), high - low)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("bore, words", [
+    (None, "but is reached only through 3.40, and the nut is 6.35 across its corners: the nut has to go in during the print"),
+    (6.0, "but is reached only through 6.00, and the nut is 6.35 across its corners: the nut has to go in during the print"),
+    (7.0, "takes the nut with 0.20 of play, 3.60 below the face")])
+def test_a_nut_gets_in_only_by_a_way_that_is_wide_enough(b, side, bore, words):
+    """A block from 0 to 10, a pocket from 4 to 7, and above it the screw's hole alone, or a wider bore."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(20, 20, 10) - b.Pos(0, 0, 5) * b.Cylinder(1.7, 10) - _hex(b, 5.7, 4, 7)
+    if bore:
+        shape = shape - b.Pos(0, 0, 8.5) * b.Cylinder(bore / 2, 3)
+    found = hardware.in_part("M3", read_holes(shape if side > 0 else b.Rot(180, 0, 0) * shape))["holes"]
+    said = [s for h in found for s in h["says"] if "six-sided" in s]
+    assert said and all(s.endswith(words) for s in said)
+
+
+def test_a_wider_six_sided_step_lets_the_nut_through_and_a_blind_pocket_does_not(b):
+    def says(*tools):
+        return [s for h in _judged(b, b.Cylinder(1.7, 10), *tools)["holes"] for s in h["says"] if "six-sided" in s]
+    assert says(_hex(b, 5.7, 0, 2.4), _hex(b, 7.0, 2.4, 5)) == ["its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, 2.60 below the face"]
+    blind = _judged(b, b.Pos(0, 0, -2.5) * b.Cylinder(1.7, 5), _hex(b, 5.7, 0, 3))["holes"][0]["says"]
+    assert "closed inside the part" in blind[1]
+
+
+@pytest.mark.parametrize("flats, turned, gets_in", [(6.0, 0, True), (6.0, 60, True), (5.6, 0, True), (5.4, 0, False), (6.0, 30, False), (6.4, 30, True)])
+def test_a_six_sided_lead_in_lets_the_nut_through_corner_behind_corner(b, flats, turned, gets_in):
+    lead_in = b.Rot(0, 0, turned) * _hex(b, flats, 2, 5)
+    says = [s for h in _judged(b, b.Cylinder(1.7, 10), _hex(b, 5.7, -1, 2), lead_in)["holes"] for s in h["says"] if "5.70 across" in s]
+    assert says and all(("3.60 below the face" in s) is gets_in and ("during the print" in s) is not gets_in for s in says)
+
+
+@pytest.mark.parametrize("flats, words", [(6.0, "takes the nut with 0.50 of play"), (6.1, "takes the nut, which may turn in it (6.01"),
+                                          (6.36, "lets the nut (5.5) turn")])
+def test_a_nut_with_blunt_corners_turns_sooner(b, flats, words):
+    assert words in _judged(b, b.Cylinder(1.7, 10), _hex(b, flats, 2.6, 5))["holes"][0]["says"][1]
+
+
+def test_the_corners_of_a_nut_lie_between_its_flats_and_sharp_ones():
+    for size, t in hardware.TABLE.items():
+        assert 1.07 * t["nut"][0] < hardware.NUT_CORNERS_MM[size] < t["nut"][0] / 0.8660, size
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_broken_edge_at_a_nuts_pocket_belongs_to_its_depth(b, side):
+    from maceff_agentcad.holes import read_holes
+    shape = b.Box(20, 20, 10) - b.Cylinder(1.7, 10) - b.Pos(0, 0, 2.6) * b.extrude(b.RegularPolygon(2.85, 6, major_radius=False), 2.4)
+    mouth = [e for e in shape.edges().group_by(b.Axis.Z)[-1] if e.length < 4]
+    shape = b.chamfer(mouth, 0.4)
+    says = hardware.in_part("M3", read_holes(shape if side > 0 else b.Rot(180, 0, 0) * shape))["holes"][0]["says"]
+    assert len(mouth) == 6 and says[1] == "its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"
+
+
+def test_like_holes_with_other_pockets_are_told_apart(b):
+    """Three holes of one width and length, over a pocket that fits, one too narrow, and none: each hole its own answer."""
+    from maceff_agentcad.holes import read_holes
+
+    def pocket(flats):
+        return b.extrude(b.RegularPolygon(flats / 2, 6, major_radius=False), 1.2, both=True)
+    shape = b.Box(70, 20, 5) - [b.Pos(x, 0, 0) * b.Cylinder(1.7, 5) for x in (-30, -15, 0, 20)]
+    shape = shape - b.Pos(-30, 0, -1.3) * pocket(5.7) - b.Pos(-15, 0, -1.3) * pocket(5.7) - b.Pos(0, 0, -1.3) * pocket(5.2)
+    shape = shape - b.Pos(20, 0, -1.3) * b.Box(12, 12, 2.4)
+    found = hardware.in_part("M3", read_holes(shape))["holes"]
+    nut = "its six-sided pocket, {:.2f} across the flats, {}"
+    told = {(h["count"], *h["says"][1:]) for h in found}
+    assert told == {(2, nut.format(5.7, "takes the nut with 0.20 of play, flush")),
+                    (1, nut.format(5.2, "is too narrow for the nut (5.5)")), (1,)}
+    assert all(f"x {x}," in next(h["line"] for h in found if h["count"] == n and len(h["says"]) == k)
+               for x, n, k in ((-30, 2, 2), (-15, 2, 2), (0, 1, 2), (20, 1, 1)))
+
+
+@pytest.mark.parametrize("turned", [0, 30, 11])
+def test_equal_pockets_in_a_row_each_keep_their_six_sides(b, turned):
+    """The sides of pockets in a row lie in line: a neighbour's are none of this one's."""
+    from maceff_agentcad.holes import read_holes
+
+    shape = b.Box(70, 40, 5)
+    for x, y in ((-20, 0), (0, 0), (20, 0), (0, 12), (-10, -11.547)):
+        pocket = b.extrude(b.RegularPolygon(2.85, 6, major_radius=False, rotation=turned), 1.2, both=True)
+        shape = shape - b.Pos(x, y, 0) * b.Cylinder(1.7, 5) - b.Pos(x, y, -1.3) * pocket
+    found = hardware.in_part("M3", read_holes(shape))["holes"]
+    assert [(h["count"], h["says"][1:]) for h in found] == [
+        (5, ["its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"])]
+
+
+@pytest.mark.parametrize("pitch, middle", [(6.5, 5.7), (6.0, 5.7), (12, 5.7), (6.5, 5.2), (12, None)])
+def test_six_neighbours_round_a_pocket_make_no_pocket_of_their_own(b, pitch, middle):
+    """The far sides of six neighbours look at the middle from one distance, 60 degrees apart, but are too short."""
+    from maceff_agentcad.holes import read_holes
+
+    shape = b.Box(50, 50, 5) - b.Cylinder(1.7, 5)
+    for x, y in [(pitch * c, pitch * s) for c, s in ((1, 0), (-1, 0), (0.5, 0.8660254), (-0.5, 0.8660254), (0.5, -0.8660254), (-0.5, -0.8660254))]:
+        shape = shape - b.Pos(x, y, -1.3) * b.extrude(b.RegularPolygon(2.85, 6, major_radius=False, rotation=30), 1.2, both=True)
+    if middle:
+        shape = shape - b.Pos(0, 0, -1.3) * b.extrude(b.RegularPolygon(middle / 2, 6, major_radius=False, rotation=30), 1.2, both=True)
+    says = hardware.in_part("M3", read_holes(shape))["holes"][0]["says"]
+    fits = {5.7: ["takes the nut with 0.20 of play, flush"], 5.2: ["is too narrow for the nut (5.5)"], None: []}[middle]
+    assert says[1:] == [f"its six-sided pocket, {middle:.2f} across the flats, {w}" for w in fits]
+
+
+def test_a_pocket_with_rounded_corners_is_still_a_nuts(b):
+    from maceff_agentcad.holes import read_holes
+
+    pocket = b.extrude(b.RegularPolygon(2.85, 6, major_radius=False), 1.2, both=True)
+    pocket = b.fillet(pocket.edges().filter_by(b.Axis.Z), 1.5)
+    shape = b.Box(20, 20, 5) - b.Cylinder(1.7, 5) - b.Pos(0, 0, -1.3) * pocket
+    assert hardware.in_part("M3", read_holes(shape))["holes"][0]["says"][1].startswith("its six-sided pocket, 5.70 across the flats, takes")
+
+
+def test_other_pockets_are_no_nuts(b):
+    for tool in (b.Box(5.7, 5.7, 2.4), b.extrude(b.RegularPolygon(2.85, 8, major_radius=False), 1.2, both=True)):
+        assert len(_judged(b, b.Cylinder(1.7, 10), b.Pos(0, 0, 3.8) * tool)["holes"][0]["says"]) == 1
+    beside = b.Pos(8, 0, 3.8) * b.extrude(b.RegularPolygon(2.85, 6, major_radius=False), 1.2, both=True)
+    assert len(_judged(b, b.Cylinder(1.7, 10), beside)["holes"][0]["says"]) == 1
+
+
+def test_a_thread_holes_own_mouth_is_no_pocket(b):
+    found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 4) * b.Cylinder(1.7, 2))["holes"][0]
+    assert found["says"] == ["its thread can be cut here (2.5 wanted)"]
 
 
 def test_the_part_is_asked_from_the_command(capsys, tmp_path, b):
