@@ -30,6 +30,9 @@ from maceff_agentcad.textfile import read_toml
 
 #: A part's ``[status] state``; ``candidate``: known to exist, its files not yet in the library.
 PART_STATES = ("candidate", "draft", "print-tested", "validated", "superseded")
+#: What to do where no size was measured yet.
+MEASURE_FIRST = ("to get some, print and measure a small part made for it: examples/size_coupon in the maceff-agentcad "
+                 "repository, with a record to fill in")
 #: A fit's verdict, in the words ``maceff_agentcad fit`` writes.
 FIT_VERDICTS = ("pass", "fail", "unmeasured", "measured")
 #: A job's (or an item's) verdict. ``pending``: printed, not judged yet; ``cancelled``: never printed.
@@ -562,7 +565,7 @@ def printed_change(where: Union[str, Path], printer: str = "", material: str = "
     known = lambda gs: list(dict.fromkeys(  # noqa: E731
         f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}" for g in gs))
     if not every:
-        raise ValueError(f"no job under {where} has a size measured on its print ([[item.measured]])")
+        raise ValueError(f"no job under {where} has a size measured on its print ([[item.measured]]); {MEASURE_FIRST}")
     if not groups:
         asked = " ".join(f"--{k} {v!r}" for k, v in (("printer", printer), ("material", material)) if v)
         raise ValueError(f"no size measured on a print with {asked}; there are: {'; '.join(known(every))}")

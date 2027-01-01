@@ -15,7 +15,10 @@ print of 21 minutes and 8 g of PLA.
 2. Copy `record/job.toml` into a folder of its own in your parts library, and
    fill in the days, the printer, the material and the readings. Measure the
    holes from above, with the calipers' inner jaws: their lower edge is
-   chamfered, because the first layer bulges. Measure the posts halfway up.
+   chamfered, because the first layer bulges. The jaws have flats, which read a
+   small hole a few hundredths too small, about 0.03 mm at 4 mm. Gauge pins in
+   fine steps are better there. A drill set is too coarse: the largest that
+   goes in may be 0.1 mm smaller than the hole. Measure the posts halfway up.
    `records check` names what is still empty:
 
        maceff_agentcad records check my_library

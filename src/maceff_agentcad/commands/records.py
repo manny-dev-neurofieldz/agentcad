@@ -48,7 +48,7 @@ def cmd_records_measured(args):
         print(f"Warning: the records have {len(found.errors())} error(s), and a size that can't be read is left out: "
               "maceff_agentcad records check names them", file=sys.stderr)
     if not every:
-        return _fail(f"no job under {args.path} has a size measured on its print ([[item.measured]])", 2)
+        return _fail(f"no job under {args.path} has a size measured on its print ([[item.measured]]); {recmod.MEASURE_FIRST}", 2)
     if not groups:
         known = sorted({f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}" for g in every})
         asked = " ".join(f"--{k} {v!r}" for k, v in (("printer", args.printer), ("material", args.material)) if v)
