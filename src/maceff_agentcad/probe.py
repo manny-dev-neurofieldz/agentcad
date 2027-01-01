@@ -736,7 +736,7 @@ def _overlay_png(lo, lc, spec: str, out_dir: Path, window=None, name: Optional[s
 def write_json(data: Dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    return whole.write_text(path, json.dumps(data, indent=1, default=float))
+    return whole.put_text(path, json.dumps(data, indent=1, default=float))
 
 
 # --- a fillet on the live part ------------------------------------------------

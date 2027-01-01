@@ -62,9 +62,9 @@ def cmd_base_config(args):
         sidecar = out.with_name(stem + ".provenance.json")
         header = f"base configuration built by maceff_agentcad base-config from {bundle.path.name} {bundle.version}"
         out.parent.mkdir(parents=True, exist_ok=True)
-        whole.write_text(out, presets.format_ini(base, header))
+        whole.put_text(out, presets.format_ini(base, header))
         record = dict(presets.provenance(base, bundle, version, percent_from), mismatches=apart)
-        whole.write_text(sidecar, json.dumps(record, indent=2, sort_keys=True) + "\n")
+        whole.put_text(sidecar, json.dumps(record, indent=2, sort_keys=True) + "\n")
     except TargetError as e:
         return _refuse(e)
     except OSError as e:

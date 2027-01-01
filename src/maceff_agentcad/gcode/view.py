@@ -125,5 +125,5 @@ def write_page(model: GCodeModel, out: Path, title: str = "toolpaths", budget_mb
         for tag in ("<!doctype html>", "<html>", "<head>", '<meta charset="utf-8">',
                     "</head>", "<body>", "</body>", "</html>"):
             html = html.replace(tag, "", 1)
-        whole.write_text(out.parent / "files.json", "{}\n")
-    return whole.write_text(out, html)
+        whole.put_text(out.parent / "files.json", "{}\n")
+    return whole.put_text(out, html)

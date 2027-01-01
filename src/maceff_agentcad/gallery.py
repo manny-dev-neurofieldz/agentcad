@@ -271,7 +271,7 @@ def build(folders: List[Union[Path, Card]], out_dir: Path, *, title: str = "mace
         rendered.append(_CARD.format(image=image, link=link, engine=html.escape(card.engine),
                                      description=html.escape(card.description or ""), facts=_fmt_headline(card), note=note))
     page = out_dir / "index.html"
-    whole.write_text(page, _PAGE.format(title=html.escape(title), count=len(cards),
+    whole.put_text(page, _PAGE.format(title=html.escape(title), count=len(cards),
                                  built=datetime.now().strftime("%Y-%m-%d %H:%M"), cards="\n".join(rendered)))
     return page
 
