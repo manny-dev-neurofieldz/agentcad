@@ -27,13 +27,18 @@ class _Hole:
         drawn, says = hw._judged(size, hole, change)
         self.near, self.across, self.word = bool(says), drawn + change, says[0] if says else ""
         self.says = says[1] if says else ""
-        insert = [w for w in says if w.startswith("takes an insert") or " wider than an insert " in w and " pocket " not in w]
+        takes = [w for w in says if w.startswith("takes an insert")]
+        wider = [w for w in says if " wider than an insert " in w and " pocket " not in w]
+        # a hole a little wide for an insert is most often the plain hole of a larger screw, unless it ends in the part
+        insert = takes or (wider if False in hole["open"] else [])
         round_ones = [p for p in hole["steps"] if p["kind"] == "cylinder"]
         self.narrow = min(round_ones, key=lambda p: p["r_low"]) if round_ones else None
         self.role = "thread" if self.word == "thread" else "insert" if insert and self.word != "passes" else \
             "passes" if self.word in ("passes", "wide") else "stuck"
         if self.role == "insert":
             self.says = insert[0]
+        elif self.role == "passes" and wider and self.word == "wide":
+            self.says += f"; {wider[0]}"
         self.turn(hole["axis"])
 
     def turn(self, d) -> None:

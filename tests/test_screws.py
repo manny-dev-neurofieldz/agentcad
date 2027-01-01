@@ -76,6 +76,19 @@ def test_how_far_out_of_line_a_screw_still_goes(turn, below, allowed):
     assert f"they leave it {allowed:.2f}" in " ".join(found["says"])
 
 
+@pytest.mark.parametrize("turn", TURNS[:2])
+def test_the_plain_hole_of_a_larger_screw_is_no_insert_s_unless_it_is_blind(turn):
+    """3.4 over 4.5 for an M3, a mistake of sizes; found by Bez."""
+    through = asked(lid(bore(3.4, 0, 4)), base(bore(4.5, -10, 0, 0.9)), turn=turn)["places"][0]
+    assert through["verdict"] == "through" and through["out_of_line_mm"] == pytest.approx(0.9, abs=2e-3)      # 0.2 and 0.75 of play
+    assert any("passes with 1.50 of play, more than in a loose hole (3.6); 0.10 wider than an insert 5 wide wants (4.4)" in w for w in through["says"])
+    assert "16.40 to go through a nut on the face of part B" in through["says"][-1]
+    blind = asked(lid(bore(3.4, 0, 4)), base(bore(4.5, -8, 0)), turn=turn)["places"][0]["says"]
+    assert "where its insert begins in part B" in blind[-1]
+    fits = asked(lid(bore(3.4, 0, 4)), base(bore(4.4, -10, 0)), turn=turn)["places"][0]["says"]
+    assert "where its insert begins in part B" in fits[-1]
+
+
 def test_holes_that_print_small_leave_less():
     pair = lid(bore(3.4, 0, 4)), base(bore(3.4, -10, 0, 0.3))
     assert asked(*pair)["places"][0]["verdict"] == "through"
