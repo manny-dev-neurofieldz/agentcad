@@ -343,17 +343,24 @@ def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change:
 
 
 def _round_inserts(t: Mapping[str, Any], hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float) -> List[str]:
-    """Where the material round a hole that takes an insert is thinner than the insert asks for."""
+    """Where the material round a hole that takes an insert, or is a little wide for one, is thinner than the insert asks
+    for. What a hole was drawn wider than the insert's counts as material: a print gives it back."""
     out = []
     for h in [hole, *(b["hole"] for b in hole.get("behind") or [])]:
         for p in h["steps"]:
             wide = 2 * p["r_low"] + change
-            if p["kind"] != "cylinder" or not any(fit for *_, fit in _inserts(t, wide, p["high"] - p["low"], True)):
+            if p["kind"] != "cylinder":
                 continue
-            wall = max(w for _, bore, w, _ in t["insert"] if bore - INSERT_LESS_MM - 1e-6 <= wide <= bore + NEAR_MM + 1e-6)
+            takes = {outside for outside, *_ in _inserts(t, wide, math.inf, True)}
+            asks = [(bore, wall) for outside, bore, wall, lengths in t["insert"] if lengths[0] <= p["high"] - p["low"] + 1e-6
+                    and (outside in takes if takes else 0 < wide - bore <= INSERT_MORE_MM + 1e-6)]
+            if not asks:
+                continue
             least = h["shell"](p["low"], p["high"], p["r_low"])
-            if least < wall - 1e-3:
-                out.append(f"only {least:.2f} of material round its {wide:.2f} {'hole' if p is narrow else 'pocket'} at the thinnest: an insert wants {wall:g}")
+            bore, wall = max(asks, key=lambda x: x[1] + x[0] / 2)
+            if least + max(0.0, p["r_low"] - bore / 2) < wall - 1e-3:
+                out.append(f"only {least:.2f} of material round its {wide:.2f} {'hole' if p is narrow else 'pocket'} at the thinnest: an insert wants {wall:g}"
+                           + ("" if takes else f" round a hole of {bore:g}"))
     return out
 
 
