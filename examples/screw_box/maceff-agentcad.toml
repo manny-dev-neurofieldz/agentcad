@@ -1,0 +1,19 @@
+[project]
+name = "screw_box"
+engine = "build123d"
+description = "A box and its lid held by four M3 screws in heat-set inserts: a mate that says which screws hold it, and how many"
+parts = ["parts/*"]
+[engine.build123d]
+expected_solids = 2
+[output]
+base_dir = ".."
+sub_dir = "."
+image_size = 512
+default_views = ["iso", "front", "top", "right"]
+
+# The lid on the box: four M3 screws, 8 long, have to go in and hold. Each part declares its own side's datums in
+# its own maceff-agentcad.toml, and finalize poses the pair from them.
+[mates.lid_on_box]
+parts = ["lid", "box"]
+screw = "M3x8"
+screws = 4
