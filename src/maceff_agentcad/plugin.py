@@ -31,7 +31,7 @@ import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Union
 
-from maceff_agentcad import bundle as bundles
+from maceff_agentcad import bundle as bundles, whole
 from maceff_agentcad.bundle import Bundle, Hook
 
 NAME = bundles.NAME
@@ -327,7 +327,7 @@ def _clear(out: Path, target: str, written: tuple) -> None:
 def export(out: Union[str, Path], target: str = "claude-code", with_marketplace: bool = False,
            bundle: Optional[Bundle] = None) -> List[Path]:
     """Write the export for ``target`` into ``out``; the files written, in order. A refusal (PluginError) is said
-    before anything is removed or written; a failure while writing (a full disk) can leave a partial export, which
+    before anything is removed or written; a failure while writing (a full disk) can leave an export with files missing, none cut short, which
     the next export replaces. A folder ``out`` that already existed keeps its own mode."""
     if target not in TARGETS:
         raise PluginError(f"no plugin target {target!r} (there is: {', '.join(TARGETS)})")
@@ -340,7 +340,7 @@ def export(out: Union[str, Path], target: str = "claude-code", with_marketplace:
     for rel in sorted(files):
         path = out / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(files[rel])
+        whole.put_bytes(path, files[rel])
         path.chmod(0o755 if rel == RUNNER else 0o644)
         written.append(path)
     inside = {parent for p in written for parent in p.relative_to(out).parents if str(parent) != "."}
