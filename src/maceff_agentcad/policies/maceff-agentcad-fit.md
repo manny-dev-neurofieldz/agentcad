@@ -56,6 +56,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 
 **4.2 Screws, Nuts and Inserts**
 - How large are the hole for a screw, the pocket for its head or nut, and the hole for a heat-set insert, and what is drawn to get them?
+- Does a screw pass, bind or find room for its thread in the holes of a part that is drawn already, and does its head sit in the pocket?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?
@@ -165,6 +166,12 @@ Bought hardware is the other half of a mate that no program builds, and its size
 - A blind hole for an insert is drawn about 1 mm deeper than the insert is long, for the plastic it pushes ahead, and keeps the wall the row names.
 - Write the size into the program as a named parameter, with where it comes from: `bore = 3.54  # M3 normal clearance, 3.4 on the print`. Then check the pair: the screw's path, and a tool's way to its head.
 
+A part that is drawn already is asked with `--part PART`, a STEP file or a program (`--define`, or `-D`, sets its parameters). For each hole near the named size the command says whether the screw passes, binds, can have its thread cut there, or neither; which heads the round pockets and countersinks of that hole take and how deep they sit; and which inserts go in. With `--printed LIBRARY` the holes are judged as they come out of the printer, which is where a hole drawn with little play turns from passing to binding.
+
+- You name the screw. The command never guesses it from a hole, since a hole of 2, 5 or 10 mm may as well be for a pin, a shaft or a wire. The holes that are not near the size are counted with their widths: look there for one drawn far off.
+- It reports and doesn't judge, so the exit status is 0 whatever it finds: whether a hole was meant to pass the screw or to hold its thread is yours to say.
+- A hole's narrowest round step decides what the screw does. Nut pockets aren't read, nor is whether the screw is long enough or a tool gets to it. A mesh is refused.
+
 ## 5 The Views
 
 With `-o`/`--output-dir DIR`, fit writes `fit.json` and its views, part A grey and part B blue in each: `fit_assembled.png` and `fit_exploded.png`, seen from the side B leaves to, where the second draws B away along the axis to that side; `fit_cutaway.png`, both parts cut open along the plane through the mate's axis and key line; and `fit_section_1.png` and `fit_section_2.png`, the two planes that contain the axis. Overlapping material is filled in one flat red in the cutaway and both sections. The frame is A's side of the mate when the pose came from datums; otherwise it is B's bounding-box centre with z as the axis. The numbers on a section's axes count from the mate's axis point; without a mate they are A's own coordinates.
@@ -233,6 +240,20 @@ drawn for MK4, PLA: its holes come out 0.15 mm small on average
 ```
 
 Next: name the size in the program, and print one hole before a plate of them.
+
+The other way round, the example plate with 3.2 mm holes, asked for an M3 screw on that printer:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad hardware M3 --part examples/peg_plate/source/peg_plate.py -D part=plate -D hole_d=3.2 --printed fixtures/records_library
+M3 in the holes near its size, as printed:
+3 x hole d 3.2 along z, through, 6 long
+3.05 across once printed
+binds: 3.2 is the least it passes freely
+judged for MK4, PLA: its holes come out 0.15 mm small on average
+```
+
+Without `--printed` the same holes read "passes, as in a close hole (3.2)". Next: draw them 3.55, the normal hole's row above, and ask again.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 

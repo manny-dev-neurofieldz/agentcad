@@ -1,6 +1,8 @@
-"""``maceff_agentcad hardware``: the holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert."""
+"""``maceff_agentcad hardware``: the holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert; with
+``--part``, what that screw does in the holes of a part."""
 import json
 import sys
+from pathlib import Path
 
 
 def cmd_hardware(args):
@@ -14,11 +16,24 @@ def cmd_hardware(args):
             printed = records.printed_change(args.printed, args.printer or "", args.material or "")
             if "hole" in printed["missing"]:
                 raise ValueError(f"no hole was measured under {args.printed} on such a print; {records.MEASURE_FIRST}")
+        if args.part:
+            from maceff_agentcad import holes, probe
+            from maceff_agentcad.cli import _parse_defines
+            if Path(args.part).suffix.lower() not in (".step", ".stp", ".py"):
+                raise ValueError(f"--part {args.part}: holes are read from a STEP file or a build123d program; a mesh has none that can "
+                                 "be measured exactly")
+            shape = probe.load_shape(Path(args.part), defines=_parse_defines(args.define) if args.define else None)
+            read = holes.read_holes(shape)
+            if read is None:
+                raise ValueError(f"{args.part} has too many faces for its holes to be told one by one")
+            found = {**hardware.in_part(size, read, printed), "part": str(args.part)}
     except (ValueError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
-    found = hardware.sizes(size, printed)
-    print(json.dumps(found, indent=2) if args.json else "\n".join(hardware.told(found)))
+    if not args.part:
+        found = hardware.sizes(size, printed)
+    told = hardware.told_in_part if args.part else hardware.told
+    print(json.dumps(found, indent=2) if args.json else "\n".join(told(found)))
     return 0
 
 
@@ -27,12 +42,16 @@ def register(subparsers, groups):
 
     p = subparsers.add_parser("hardware", help="The holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert")
     p.add_argument("size", help=f"The thread: {', '.join(TABLE)}")
-    p.add_argument("--printed", metavar="LIBRARY", help="Also say what to draw, from the holes measured on earlier prints in this "
+    p.add_argument("--part", metavar="PART", help="Instead say what this screw does in each hole of a part (a STEP file or a build123d program): "
+                                                  "passes, binds, can cut its thread; and which heads and inserts its pockets take")
+    p.add_argument("-D", "--define", action="append", metavar="VAR=VAL", help="With --part: override a parameter of the program (repeatable)")
+    p.add_argument("--printed", metavar="LIBRARY", help="Also say what to draw, or with --part judge the holes as they come out, from the holes measured on earlier prints in this "
                                                         "library or project (maceff_agentcad records measured)")
     p.add_argument("--printer", metavar="NAME", help="With --printed: only prints from this printer")
     p.add_argument("--material", metavar="NAME", help="With --printed: only prints in this material")
-    p.add_argument("--json", action="store_true", help="Print the sizes as JSON (schema maceff_agentcad.hardware/1)")
+    p.add_argument("--json", action="store_true", help="Print it as JSON (schema maceff_agentcad.hardware/1, with --part maceff_agentcad.hardware.part/1)")
     from maceff_agentcad.cli import _requires        # here, not at import: the CLI imports this module
+    _requires(p, "--define", "--part")
     _requires(p, "--printer", "--printed")
     _requires(p, "--material", "--printed")
     p.set_defaults(func=cmd_hardware)
