@@ -66,6 +66,15 @@ def test_long_thin_facets_do_not_fill_the_columns():
     assert len(mesh.beside(0, np.array([0.0, 20.0, 50.0]))) < 0.05 * len(tri)
 
 
+def test_facets_wider_than_the_limit_get_wider_columns_and_are_sorted_too():
+    """Every facet as tall as the part is over the limit at first: all were tried for every line."""
+    i = np.arange(8000)
+    at = lambda i, z: np.stack([np.zeros(len(i)), i / 80.0, np.full(len(i), z)], axis=1)  # noqa: E731
+    mesh = meshprobe.Mesh("fence.stl", np.stack([at(i, 0.0), at(i + 1, 0.0), at(i + 1, 100.0)], axis=1))
+    tried = [mesh.beside(0, np.array([0.0, y, 25.0])) for y in (1.0, 1.0, 1.01, 50.0, 99.0)]
+    assert tried[1] is None and max(map(len, tried[2:])) < 0.25 * mesh.n_triangles and not len(mesh._columns[0].wide)
+
+
 def test_a_flat_mesh_has_columns_too():
     tri = soup()
     tri[:, :, 0] = 7.0                                                  # no size across: one column wide

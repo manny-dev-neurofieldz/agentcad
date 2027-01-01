@@ -40,6 +40,20 @@ def test_each_pose_has_its_height_its_bed_and_its_overhang():
     assert row["fits"] and over["fits"]
 
 
+def test_each_pose_says_when_it_tips(table):
+    up, down = _compare(table, ["z", "-z"])
+    x, z = (2000 * 5 + 1600 * 20) / 3600, (2000 * 10 + 1600 * 22) / 3600        # the middle of post and plate together
+    assert up["tips_at_deg"] == pytest.approx(math.degrees(math.atan2(10 - x, z)))      # past the post's side: negative
+    assert down["tips_at_deg"] == pytest.approx(math.degrees(math.atan2(5, 24 - z)))
+    post, = _compare(_boxes((0, 0, 0, 10, 10, 100)), ["z"])
+    assert post["tips_at_deg"] == pytest.approx(math.degrees(math.atan2(5, 50)))
+
+
+def test_the_command_says_what_a_negative_lean_is(run):
+    code, out, _ = run()
+    assert code == 0 and "tips at deg" in out and "negative: it is out of balance" in out
+
+
 def test_a_feature_gets_the_share_of_a_face_that_is_in_its_box(table):
     seal = {"name": "seal", "box": [20, 0, 19.9, 30, 10, 20.1], "limits": {}}
     lens = {"name": "lens", "box": [0, 0, 23.9, 40, 5, 24.1], "limits": {}}
