@@ -101,7 +101,7 @@ A mate stated in one program is a hypothesis. Take the relation, and the datum i
 
 A part that lives among other parts is read with them before it is changed: every bore and window either has the member that occupies it named, or is marked as having none, and a void with no named counterpart blocks a redesign until someone says what it is for (`maceff_agentcad probe mates`, `maceff-agentcad-probe-mates`). A window the redesign takes for a lightening hole may be where a neighbour's pin runs.
 
-As-printed is not nominal: a material and a process take their own share of a clearance. Where a fit depends on it, print the mating feature at several clearances side by side (`maceff-agentcad-render-export`, section 2.1) and keep the one that fits.
+As-printed is not nominal: a material and a process take their own share of a clearance. Where a fit depends on it, print the mating feature at several clearances side by side (`maceff-agentcad-render-export`, section 2.1) and keep the one that fits. A hole for a screw, a nut or an insert is looked up and not remembered: `maceff_agentcad hardware M3` (`maceff-agentcad-fit`, section 4.2).
 
 ## 7 Orientation and Process
 

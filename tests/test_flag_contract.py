@@ -889,6 +889,12 @@ COMMANDS = (
         Cell("--material", ("--material", "pla"), Same("every measured print of the library is in that material")),
         Cell("--material", ("--material", "PETG"), REFUSES),
     )),
+    Command(("hardware",), {"size": ("M3",)}, cells=(
+        Cell("--printed", ("--printed", "{D}/lib"), CHANGES),
+        Cell("--printer", ("--printed", "{D}/lib", "--printer", "Form 3"), REFUSES),
+        Cell("--material", ("--printed", "{D}/lib", "--material", "PETG"), REFUSES),
+        Cell("--json", ("--json",), CHANGES),
+    )),
     Command(("duties",), {"library": ("{D}/lib",), "job": ("{D}/lib/print_jobs/2026-03-01_mk4_petg_bracket_v2/job.toml",),
                           "manifest": ("{D}/lib/projects/latch/exports/latch.print.json",)}, cells=(
         Cell("--as-of", ("--as-of", "2026-03-11"), CHANGES),
