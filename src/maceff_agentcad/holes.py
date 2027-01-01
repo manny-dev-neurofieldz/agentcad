@@ -28,7 +28,7 @@ WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.6, 4.9, 5.9, 6.7, 7.9)
 #: At how many depths of a hole the material round it is measured.
 _SHELL_AT = 15
 #: A face this square to a hole lies across it, as the slope round its mouth does (the cosine of 46 degrees, so that a chamfer
-#: of 45 is one for certain); one squarer than the second number is level, a step and not a slope.
+#: of 45 is one for certain); a flat one squarer than the second number is level, a step and not a slope.
 _SLOPES, _LEVEL = math.cos(math.radians(46)), 0.9998
 #: In how many directions round a hole a wall is looked for.
 _ROUND_ABOUT = 96
@@ -162,18 +162,21 @@ class _Material:
         self._line.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*way)), 0.0, 1e6)
         return min((self._line.WParameter(i) for i in range(1, self._line.NbPnt() + 1)), default=None)
 
-    def meets(self, p, way, d) -> Tuple[float, float]:
-        """How far it is in a direction to the first of the solid, infinite where nothing is, and how square the surface there
-        stands to the direction ``d``: 1 for a floor, 0 for a wall along it."""
+    def meets(self, p, way, d) -> Tuple[float, float, bool]:
+        """How far it is in a direction to the first of the solid, infinite where nothing is, how square the surface there
+        stands to the direction ``d``, 1 for a floor and 0 for a wall along it, and whether it is flat."""
         from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.GeomAbs import GeomAbs_SurfaceType
         from OCP.gp import gp_Pnt, gp_Vec
         if (far := self.reach(p, way)) is None:
-            return math.inf, 0.0
+            return math.inf, 0.0, False
         i = min(range(1, self._line.NbPnt() + 1), key=self._line.WParameter)
         at, along_u, along_v = gp_Pnt(), gp_Vec(), gp_Vec()
-        BRepAdaptor_Surface(self._line.Face(i)).D1(self._line.UParameter(i), self._line.VParameter(i), at, along_u, along_v)
+        face = BRepAdaptor_Surface(self._line.Face(i))
+        face.D1(self._line.UParameter(i), self._line.VParameter(i), at, along_u, along_v)
         n = along_u.Crossed(along_v)
-        return far, abs(_dot((n.X(), n.Y(), n.Z()), d)) / n.Magnitude() if n.Magnitude() > 1e-12 else 0.0
+        square = abs(_dot((n.X(), n.Y(), n.Z()), d)) / n.Magnitude() if n.Magnitude() > 1e-12 else 0.0
+        return far, square, face.GetType() == GeomAbs_SurfaceType.GeomAbs_Plane
 
 
 def _inside(solid, p) -> bool:
@@ -404,8 +407,10 @@ def _in_the_mouth(solid: _Material, p, d, t: float, low: float, high: float) -> 
     """Whether a place beside a hole is out of the material because the face the hole opens in slopes: nothing lies between
     it and the hole's end, and a slope is met the other way. A step beside the hole, or a side left open, is no slope."""
     for way, end in ((1.0, high - t), (-1.0, t - low)):
-        if solid.meets(p, [way * c for c in d], d)[0] > end - SAME_MM and _SLOPES < solid.meets(p, [-way * c for c in d], d)[1] < _LEVEL:
-            return True
+        if solid.meets(p, [way * c for c in d], d)[0] > end - SAME_MM:
+            _, square, flat = solid.meets(p, [-way * c for c in d], d)
+            if square > _SLOPES and not (flat and square > _LEVEL):
+                return True
     return False
 
 
