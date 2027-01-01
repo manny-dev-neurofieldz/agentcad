@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from xml.etree import ElementTree as ET
 
+from maceff_agentcad import whole
 from maceff_agentcad.targets import Job, OutputTarget, TargetError
 from maceff_agentcad.targets.layout import COPY_GAP_MM
 
@@ -147,9 +148,12 @@ class GenericTarget(OutputTarget):
         if twice:
             raise TargetError(f"two parts are named {', '.join(twice)}: a plate names its objects apart")
         out_dir = Path(out_dir)
-        plate = write_plate(job, out_dir / f"{job.name}.3mf")
+        plate = out_dir / f"{job.name}.3mf"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with whole.writing(plate) as part:
+            write_plate(job, part)
         sidecar = out_dir / f"{job.name}.placement.json"
-        sidecar.write_text(json.dumps(placement(job, self.name), indent=1) + "\n", encoding="utf-8")
+        whole.put_text(sidecar, json.dumps(placement(job, self.name), indent=1) + "\n")
         return [plate, sidecar]
 
     def read_settings(self, path: Path) -> Dict[str, str]:
