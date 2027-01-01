@@ -655,7 +655,8 @@ def test_a_pocket_drawn_wide_for_an_insert_is_told_its_thin_wall_if_it_is_deep_e
     ("slanted, blind", None), ("slanted and near an edge", 1.0), ("slanted at the far end", None), ("blind over a slanted back", None),
     ("rod of 10", None), ("ball", None), ("rod of 4", 0.98), ("rod of 10, blind", None),
     ("chamfered boss", None), ("rounded boss", None), ("thin chamfered boss", 1.0), ("cone of 10", 1.1), ("cone of 30", 0.7),
-    ("in a recess", None), ("beside a step", 0.0), ("groove", 0.0), ("round groove", 0.0), ("groove under a slant", 0.0)])
+    ("in a recess", None), ("beside a step", 0.0), ("groove", 0.0), ("round groove", 0.0), ("groove under a slant", 0.0),
+    ("into a tube", None), ("into a tube near its end", 1.0), ("into a ball", None), ("into a round trough", None)])
 def test_the_slope_round_a_mouth_is_no_thin_wall(b, turn, what, least):
     """Shapes by Bez and by the author: what slopes at the mouth is left out, what is thin or open beside the hole is not."""
     from maceff_agentcad.holes import read_holes
@@ -687,6 +688,10 @@ def test_the_slope_round_a_mouth_is_no_thin_wall(b, turn, what, least):
             "cone of 10": lambda: b.Cone(3.05 + 12 * 0.17633, 3.05, 12) - b.Pos(0, 0, 3) * b.Cylinder(2, 14),
             "cone of 30": lambda: b.Cone(2.5 + 12 * 0.57735, 2.5, 12) - b.Pos(0, 0, 3) * b.Cylinder(2, 14),
             "in a recess": lambda: block - b.Pos(0, 0, 8) * b.Cylinder(2.8, 8) - blind,
+            "into a tube": lambda: b.Cylinder(12, 40) - b.Cylinder(6, 40) - b.Pos(10, 0, 0) * b.Rot(0, 90, 0) * b.Cylinder(2, 12),
+            "into a tube near its end": lambda: b.Cylinder(12, 40) - b.Cylinder(6, 40) - b.Pos(10, 0, 17) * b.Rot(0, 90, 0) * b.Cylinder(2, 12),
+            "into a ball": lambda: block - b.Pos(0, 0, -2) * b.Sphere(5) - b.Pos(0, 0, 8) * b.Cylinder(2, 14),
+            "into a round trough": lambda: block - b.Pos(0, 0, 12) * b.Rot(90, 0, 0) * b.Cylinder(6, 50) - b.Pos(0, 0, 4) * b.Cylinder(2, 16),
             "beside a step": lambda: block - b.Pos(11, 0, 8) * b.Box(20, 50, 8) - b.Pos(2, 0, 2) * b.Cylinder(2, 20),
             "groove": lambda: block - blind - b.Pos(11, 0, 2) * b.Box(20, 50, 3),
             "round groove": lambda: block - blind - b.Pos(2.5, 0, 2) * b.Rot(90, 0, 0) * b.Cylinder(1.5, 50),
