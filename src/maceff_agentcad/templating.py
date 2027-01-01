@@ -277,12 +277,15 @@ class VariantBuilder:
                 print_html += "<h3>Parts</h3>" + ptable.build()
             fits = self._print_manifest.get("fit") or []
             if fits:
-                ft = Table(["Mate", "Pair", "Verdict", "Interference mm^3", "Clearance mm", "Windows", "Recorded"],
+                from maceff_agentcad.screws import judged
+                screwed = any(f.get("screws") for f in fits)
+                ft = Table(["Mate", "Pair", "Verdict", "Interference mm^3", "Clearance mm", "Windows", *(["Screws"] if screwed else []), "Recorded"],
                            css_class="print-table")
                 for f in fits:
                     wins = ", ".join(f"{k} {_short(v.get('min_mm', 'n/a'))}" for k, v in (f.get("windows") or {}).items() if isinstance(v, dict))
                     ft.row(f.get("mate") or "", f"{f.get('a', '?')} / {f.get('b', '?')}", f.get("verdict") or "n/a",
                            _short(f.get("interference_mm3", "n/a")), _short(f.get("clearance_mm", "n/a")), wins,
+                           *([", ".join(judged(v) for v in (f.get("screws") or {}).values())] if screwed else []),
                            f.get("recorded") or "")
                 print_html += "<h3>Fit</h3>" + ft.build()
 

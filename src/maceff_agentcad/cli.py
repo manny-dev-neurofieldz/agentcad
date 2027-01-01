@@ -939,6 +939,9 @@ def _finalize_fits(cfg, session):
         for v in (rec.get("verdicts") or {}).values():
             if "min_mm" in v:
                 line += f", window {v['min_mm']:.3g} mm against {v['nominal_mm']:.3g} +/- {v['tol_mm']:.3g}"
+        for v in (rec.get("screws") or {}).values():
+            from maceff_agentcad.screws import judged
+            line += f", {judged(v)}"
         print(line + f"; {rec.get('contact_regions', 0)} contact region(s)")
         for note in rec.get("pose", {}).get("notes") or []:
             print(f"      pose: {note}")
@@ -1950,6 +1953,11 @@ def cmd_fit(args):
             hardware.find(args.screw), hardware.length(args.screw)
         except ValueError as e:
             raise BadValue(f"--screw: {e}") from None
+    if args.screws is not None and args.screws < 1:
+        raise BadValue(f"--screws {args.screws}: a pair is held by 1 screw or more")
+    if args.screws is not None and args.screw is None:
+        print("maceff_agentcad: --screws ignored: it says how many, and --screw which", file=sys.stderr)
+    held, held_in = {}, {}                      # the screws the mates declare: name -> (which, how many), and where
     if args.mates_from:
         mates_from = _here_or_project(args.mates_from)
         if not mates_from.exists():
@@ -1966,13 +1974,22 @@ def cmd_fit(args):
     if args.mates_from:
         sides = {str(a_defs.get("part", "")), str(b_defs.get("part", ""))} - {""}
         for name, m in fitmod.load_mates(mates_from).items():
-            if not (isinstance(m, dict) and "window" in m and len(m["window"]) == 6):
+            windowed = isinstance(m, dict) and "window" in m and len(m["window"]) == 6
+            if not windowed and not (isinstance(m, dict) and {"screw", "screws"} & set(m)):
                 continue
             # a mate that names its parts (or its counterpart) is checked only on that pair;
             # a window for another pair would just read empty and say nothing
             pair = {str(x) for x in (m.get("parts") or [])}
             cp = str(m.get("counterpart", "") or "")
             if sides and ((pair and pair != sides) or (not pair and cp and cp not in sides)):
+                continue
+            try:
+                declared = mates.screw_of(name, m)
+            except mates.MateError as e:
+                raise BadValue(f"--mates-from {args.mates_from}: {e}") from None
+            if declared:
+                held[name], held_in[name] = declared, str(mates_from)
+            if not windowed:
                 continue
             try:
                 window = [float(v) for v in m["window"]]
@@ -2016,6 +2033,14 @@ def cmd_fit(args):
             stated = [m for m in (p["a"], side, p["b"]) if m is not None and m.nominal_mm is not None]
             if side is not None and stated:
                 nominals.setdefault(name, (stated[0].nominal_mm, stated[0].tol_mm))
+            try:
+                screwed = mates.agreed_screw(name, [(held_in.get(name), held.get(name)), (p["a_path"], p["a"].screw), (p["b_path"], p["b"].screw),
+                                                    *([(above[1], above[0].screw)] if above else [])])
+            except mates.MateError as e:
+                print(f"Error: {e}", file=sys.stderr)
+                sys.exit(2)
+            if screwed:
+                held[name] = screwed
         for note in first["notes"]:
             print(f"  pose: {note}")
     elif args.map:
@@ -2033,6 +2058,10 @@ def cmd_fit(args):
         except mates.MateError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(2)
+    if args.screw is not None and held:
+        print(f"maceff_agentcad: --screw {args.screw} asked instead of what the mates declare: "
+              + ", ".join(f"{name} {many} x {which}" for name, (which, many) in held.items()), file=sys.stderr)
+        held = {}
     try:
         res = fitmod.fit(Path(args.a), Path(args.b), transform=transform,
                          a_defines=a_defs or None, b_defines=b_defs or None,
@@ -2041,6 +2070,7 @@ def cmd_fit(args):
                          out_dir=Path(args.output_dir) if args.output_dir else None,
                          sweep_steps=10 if args.sweep_steps is None else args.sweep_steps, sample_step=args.step,
                          contact_mm=None if args.contact_mm < 0 else args.contact_mm, frame=frame, screw=args.screw,
+                         screw_count=args.screws if args.screw is not None else None, mate_screws=held or None,
                          hole_mm=change["hole_mm"] if change and "hole" not in change["missing"] else 0.0)
     except (ValueError, FileNotFoundError) as e:     # e.g. an OpenSCAD part: fit reads exact shapes only
         print(f"Error: {e}", file=sys.stderr)
@@ -2090,10 +2120,14 @@ def cmd_fit(args):
         res["as_printed"] = fitmod.as_printed(res, change)
         for line in fitmod.printed_words(res["as_printed"]):
             print(f"  {line}")
-    if "screws" in res:
-        from maceff_agentcad.screws import told
-        for line in told(res["screws"]):
-            print(f"  {line}")
+    screwed = fitmod.screw_verdicts(res)
+    if "screws" in res or screwed:
+        from maceff_agentcad.screws import judged, told
+        for name, found in {**({"--screw": res["screws"]} if "screws" in res else {}), **screwed}.items():
+            for line in told(found) if "places" in found else []:
+                print(f"  {line}")
+            if "verdict" in found:
+                print(f"  {'' if name == '--screw' else f'mate {name}: '}{judged(found)}")
         if change:
             print("  the holes for it are judged as drawn: none was measured on those prints" if "hole" in change["missing"] else
                   "  the holes for it are judged as they come out of the printer")
@@ -2127,12 +2161,18 @@ def cmd_fit(args):
             else:
                 print(f"Warning: no print manifest under {project}/exports to record into (finalize it first)",
                       file=sys.stderr)
+    short = [name for name, v in screwed.items() if v["verdict"] == "fail"]
+    if short:
+        print("fit: NOT HELD AS DECLARED: " + "; ".join(f"{'' if name == '--screw' else f'mate {name}: '}{judged(screwed[name])}" for name in short),
+              file=sys.stderr)
     if failed_windows:
         print(f"fit: BELOW NOMINAL CLEARANCE in {', '.join(failed_windows)}", file=sys.stderr)
         sys.exit(1)
     if res["interference_mm3"] and res["interference_mm3"] > (args.allow or 0.0):
         print("fit: INTERFERENCE (the bodies overlap" + (", by estimate" if res.get("interference_estimated") else "") + ")",
               file=sys.stderr)
+        sys.exit(1)
+    if short:
         sys.exit(1)
 
 
@@ -2457,6 +2497,8 @@ def _register_compare_fit(sub, groups):
     p_fit.add_argument("--screw", metavar="SIZE", default=None,
                        help="Also follow a metric screw through both parts: M3 says where their holes line up, whether it goes "
                             "through and how long it must be; M3x12 what one of that length does")
+    p_fit.add_argument("--screws", type=int, default=None, metavar="N",
+                       help="With --screw: how many of them hold the pair; the fit fails where fewer places take the screw and hold it")
     p_fit.add_argument("--step", type=float, default=None,
                        help="Surface sampling spacing in mm for window clearances and contacts "
                             "(default: part A's diagonal / 100)")
