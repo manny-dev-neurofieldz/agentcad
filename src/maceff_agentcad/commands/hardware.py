@@ -1,5 +1,5 @@
 """``maceff_agentcad hardware``: the holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert; with
-``--part``, what that screw does in the holes of a part."""
+``--part``, what that screw does in the holes of a part, or without a size which screws they would suit."""
 import json
 import sys
 from pathlib import Path
@@ -9,7 +9,14 @@ def cmd_hardware(args):
     from maceff_agentcad import hardware
 
     try:
-        size, long = hardware.find(args.size), hardware.length(args.size)
+        if args.size is None:
+            if not args.part:
+                raise ValueError(f"name a size ({', '.join(hardware.TABLE)}), or give a part with --part to see which of them its holes would suit")
+            if args.over is not None:
+                raise ValueError("--over says what lies under the head of a screw of some length: name that screw, as M3x12")
+            size = long = None
+        else:
+            size, long = hardware.find(args.size), hardware.length(args.size)
         printed = None
         if args.printed:
             from maceff_agentcad import records
@@ -26,7 +33,8 @@ def cmd_hardware(args):
             read = holes.read_holes(shape)
             if read is None:
                 raise ValueError(f"{args.part} has too many faces for its holes to be told one by one")
-            found = {**hardware.in_part(args.size, read, printed, over=args.over or 0.0), "part": str(args.part)}
+            found = {**(hardware.in_part(args.size, read, printed, over=args.over or 0.0) if size else hardware.every_size(read, printed)),
+                     "part": str(args.part)}
     except (ValueError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
@@ -43,7 +51,8 @@ def register(subparsers, groups):
     from maceff_agentcad.hardware import TABLE
 
     p = subparsers.add_parser("hardware", help="The holes and pockets for a metric screw, its head, nut and washer, and a heat-set insert")
-    p.add_argument("size", help=f"The thread: {', '.join(TABLE)}; with --part also a screw of a length, as M3x12")
+    p.add_argument("size", nargs="?", help=f"The thread: {', '.join(TABLE)}; with --part also a screw of a length, as M3x12, or left out to see "
+                                         "which of these sizes each hole would suit")
     p.add_argument("--part", metavar="PART", help="Instead say what this screw does in each hole of a part (a STEP file or a build123d program): "
                                                   "passes, binds, can cut its thread; which heads, nuts and inserts its pockets take; and how far a screw "
                                                   "of that length gets")
@@ -53,7 +62,7 @@ def register(subparsers, groups):
                                                         "library or project (maceff_agentcad records measured)")
     p.add_argument("--printer", metavar="NAME", help="With --printed: only prints from this printer")
     p.add_argument("--material", metavar="NAME", help="With --printed: only prints in this material")
-    p.add_argument("--json", action="store_true", help="Print it as JSON (schema maceff_agentcad.hardware/1, with --part maceff_agentcad.hardware.part/1)")
+    p.add_argument("--json", action="store_true", help="Print it as JSON (schema maceff_agentcad.hardware/1, with --part maceff_agentcad.hardware.part/1, without a size maceff_agentcad.hardware.every/1)")
     from maceff_agentcad.cli import _requires        # here, not at import: the CLI imports this module
     _requires(p, "--define", "--part")
     _requires(p, "--over", "--part")

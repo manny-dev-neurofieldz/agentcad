@@ -780,3 +780,84 @@ def test_bridged_pockets_and_slots_in_rows_are_each_their_own_holes(b):
             bridged = bridged - b.Pos(x, y, 0) * (_bore(b, 3.4, 2.6, 6.7) + _bore(b, 6.2, 7, 10) + _hex(b, 5.7, 0, 2.4))
     found = hardware.in_part("M3", read_holes(bridged))
     assert [(h["count"], len(h["says"])) for h in found["holes"]] == [(10, 4)] and found["others"] == []
+
+
+def _suits(b, *tools, printed=None):
+    """Of a block from 0 to 10 with these cut out: each kind of hole with its count, width and the sizes it would suit."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(60, 60, 10)
+    for tool in tools:
+        shape = shape - tool
+    found = hardware.every_size(read_holes(shape), printed)
+    return [(h["count"], h["drawn_mm"], {f["size"]: f["says"] for f in h["fits"]}) for h in found["holes"]], found["others"]
+
+
+@pytest.mark.parametrize("wide, sizes", [
+    (1.0, {}), (1.6, {"M2": "its thread"}), (2.5, {"M2": "passes, as in a normal", "M3": "its thread"}), (3.0, {}), (3.4, {"M3": "passes, as in a normal", "M4": "its thread"}),
+    (4.0, {"M3": "takes an insert 4.6"}), (4.5, {"M4": "passes, as in a normal"}), (4.2, {"M3": "0.20 wider than an insert 4.6", "M5": "its thread"}), (5.5, {"M5": "passes, as in a normal"}),
+    (7.0, {"M6": "passes, as in a loose", "M8": "its thread"}), (12.0, {})])
+def test_without_a_size_a_hole_is_told_with_every_screw_it_would_suit(b, wide, sizes):
+    found, others = _suits(b, _bore(b, wide, 0, 10))
+    told = found[0][2] if found else {}
+    told.pop("M2.5", None)
+    assert set(told) == set(sizes) and all(told[z][0].startswith(words) for z, words in sizes.items()), told
+    assert others == ([wide] if not found else [])
+
+
+def test_without_a_size_says_the_same_as_each_size_by_itself(b):
+    """Whatever is told of a screw is what ``in_part`` tells of it, a hole that suits it only by its insert without the bare screw."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(90, 60, 10)
+    for i, wide in enumerate((1.6, 2.2, 2.5, 2.9, 3.2, 3.4, 4.0, 4.2, 4.5, 5.5, 5.7, 6.6, 8.1, 9.0)):
+        at = b.Pos(-38 + 12 * (i % 7), -12 + 24 * (i // 7), 0)
+        shape = shape - at * _bore(b, wide, 0, 10) - at * _bore(b, wide + 2.8, 7, 10)
+    holes = read_holes(shape)
+    seen = 0
+    for h in hardware.every_size(holes, SMALL)["holes"]:
+        for f in h["fits"]:
+            alone = next(x for x in hardware.in_part(f["size"], holes, SMALL)["holes"] if x["drawn_mm"] == h["drawn_mm"])
+            assert f["verdict"] == alone["verdict"] and f["says"] == alone["says"][0 if f["verdict"] in ("passes", "thread") else 1:]
+            seen += 1
+    assert seen > 14
+
+
+def test_holes_that_differ_for_one_size_are_kept_apart_and_a_bridged_pocket_is_told_with_its_hole(b):
+    found, others = _suits(b, b.Pos(-20, 0, 0) * _bore(b, 3.4, 0, 10), b.Pos(20, 0, 0) * _bore(b, 3.4, 0, 10), b.Pos(0, 20, 0) * _bore(b, 3.4, 0, 10),
+                           b.Pos(0, 20, 0) * _hex(b, 5.7, 7, 10), b.Pos(0, -20, 0) * _bore(b, 3.4, 0, 6.7), b.Pos(0, -20, 0) * _bore(b, 6.2, 7, 10), b.Pos(-20, -20, 0) * _bore(b, 20, 0, 10))
+    assert sorted((count, wide, set(fits)) for count, wide, fits in found) == [(1, 3.4, {"M3", "M4"}), (1, 3.4, {"M3", "M4"}), (2, 3.4, {"M3", "M4"})]
+    assert others == [20] and sum("material, " in w for *_, fits in found for w in fits["M3"]) == 1
+
+
+@pytest.mark.parametrize("size, wide", [("M3", 4.7), ("M3", 2.2), ("M8", 10.3), ("M2", 3.5)])
+def test_the_ends_of_a_size_s_range_count_as_near_it(b, size, wide):
+    """A width read from a part is a hair off the one drawn; found by Bez at 4.7."""
+    for off in (-1e-9, 0, 1e-9):
+        at = wide / 2 + off
+        says = hardware.in_part(size, [_plain_hole(b, at)])["holes"]
+        assert len(says) == 1, (wide, off)
+
+
+def test_a_hole_as_wide_as_can_be_for_an_insert_is_told_with_it_unless_a_screw_passes(b):
+    assert _suits(b, _bore(b, 6.0, 0, 10))[0][0][2] == {"M4": ["0.30 wider than an insert 6.3 wide wants (5.7)"]}
+    assert set(_suits(b, _bore(b, 4.7, 0, 10))[0][0][2]) == {"M4"}
+    assert hardware.in_part("M3", [_plain_hole(b, 2.35)])["holes"][0]["says"][1:] == ["0.30 wider than an insert 5 wide wants (4.4)"]
+
+
+def _plain_hole(b, radius):
+    from maceff_agentcad.holes import read_holes
+    return read_holes(b.Box(40, 40, 10) - b.Cylinder(radius, 20))[0]
+
+
+def test_the_command_without_a_size(b, capsys, tmp_path):
+    b.export_step(b.Box(40, 40, 10) - b.Cylinder(1.7, 20) - b.Pos(12, 0, 0) * b.Cylinder(6, 20), str(tmp_path / "p.step"))
+    code, out, err = _run(capsys, "--part", tmp_path / "p.step")
+    assert code == 0 and "which screws of M2 to M8" in out and "    M3: passes, as in a normal hole (3.4)\n    M4: its thread" in out
+    assert "for none of M2 to M8: 1 other hole(s), 12 across" in out
+    code, out, err = _run(capsys, "--part", tmp_path / "p.step", "--json", "--printed", LIBRARY)
+    found = json.loads(out)
+    assert code == 0 and found["schema"] == "maceff_agentcad.hardware.every/1" and "M3" in [f["size"] for f in found["holes"][0]["fits"]] and found["printed"]
+    b.export_step(b.Box(40, 40, 10), str(tmp_path / "q.step"))
+    assert "no hole of this part suits a screw of M2 to M8" in _run(capsys, "--part", tmp_path / "q.step")[1]
+    for argv, words in (((), "--part"), (("--part", tmp_path / "p.step", "--over", 2), "--over"), (("--printed", LIBRARY), "name a size")):
+        code, out, err = _run(capsys, *argv)
+        assert code == 2 and err.startswith("Error: ") and words in err
