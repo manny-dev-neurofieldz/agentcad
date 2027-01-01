@@ -97,13 +97,21 @@ def test_an_end_open_in_part(b):
 
 
 @pytest.mark.parametrize("turn", [(0, 0, 0), (31, 20, 7)])
-@pytest.mark.parametrize("lobes", [4, 6])
-def test_the_lobes_of_a_star_are_no_slots(b, turn, lobes):
-    """A star-shaped opening for a screwdriver's bit or a splined pin: round lobes face each other across its middle."""
-    star = b.Cylinder(1.5, 10)
-    for i in range(lobes):                       # each lobe half round at its end, and wider from there on
-        arm = b.Polygon((2.9, 0.6), (2.9, -0.6), (1.2, -1.0), (1.2, 1.0), align=None) + b.Pos(2.9, 0) * b.Circle(0.6)
-        star += b.Rot(0, 0, 360 / lobes * i) * b.Pos(0, 0, -5) * b.extrude(arm, 10)
+@pytest.mark.parametrize("size", [7.112, 7.05])
+def test_the_lobes_of_a_star_are_no_slots(b, turn, size, lobe=0.6, valley=1.108):
+    """The six-lobed opening for a driver's bit: lobes and the valleys between them, arcs that run into each other. At the
+    first size the lobes are half round, as a slot's ends are."""
+    import math
+    ring, tip = size / 2 - lobe, lobe + valley
+    half = 2 * ring * math.cos(math.pi / 6)
+    out = (half + math.sqrt(half * half - 4 * (ring * ring - tip * tip))) / 2
+    at = lambda r, turn: b.Vector(r * math.cos(math.radians(turn)), r * math.sin(math.radians(turn)))
+    lobes, valleys, edges = [at(ring, 60 * k) for k in range(6)], [at(out, 60 * k + 30) for k in range(6)], []
+    for k in range(6):
+        one, last, this, after = lobes[k], valleys[k - 1], valleys[k], lobes[(k + 1) % 6]
+        t = [one + (last - one).normalized() * lobe, one + (this - one).normalized() * lobe, after + (this - after).normalized() * lobe]
+        edges += [b.Edge.make_three_point_arc(t[0], at(size / 2, 60 * k), t[1]), b.Edge.make_three_point_arc(t[1], this - this.normalized() * valley, t[2])]
+    star = b.Pos(0, 0, -5) * b.extrude(b.Face(b.Wire(edges)), 10)
     assert not [line for line in said(b.Rot(*turn) * drilled(b, star)) if "slot" in line]
 
 
