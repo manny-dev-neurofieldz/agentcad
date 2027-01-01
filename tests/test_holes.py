@@ -185,6 +185,33 @@ def test_a_screw_through_two_parts_is_stuck_where_one_hole_is_filled(b):
     assert screws.screws(filled(b, "bar"), other, "M3")["places"][0]["verdict"] == "stuck"
 
 
+def domed(b):
+    """A cup whose floor bulges into its bore."""
+    return b.Cylinder(25, 35) - b.Pos(0, 0, -12.5) * b.Cylinder(20, 10) - b.Pos(0, 0, -2.5) * b.Cylinder(15, 10) + b.Pos(0, 0, 17.5) * b.Sphere(20)
+
+
+def ringed(b):
+    """A round body of several steps, with a ball standing out of its end."""
+    return b.Cylinder(6, 10) + b.Pos(0, 0, 7) * b.Cylinder(4, 4) + b.Pos(0, 0, 8) * b.Sphere(3) - b.Pos(0, 0, 9) * (b.Cylinder(3.9, 2) - b.Cylinder(2.9, 2))
+
+
+@pytest.mark.parametrize("turn", [(90, 0, 0), (180, 0, 0), (0, 90, 0), (20, 35, 50)])
+@pytest.mark.parametrize("make", [domed, ringed])
+def test_a_turned_part_has_the_same_holes(b, make, turn):
+    def kinds(part):
+        return sorted((h["what"], round(h["high"] - h["low"], 3), tuple(sorted(round(2 * s["r_low"] + 2 * s["r_high"], 3) for s in h["steps"])))
+                      for h in holes.read_holes(part))
+    part = make(b)
+    assert kinds(b.Rot(*turn) * part) == kinds(part)
+    assert make is ringed or [k[0] for k in kinds(part)].count("hole") == 1
+
+
+def test_a_pin_across_a_hole_makes_no_groove_of_it(b):
+    hole = drilled(b, b.Cylinder(1.7, 20), box=(20, 20, 10)) + b.Rot(90, 0, 0) * b.Cylinder(0.5, 6)
+    line = said(hole)[0]
+    assert line.startswith("hole d 3.4 along z, with something standing in it")
+
+
 def test_a_tube_is_crossed_by_two_holes(b):
     tube = b.Cylinder(10, 40) - b.Cylinder(8, 40) - b.Rot(0, 90, 0) * b.Cylinder(2, 40)
     lines = said(tube)
