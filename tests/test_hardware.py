@@ -583,6 +583,20 @@ def test_a_wall_matters_where_a_head_or_a_nut_lies(b):
     assert len(_by_a_wall(b, 2.1, size="M3x12")) == 2 and _by_a_wall(b, 3.5, wall=2) == []
 
 
+@pytest.mark.parametrize("size, bore, from_, far, lacks", [
+    ("M3", 3.4, 2.0, 2.1, "a socket head needs 2.84 (a button head has room under it), a nut needs 2.75"),
+    ("M3", 3.4, 2.6, 2.1, "a socket head needs 2.84 (a button head has room under it)"),
+    ("M3", 3.4, 1.0, 2.1, "a socket head needs 2.84, a nut needs 2.75"), ("M3", 3.4, 3.1, 2.1, None),
+    ("M8", 9.0, 7.0, 5.0, "a socket head needs 6.63 (a button head has room under it)"), ("M2", 2.4, 2.0, 1.5, None)])
+def test_an_overhang_counts_up_to_the_height_of_the_head(b, size, bore, from_, far, lacks):
+    """Material that begins this far over the face and comes this near to the axis, held by a wall further off."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(10, 0, 2.5) * b.Box(60, 20, 5) + b.Pos(-15, 0, 12.5) * b.Box(4, 20, 25)
+    shape = shape + b.Pos((-13 - far) / 2, 0, 5 + from_ + 2) * b.Box(13 - far, 20, 4) - _bore(b, bore, 0, 5)
+    says = hardware.in_part(size, read_holes(shape))["holes"][0]["says"][1:]
+    assert says == ([f"at its +z end material stands {far:.2f} from its axis: {lacks}"] if lacks else [])
+
+
 def test_a_post_beside_a_hole_is_found_between_the_directions(b):
     from maceff_agentcad.holes import read_holes
     for turned in (0, 1.9, 23):

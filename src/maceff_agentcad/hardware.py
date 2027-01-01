@@ -313,23 +313,32 @@ def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change:
     t = TABLE[size]
     if verdict not in ("passes", "wide", "thread") or _inserts(t, 2 * narrow["r_low"] + change, math.inf, True):
         return []                                  # on an insert's hole lies the other part
-    head, least = min((t[h][0] / 2, h) for h in ("socket", "button") if t[h])
+    heads = sorted((t[h][0] / 2, t[h][1], h) for h in ("socket", "button") if t[h])
     flat, corner = t["nut"][0] / 2, t["nut"][0] / math.cos(math.pi / 6) / 2
     taken = [s["above"] for s in _heads(t, 2 * narrow["r_low"] + change, hole, narrow, change)[1]]
     taken += [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
     out = []
     for above in (True, False):
-        wall = hole["walls"][1 if above else 0]
+        wall = hole["walls"]()[1 if above else 0]
         # a slot or a gap with less than two screws' widths before the end is no face a head or a nut is put on
         if wall is None or above in taken or wall["roof"] is not None and wall["roof"] < 2 * t["d"]:
             continue
-        wall = wall["away"]
-        lacks = [f"a {least} head needs {head:.2f}"] * (wall < head - 1e-3)
-        if verdict != "thread":
-            lacks += [f"a nut needs {flat:.2f}"] * (wall < flat - 1e-3) or [f"a nut needs {corner:.2f} to be turned"] * (wall < corner - 1e-3)
+
+        def near(high):
+            """The nearest material beside something this high on the face."""
+            return min((x for over, x in wall["away"].items() if over < high), default=math.inf)
+
+        tight = [(h, across, name) for across, h, name in heads if near(h) < across - 1e-3]
+        lacks, seen = [f"a {name} head needs {across:.2f}" for _, across, name in tight[:1]], [near(h) for h, _, _ in tight[:1]]
+        if tight and len(tight) < len(heads):
+            lacks[0] += f" (a {next(name for _, _, name in heads if name != tight[0][2])} head has room under it)"
+        beside = near(t["nut"][1])
+        if verdict != "thread" and beside < corner - 1e-3:
+            seen.append(beside)
+            lacks.append(f"a nut needs {flat:.2f}" if beside < flat - 1e-3 else f"a nut needs {corner:.2f} to be turned")
         if lacks:
             side = _way(hole["axis"] if above else tuple(-x for x in hole["axis"]))[0]
-            out.append(f"at its {side} end material stands {wall:.2f} from its axis: {', '.join(lacks)}")
+            out.append(f"at its {side} end material stands {min(seen):.2f} from its axis: {', '.join(lacks)}")
     return out
 
 
