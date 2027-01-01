@@ -473,15 +473,15 @@ designed_mm = {d}
 measured_mm = {{{kind}{d}}}
 """ for kind in ("hole", "outside") for d in (6, 10)) + """
 [outcome]
-date_printed = "{day}"
+date_printed = "{printed}"
 verdict = "success"
 """
 
 
-def _coupon(library, day, xy, hole, outside):
-    folder = library / f"{day}_coupon"
+def _coupon(library, day, xy, hole, outside, printed=None, name="coupon"):
+    folder = library / f"{day}_{name}"
     folder.mkdir(parents=True)
-    (folder / "job.toml").write_text(COUPON.format(day=day, xy="" if xy is None else f"xy_size_compensation = {xy}", hole6=6 + hole, hole10=10 + hole,
+    (folder / "job.toml").write_text(COUPON.format(day=day, printed=printed or day, xy="" if xy is None else f"xy_size_compensation = {xy}", hole6=6 + hole, hole10=10 + hole,
                                                    outside6=6 + outside, outside10=10 + outside), encoding="utf-8")
 
 
@@ -502,6 +502,37 @@ def test_prints_before_and_after_the_setting_are_told_apart(tmp_path, capsys, be
     out = capsys.readouterr().out
     assert "3.40 -> draw 3.49" in out and "MK4, PLA, sliced with xy_size_compensation -0.03: its holes" in out
     assert "the last printed; 4 size(s) from prints with another are left out" in out
+
+
+@pytest.mark.parametrize("first, second", [(None, None), ("2026-01-05T10:00:00", None), (None, "2026-01-05T15:00:00"),
+                                           ("2026-01-05T10:00:00", "2026-01-05T10:00:00")])
+def test_two_settings_on_one_day_are_not_guessed_between(tmp_path, capsys, first, second):
+    _coupon(tmp_path, "2026-01-05", None, -0.15, -0.02, printed=first)
+    _coupon(tmp_path, "2026-01-05", -0.03, -0.09, -0.08, printed=second, name="coupon_again")
+    with pytest.raises(ValueError, match="don't say their xy_size_compensation and prints sliced with xy_size_compensation -0.03 were all made "
+                                         "on 2026-01-05, and nothing says which came last"):
+        records.printed_change(tmp_path)
+    one = records.printed_change(tmp_path / "2026-01-05_coupon_again" / "job.toml")                   # the way out the message names
+    assert (one["xy_size_compensation"], one["left_out"]) == (-0.03, 0)
+
+
+@pytest.mark.parametrize("first, second, last", [("10:00:00", "15:00:00", -0.03), ("15:00:00", "10:00:00", None)])
+def test_the_time_of_day_settles_which_was_last(tmp_path, first, second, last):
+    _coupon(tmp_path, "2026-01-05", None, -0.15, -0.02, printed=f"2026-01-05T{first}")
+    _coupon(tmp_path, "2026-01-05", -0.03, -0.09, -0.08, printed=f"2026-01-05T{second}", name="coupon_again")
+    assert records.printed_change(tmp_path)["xy_size_compensation"] == last
+
+
+def test_a_last_print_without_holes_says_which_prints_have_them(tmp_path, capsys):
+    _coupon(tmp_path, "2026-01-05", 0.0, -0.15, -0.02)
+    _coupon(tmp_path, "2026-01-09", -0.03, -0.09, -0.08)
+    path = tmp_path / "2026-01-09_coupon" / "job.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace('kind = "hole"', 'kind = "height"'), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main(["hardware", "M3", "--printed", str(tmp_path)])
+    err = capsys.readouterr().err
+    assert "sliced with xy_size_compensation -0.03, the last printed" in err and "have no hole measured" in err
+    assert "those sliced with xy_size_compensation 0 have 2" in err and "no hole was measured" not in err
 
 
 def test_a_compensation_that_is_no_number_is_an_error(tmp_path):

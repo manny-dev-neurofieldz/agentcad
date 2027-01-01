@@ -557,10 +557,9 @@ def misses(records: Records, printer: str = "", material: str = "") -> List[Dict
                 name, stuff = names.setdefault(of, (job.printer, job.material))
                 xy = job.xy_size_compensation
                 group = groups.setdefault((*of, xy is not None, xy or 0.0, MEASURED_KINDS.index(m.kind)), {
-                    "printer": name, "material": stuff, "xy_size_compensation": xy, "kind": m.kind, "printed": "", "sizes": []})
-                group["printed"] = max(group["printed"], job.printed or "")
+                    "printer": name, "material": stuff, "xy_size_compensation": xy, "kind": m.kind, "sizes": []})
                 read = sum(m.readings_mm) / len(m.readings_mm)
-                group["sizes"].append({"job": job.slug, "part": item.part, "what": m.what, "designed_mm": m.designed_mm,
+                group["sizes"].append({"job": job.slug, "printed": job.printed or "", "part": item.part, "what": m.what, "designed_mm": m.designed_mm,
                                        "measured_mm": read, "readings": len(m.readings_mm), "off_mm": read - m.designed_mm})
     out = []
     for _, group in sorted(groups.items()):
@@ -569,12 +568,34 @@ def misses(records: Records, printer: str = "", material: str = "") -> List[Dict
     return out
 
 
+def _compensated(xy: Optional[float]) -> str:
+    return "that don't say their xy_size_compensation" if xy is None else f"sliced with xy_size_compensation {xy:g}"
+
+
+def _printed_last(groups: Sequence[Mapping[str, Any]]) -> Optional[float]:
+    """The ``xy_size_compensation`` of the print made last. Where prints with several values were made on that day, the time
+    of day decides if all of them have it; a ``ValueError`` otherwise, since nothing in the records says which was last."""
+    when: Dict[Optional[float], List[str]] = {}
+    for g in groups:
+        when.setdefault(g["xy_size_compensation"], []).extend(s["printed"] for s in g["sizes"])
+    day = max(w[:10] for made in when.values() for w in made)
+    that_day = {xy: [w for w in made if w[:10] == day] for xy, made in when.items() if any(w[:10] == day for w in made)}
+    if len(that_day) > 1:
+        last = {xy: max(made) for xy, made in that_day.items()}
+        latest = [xy for xy, w in last.items() if w == max(last.values())]
+        if len(latest) > 1 or any(len(w) <= 10 for made in that_day.values() for w in made):
+            raise ValueError(f"prints {' and prints '.join(map(_compensated, that_day))} were all made on {day or 'no day named'}, and nothing says "
+                             "which came last: give each its time ([outcome] date_printed = 2026-01-31T15:30:00), or name one print's job.toml")
+        return latest[0]
+    return next(iter(that_day))
+
+
 def printed_change(where: Union[str, Path], printer: str = "", material: str = "") -> Dict[str, Any]:
     """What printing does to the gap between a hole and what goes into it, on each side, by the sizes measured on one
     printer's prints in one material: ``change_mm`` on average (negative: the gap closes), and from ``least_mm`` to
     ``greatest_mm`` when the worst hole meets the worst peg and the best the best. A hole or an outside that was never
     measured counts as printed true, and ``missing`` names it. Of prints sliced with several values of
-    ``xy_size_compensation`` the ones printed last count, and ``left_out`` is how many sizes the others have. A ``ValueError`` says what to choose or to measure."""
+    ``xy_size_compensation`` the ones printed last count; ``left_out`` is how many sizes the ``others`` have. A ``ValueError`` says what to choose or to measure."""
     records = load(place(str(where)))
     every, groups = misses(records), misses(records, printer, material)
     known = lambda gs: list(dict.fromkeys(  # noqa: E731
@@ -588,14 +609,19 @@ def printed_change(where: Union[str, Path], printer: str = "", material: str = "
         raise ValueError(f"sizes were measured on several kinds of print ({'; '.join(known(groups))}): "
                          "choose with --printer and --material")
     across = [g for g in groups if g["kind"] != "height"]
-    last = max(across, key=lambda g: g["printed"], default=None)
-    by = {g["kind"]: g for g in across if _group_of(g) == _group_of(last)}
-    if not by:
+    if not across:
         raise ValueError(f"only heights were measured for {known(groups)[0]}: a gap takes a hole or an outside")
+    last = _printed_last(across)
+    by = {g["kind"]: g for g in across if g["xy_size_compensation"] == last}
+    others: Dict[Optional[float], Dict[str, int]] = {}
+    for g in across:
+        if g["xy_size_compensation"] != last:
+            others.setdefault(g["xy_size_compensation"], {"hole": 0, "outside": 0})[g["kind"]] = len(g["sizes"])
     true = {"mean_mm": 0.0, "least_mm": 0.0, "greatest_mm": 0.0, "sizes": []}
     hole, outside = by.get("hole", true), by.get("outside", true)
-    return {"printer": groups[0]["printer"], "material": groups[0]["material"], "xy_size_compensation": last["xy_size_compensation"],
-            "left_out": sum(len(g["sizes"]) for g in across) - sum(len(g["sizes"]) for g in by.values()),
+    return {"printer": groups[0]["printer"], "material": groups[0]["material"], "xy_size_compensation": last,
+            "left_out": sum(n for counts in others.values() for n in counts.values()),
+            "others": [{"xy_size_compensation": xy, **counts} for xy, counts in others.items()],
             "hole_mm": hole["mean_mm"], "outside_mm": outside["mean_mm"], "sizes": len(hole["sizes"]) + len(outside["sizes"]),
             "missing": [k for k in ("hole", "outside") if k not in by],
             "disagree": [k for k in ("hole", "outside") if k in by and disagree(by[k])],
@@ -607,8 +633,17 @@ def printed_change(where: Union[str, Path], printer: str = "", material: str = "
 def told_left_out(printed: Mapping[str, Any]) -> List[str]:
     """A line where sizes were left out because their prints were sliced with another compensation."""
     xy = printed.get("xy_size_compensation")
-    return [f"  by the prints {'that do not say their' if xy is None else 'sliced with this'} xy_size_compensation, the last printed; "
+    return [f"  by the prints {_compensated(xy)}, the last printed; "
             f"{printed['left_out']} size(s) from prints with another are left out"] if printed.get("left_out") else []
+
+
+def no_hole_measured(where: Union[str, Path], printed: Mapping[str, Any]) -> str:
+    """Why a hole can't be corrected by these prints, and which others have holes measured."""
+    have = [f"those {_compensated(o['xy_size_compensation'])} have {o['hole']}" for o in printed["others"] if o["hole"]]
+    if have:
+        return (f"the prints {_compensated(printed['xy_size_compensation'])}, the last printed under {where}, have no hole measured; "
+                f"{'; '.join(have)}, but holes miss by another amount with another setting. Measure a hole on the last print")
+    return f"no hole was measured under {where} on such a print; {MEASURE_FIRST}"
 
 
 def disagree(group: Mapping[str, Any]) -> bool:

@@ -9,7 +9,7 @@ settings = ""                 # nozzle, layer height, slicer profile: another se
 xy_size_compensation = ""     # PrusaSlicer's XY size compensation it was sliced with, as 0.0 or -0.05
 
 [outcome]
-date_printed = ""
+date_printed = ""             # 2026-01-31, or 2026-01-31T15:30:00 where a second plate is printed that day
 verdict = ""                  # success | partial | failed
 
 [[item]]
