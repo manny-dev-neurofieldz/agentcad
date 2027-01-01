@@ -45,6 +45,8 @@ NUT_CORNERS_MM = {"M2": 4.32, "M2.5": 5.45, "M3": 6.01, "M4": 7.66, "M5": 8.79, 
 NEAR_MM = 0.05
 #: How much narrower than CNC Kitchen's an insert's hole may be: ruthex asks for that.
 INSERT_LESS_MM = 0.1
+#: From how many degrees on a face that leans is told: a smaller lean a screw pulls flat.
+LEAN_DEG = 1.0
 #: How much wider than an insert asks for a hole may be and still be told beside it: about what a print takes away again.
 INSERT_MORE_MM = 0.3
 #: A single number behind the size below this (mm) is the thread's pitch, from this on the screw's length.
@@ -334,6 +336,15 @@ def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, A
     return out
 
 
+def tilted(t: Mapping[str, Any], hole: Mapping[str, Any], above: bool) -> str:
+    """What is to be said where the face round a hole's end leans, so that a head or a nut lies on one edge; "" where not."""
+    lean = hole["leans"]()[1 if above else 0] if "leans" in hole else None
+    if lean is None or lean < LEAN_DEG:
+        return ""
+    across = min(t[h][0] for h in ("socket", "button") if t[h])
+    return f"the face leans {lean:.3g} degrees: a head lies on one edge, {across * math.tan(math.radians(lean)):.2f} over the face at the other"
+
+
 def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, verdict: str) -> List[str]:
     """Where material beside the hole leaves the smallest head, or a nut, no room on the face: at each end that has no pocket for it."""
     t = TABLE[size]
@@ -345,6 +356,8 @@ def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change:
     taken += [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
     out = []
     for above in (True, False):
+        if above not in taken and (leans := tilted(t, hole, above)):
+            out.append(f"at its {_way(hole['axis'] if above else tuple(-x for x in hole['axis']))[0]} end {leans}")
         wall = hole["walls"]()[1 if above else 0]
         # a slot or a gap with less than two screws' widths before the end is no face a head or a nut is put on
         if wall is None or above in taken or wall["roof"] is not None and wall["roof"] < 2 * t["d"]:
