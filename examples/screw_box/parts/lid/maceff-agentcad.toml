@@ -1,0 +1,23 @@
+[project]
+name = "lid"
+engine = "build123d"
+description = "the lid of screw_box"
+[output]
+base_dir = ".."
+sub_dir = "."
+image_size = 512
+default_views = ["iso", "front", "top", "right"]
+
+# The lid's side of the mate: the middle of the box, a line toward one corner's screw (so that the cut view goes
+# through two of them), and the face the two parts share, the box's rim at height 20.
+[mates.lid_on_box]
+counterpart = "box"
+[mates.lid_on_box.axis]
+point = [0.0, 0.0, 0.0]
+direction = [0.0, 0.0, 1.0]
+[mates.lid_on_box.key_line]
+point = [0.0, 0.0, 0.0]
+direction = [24.0, 14.0, 0.0]
+[mates.lid_on_box.rim_plane]
+point = [0.0, 0.0, 20.0]
+normal = [0.0, 0.0, 1.0]

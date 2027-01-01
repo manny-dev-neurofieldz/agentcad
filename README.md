@@ -41,7 +41,7 @@ Every agent harness reads the same know-how in its own form: a plugin (`claude-c
 | `start` | you have a goal and no map of the commands | (routes to the others) |
 | `design-session` | designing, revising or replicating a part | [hex tray](examples/hex_tray/WALKTHROUGH.md), [J-hook](examples/j_hook/WALKTHROUGH.md), [gyroid plug](examples/gyroid_support_plug/WALKTHROUGH.md) |
 | `render-gate` | any image or page maceff-agentcad produced is about to be acted on | every walkthrough's "Looked at" |
-| `fit-check` | two parts must mate | [peg and plate](examples/peg_plate/WALKTHROUGH.md) |
+| `fit-check` | two parts must mate | [peg and plate](examples/peg_plate/WALKTHROUGH.md), [box and lid](examples/screw_box/WALKTHROUGH.md) |
 | `reverse-engineer` | a part exists only as a STEP, a mesh or a design record | [plate from its STEP](examples/plate_recovery/WALKTHROUGH.md) |
 | `print-prep` | a finished part is headed for a printer | [hex tray, part 2](examples/hex_tray/WALKTHROUGH.md#part-2-from-the-finished-tray-to-a-checked-slice) |
 | `review` | before calling a design done, or reviewing someone else's | `maceff_agentcad policy navigate design-review` |
@@ -70,6 +70,7 @@ Each walkthrough is one session as an agent lives it: the goal, the skill and th
 - [A pegboard hook in build123d](examples/j_hook/WALKTHROUGH.md): three print orientations tried, a quiet QC report that broke the peg's fit, and a decision.
 - [A gyroid support plug in VoxelCAD](examples/gyroid_support_plug/WALKTHROUGH.md): the right printer, specks at the cut edge the render could not show, and a skin whose cost only the render showed.
 - [A peg and its plate](examples/peg_plate/WALKTHROUGH.md): a clearance chosen with both bodies, an insertion sweep, a pass read with its number, and a census of what is in each hole before the plate is changed.
+- [A lid held by four screws](examples/screw_box/WALKTHROUGH.md): holes that don't line up, a screw a millimetre too long, and a mate that says what holds it.
 - [A plate rebuilt from its STEP](examples/plate_recovery/WALKTHROUGH.md): numbers recovered by the probes, not traced, and a gate that passed while the windows did not.
 - [A snap arm and its stop](examples/snap_arm/WALKTHROUGH.md): a part whose job is to bend, read by the flex probe: what a press does with and without the post, and how the snap feels.
 
