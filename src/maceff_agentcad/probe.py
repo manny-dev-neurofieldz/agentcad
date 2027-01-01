@@ -114,6 +114,8 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
                 raise FileError(f"{source.name}: {e}") from e                  # it ran, and left no part
         for w in warnings:
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
+        if getattr(shape, "_wrapped", None) is None or not shape.vertices() and not shape.faces():
+            raise FileError(f"{source.name}: it ran, and the part it gives is empty: there is no shape in it")
         return shape
     raise FileError(f"{source}: probes read STEP or build123d programs exactly (probe section and probe rays also read "
                      f"an STL); no other kind of file is read: export the part as STEP or STL")
@@ -541,6 +543,9 @@ def compare(original: Path, candidate: Path, planes: Sequence[str] = (), windows
     # each source is run once, whatever is read off it
     so, sc = (load_shape(p, d) if Path(p).suffix.lower() != ".stl" else None
               for p, d in ((original, None), (candidate, defines)))
+    for p, shape in ((original, so), (candidate, sc)):
+        if shape is not None and not shape.faces():
+            raise FileError(f"{p}: it has no faces, only lines or points: there is no surface to compare")
     result["facts"] = {"original": changes.facts(Path(original) if so is None else so),
                        "candidate": changes.facts(Path(candidate) if sc is None else sc)}
     result["differences"] = changes.fact_lines(result["facts"]["original"], result["facts"]["candidate"], exact)

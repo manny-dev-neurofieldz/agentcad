@@ -126,10 +126,11 @@ class _Columns:
 def load_mesh(path: Path) -> Mesh:
     """An STL file (binary or ASCII) as a ``Mesh``; an empty file is an error."""
     from maceff_agentcad.meshmeasure import read_stl
+    from maceff_agentcad.textfile import FileError
 
     V, F = read_stl(Path(path))
     if len(F) == 0:
-        raise ValueError(f"{path}: the mesh has no triangles")
+        raise FileError(f"{path}: an STL with no triangles in it: what it was exported from was empty")
     return Mesh(path, np.ascontiguousarray(V, dtype=np.float64).reshape(-1, 3, 3))      # an STL's triangles are its vertex triples
 
 

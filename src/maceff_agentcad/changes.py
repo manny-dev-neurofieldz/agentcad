@@ -611,6 +611,10 @@ def rigid_motion(old, new, borne_out=lambda R, t: True):
     return None
 
 
+#: A mirroring is told only where no turn does it (``rigid_motion``): a left for a right.
+OTHER_HAND = "it is the other hand: no turning makes one of the other"
+
+
 def motion_words(R, t) -> str:
     """A turn and a shift in words; "" for none."""
     import numpy as np
@@ -655,7 +659,8 @@ def face_changes(original, candidate) -> Dict[str, Any]:
     sides = _sides(candidate) if alike else []
     moved = rigid_motion(old, new, lambda R, t: _edges_lie_on(original, sides, R, t)) if alike else None
     if moved is not None:
-        return {"same_part": True, "motion": motion_words(*moved), "changes": []}
+        import numpy as np
+        return {"same_part": True, "motion": motion_words(*moved), "other_hand": bool(np.linalg.det(moved[0]) < 0), "changes": []}
     said: List[Dict[str, Any]] = []
     for kind, need, same, cost in (("cylinder", "axis", _same_round, _round_cost), ("plane", "normal", _same_flat, _flat_cost)):
         each, each2 = [f for f in old if need in f], [f for f in new if need in f]
@@ -688,7 +693,7 @@ def short_lines(found: Dict[str, Any], shown: int = 8) -> List[str]:
     if found.get("note"):
         return [found["note"]]
     if found.get("same_part"):
-        return [f"the same part, {found['motion']}"] if found["motion"] else []
+        return [f"the same part, {found['motion']}" + (f"; {OTHER_HAND}" if found.get("other_hand") else "")] if found["motion"] else []
     groups: Dict[Any, List[Dict[str, Any]]] = {}
     for n, c in enumerate(found.get("changes", [])):
         groups.setdefault((c["alike"], c["end"]) if "alike" in c else n, []).append(c)
