@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -90,6 +91,26 @@ def top_level_assignments(text: str) -> Optional[frozenset]:
         else:
             top.append(ch if depth == 0 else " ")
     return frozenset(_SCAD_ASSIGN.findall("".join(top)))
+
+
+def _shows_nothing(image: Path) -> bool:
+    """Whether every row of a PNG is of one colour from side to side: a bare background, also one that shades from top to
+    bottom. OpenSCAD draws an empty part so, and says nothing of it. False for a picture of a kind it doesn't write."""
+    data, at, packed, head = image.read_bytes(), 8, b"", b""
+    while at + 8 <= len(data):
+        size, kind = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+        head, packed = (data[at + 8:at + 8 + size] if kind == b"IHDR" else head), packed + (data[at + 8:at + 8 + size] if kind == b"IDAT" else b"")
+        at += size + 12
+    if len(head) != 13 or head[8] != 8 or head[9] not in (2, 6) or head[12]:
+        return False                                     # eight bits a channel, in colour, not interlaced
+    wide, deep = int.from_bytes(head[:4], "big"), 3 if head[9] == 2 else 4
+    try:
+        rows = zlib.decompress(packed)
+    except zlib.error:
+        return False
+    # whichever way a row of one colour is stored, what follows its first pixel is one pixel over and over
+    return all(rows[k + 1 + deep:k + 1 + deep * wide] == rows[k + 1 + deep:k + 1 + 2 * deep] * (wide - 1)
+               for k in range(0, len(rows), 1 + deep * wide))
 
 
 class OpenSCADEngine(CADEngine):
@@ -311,6 +332,8 @@ class OpenSCADEngine(CADEngine):
             elif result.returncode != 0:
                 failed.setdefault(result.returncode, []).append(view_name)
 
+        if images and not errors and all(_shows_nothing(image) for image in images.values()):
+            errors.append("the part is empty: there is nothing to see in any view. A cut took everything away, or nothing is drawn")
         for status, which in failed.items():
             errors.append(f"{', '.join(which)}: render failed (exit {status})")
         self._declared(runs, source_path, metadata, errors, warnings)

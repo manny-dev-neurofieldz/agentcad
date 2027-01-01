@@ -97,3 +97,32 @@ def test_an_empty_part_is_refused_in_a_sentence(tmp_path, capsys, command):
     said = capsys.readouterr()
     assert stop.value.code == 1 and "the part it gives is empty" in said.err and "BRep" not in said.err and "Rendered" not in said.out
     assert not list(out.glob("*.png")) and not list(out.glob("*.stl"))
+
+
+def available(name):
+    return pytest.mark.skipif(name not in list_engines() or not get_engine(name).available(), reason=f"{name} is not available")
+
+
+@pytest.mark.parametrize("command", ["render", "export"])
+@pytest.mark.parametrize("name, text, flags", [
+    pytest.param("empty.scad", "difference() { cube(5); translate([-1, -1, -1]) cube(9); }\n", (), marks=available("openscad")),
+    pytest.param("empty.scad", "module part() cube(5);\n", (), marks=available("openscad")),
+    pytest.param("empty.py", "from voxelcad import Cube\nmodel = Cube(size=5, voxel_size=0.5) - Cube(size=9, voxel_size=0.5)\n",
+                 ("--engine", "voxelcad"), marks=available("voxelcad"))])
+def test_another_engine_s_empty_part_is_refused_too(tmp_path, capsys, command, name, text, flags):
+    source = tmp_path / name
+    source.write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit) as stop:
+        cli.main([command, str(source), *flags, "-o", str(tmp_path / "out" if command == "render" else tmp_path / "x.stl")])
+    said = capsys.readouterr()
+    assert stop.value.code == 1 and "empty" in said.err and "Rendered" not in said.out and "Exported" not in said.out
+    assert not (tmp_path / "x.stl").exists()
+
+
+@available("openscad")
+@pytest.mark.parametrize("text", ["cube(5);", "square(5);", "cube([200, 0.2, 0.2]);", "color([1, 1, 0.9]) sphere(3);"])
+def test_what_openscad_draws_is_seen(tmp_path, capsys, text):
+    source = tmp_path / "part.scad"
+    source.write_text(text, encoding="utf-8")
+    cli.main(["render", str(source), "-o", str(tmp_path / "out")])
+    assert "Rendered 4 view(s)" in capsys.readouterr().out
