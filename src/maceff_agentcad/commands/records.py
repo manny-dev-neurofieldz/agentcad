@@ -54,7 +54,8 @@ def cmd_records_measured(args):
         asked = " ".join(f"--{k} {v!r}" for k, v in (("printer", args.printer), ("material", args.material)) if v)
         return _fail(f"no size measured on a print with {asked}; there are: {'; '.join(known)}", 2)
     if args.json:
-        print(json.dumps({"schema": "maceff_agentcad.measured/1", "root": found.root, "groups": groups}, indent=2))
+        print(json.dumps({"schema": "maceff_agentcad.measured/1", "root": found.root, "groups": groups,
+                          "compensations": recmod.compensations(groups)}, indent=2))
     else:
         print("\n".join(recmod.told_misses(groups)))
     return 0

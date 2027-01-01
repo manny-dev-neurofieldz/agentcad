@@ -416,13 +416,47 @@ def test_sizes_that_disagree_are_no_rule_for_the_next_one(library):
         text = (LIBRARY / CLIP).read_text()
         path.write_text(text.replace("designed_mm = 6.0\nmeasured_mm = 6.05\n", "designed_mm = 10\nmeasured_mm = 10.05\n\n[[item.measured]]\n"
                                      f'what = "length"\nkind = "outside"\ndesigned_mm = {designed}\nmeasured_mm = {measured}\n'))
-        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides" in x]
+        [line] = [x for x in records.told_misses(records.misses(records.load(library))) if "outsides come out" in x]
         return line.strip()
     warned = "; they disagree, so go by the sizes near yours"
     assert told(200, 199.0) == "outsides come out 0.47 mm small (2 size(s), from -1.00 to +0.05)" + warned
     assert told(50, 50.26).endswith(warned) and not told(50, 50.25).endswith(warned)            # 0.21 and 0.20 apart
     assert told(20, 19.98).endswith(warned) and not told(20, 20.0).endswith(warned)
     assert told(20, 19.956).startswith("outsides come out as designed (2")                      # not "0.00 mm large"
+
+
+def _misses(**kinds):
+    return [{"printer": "MK4", "material": "PLA", "kind": kind, "mean_mm": sum(off) / len(off), "least_mm": min(off), "greatest_mm": max(off),
+             "sizes": [{"part": "coupon", "what": "one", "designed_mm": 10.0, "measured_mm": 10 + x, "readings": 1, "off_mm": x, "job": "j"}
+                       for x in off]} for kind, off in kinds.items()]
+
+
+def test_the_slicer_setting_that_brings_a_gap_out_as_drawn():
+    found = _misses(hole=[-0.16, -0.14], outside=[0.05, 0.05], height=[0.1, 0.1])
+    [c] = records.compensations(found)
+    assert (c["xy_size_compensation"], c["hole_mm"], c["outside_mm"]) == (-0.05, -0.05, -0.05)        # a gap between them: as drawn
+    told = records.told_misses(found)
+    assert "-0.05 on PrusaSlicer's xy_size_compensation" in told[-1] and "holes then 0.05 mm small, outsides 0.05 mm small" in told[-1]
+    [c] = records.compensations(_misses(hole=[-0.1, -0.1], outside=[-0.3, -0.3]))                     # a part that shrank
+    assert (c["xy_size_compensation"], c["hole_mm"], c["outside_mm"]) == (0.05, -0.2, -0.2)
+
+
+@pytest.mark.parametrize("kinds", [dict(hole=[-0.15, -0.15]), dict(hole=[-0.15], outside=[0.05, 0.05]), dict(hole=[-0.15, -0.15], outside=[0.05]),
+                                   dict(hole=[-0.4, -0.1], outside=[0.05, 0.05]), dict(hole=[-0.01, -0.01], outside=[0.0, 0.0])])
+def test_no_setting_is_named_from_too_little_or_from_sizes_that_disagree(kinds):
+    found = _misses(**kinds)
+    assert records.compensations(found) == [] and not any("xy_size" in line for line in records.told_misses(found))
+
+
+def test_a_printer_worded_in_two_ways_is_one(library, capsys):
+    _edit(library / BRACKET, 'printer = "MK4"', 'printer = "mk4"')
+    _edit(library / CLIP, "measured_mm = 6.05\n", 'measured_mm = 6.05\n\n[[item.measured]]\nwhat = "width"\nkind = "outside"\n'
+                                                  "designed_mm = 12\nmeasured_mm = 12.05\n")
+    assert _cli(["records", "measured", str(library)]) == 0
+    out = capsys.readouterr().out
+    assert out.lower().count("mk4, pla:") == 1 and out.count("xy_size_compensation") == 1
+    assert _cli(["records", "measured", str(library), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["compensations"][0]["xy_size_compensation"] == -0.05
 
 
 @pytest.mark.parametrize("old, new, key, said", [

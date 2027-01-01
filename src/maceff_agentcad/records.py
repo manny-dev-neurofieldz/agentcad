@@ -23,7 +23,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from maceff_agentcad.nearkeys import near
 from maceff_agentcad.textfile import read_toml
@@ -538,13 +538,15 @@ def misses(records: Records, printer: str = "", material: str = "") -> List[Dict
     def same(a: str, b: str) -> bool:
         return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
     groups: Dict[Any, Dict[str, Any]] = {}
+    names: Dict[Any, Any] = {}                     # one wording for a printer and material the records word in several
     for job in records.jobs:
         if (printer and not same(printer, job.printer)) or (material and not same(material, job.material)):
             continue
         for item in job.items:
             for m in item.measured:
-                key = (*(" ".join(w.split()).casefold() for w in (job.printer, job.material)), MEASURED_KINDS.index(m.kind))
-                group = groups.setdefault(key, {"printer": job.printer, "material": job.material, "kind": m.kind, "sizes": []})
+                whose = tuple(" ".join(w.split()).casefold() for w in (job.printer, job.material))
+                name, stuff = names.setdefault(whose, (job.printer, job.material))
+                group = groups.setdefault((*whose, MEASURED_KINDS.index(m.kind)), {"printer": name, "material": stuff, "kind": m.kind, "sizes": []})
                 read = sum(m.readings_mm) / len(m.readings_mm)
                 group["sizes"].append({"job": job.slug, "part": item.part, "what": m.what, "designed_mm": m.designed_mm,
                                        "measured_mm": read, "readings": len(m.readings_mm), "off_mm": read - m.designed_mm})
@@ -593,21 +595,51 @@ def disagree(group: Mapping[str, Any]) -> bool:
     return apart > 0.2 + 1e-9 or (apart > 0.05 + 1e-9 and group["least_mm"] < 0 < group["greatest_mm"])
 
 
+def compensations(found: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """For each printer and material in ``misses`` with two holes and two outsides measured that agree: the slicer
+    setting that brings a gap between the two out as drawn. PrusaSlicer's ``xy_size_compensation`` moves every wall
+    outward by its value, so an outside grows by twice that and a hole shrinks by as much; a quarter of the difference
+    between the two misses leaves both with the same one (``hole_mm``, ``outside_mm``), which a gap doesn't see. It comes
+    on top of what the measured prints were sliced with."""
+    by: Dict[Any, Dict[str, Mapping[str, Any]]] = {}
+    for g in found:
+        by.setdefault((g["printer"], g["material"]), {})[g["kind"]] = g
+    out = []
+    for (printer, material), kinds in by.items():
+        hole, outside = kinds.get("hole"), kinds.get("outside")
+        if not hole or not outside or any(len(g["sizes"]) < 2 or disagree(g) for g in (hole, outside)):
+            continue
+        xy = round((hole["mean_mm"] - outside["mean_mm"]) / 4.0, 2)
+        if xy:
+            out.append({"printer": printer, "material": material, "xy_size_compensation": xy,
+                        "hole_mm": round(hole["mean_mm"] - 2 * xy, 3), "outside_mm": round(outside["mean_mm"] + 2 * xy, 3)})
+    return out
+
+
 def told_misses(found: List[Dict[str, Any]]) -> List[str]:
     """``misses`` as lines of text."""
     lines, last = [], None
+    settings = {(c["printer"], c["material"]): c for c in compensations(found)}
     many = {"hole": "holes", "outside": "outsides", "height": "heights"}
-    for g in found:
+
+    def way_of(mm: float) -> str:
+        off = round(mm, 2)
+        return "as designed" if off == 0 else f"{abs(off):.2f} mm {'large' if off > 0 else 'small'}"
+    for i, g in enumerate(found):
         if (g["printer"], g["material"]) != last:
             last = (g["printer"], g["material"])
             lines.append(f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}:")
-        off, n = round(g["mean_mm"], 2), len(g["sizes"])
-        way = "as designed" if off == 0 else f"{abs(off):.2f} mm {'large' if off > 0 else 'small'}"
+        way, n = way_of(g["mean_mm"]), len(g["sizes"])
         spread = f", from {g['least_mm']:+.2f} to {g['greatest_mm']:+.2f}" if n > 1 else ""
         lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})"
                      + ("; one size is no rule" if n == 1 else "; they disagree, so go by the sizes near yours" if disagree(g) else ""))
         lines += [f"    {s['part']}, {s['what']}: designed {s['designed_mm']:g}, measured {s['measured_mm']:.2f}"
                   + (f" (mean of {s['readings']})" if s["readings"] > 1 else "") + f", {s['off_mm']:+.2f} ({s['job']})" for s in g["sizes"]]
+        if last in settings and (i + 1 == len(found) or (found[i + 1]["printer"], found[i + 1]["material"]) != last):
+            c = settings[last]
+            lines.append(f"  a gap between the two comes out as drawn with {c['xy_size_compensation']:+.2f} on PrusaSlicer's xy_size_compensation, "
+                         f"added to what these prints had: holes then {way_of(c['hole_mm'])}, outsides {way_of(c['outside_mm'])}. "
+                         "That, or sizes drawn for the printer, not both")
     return lines
 
 
