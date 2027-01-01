@@ -451,7 +451,8 @@ class _Reader:
             if not isinstance(what, str) or not what.strip():
                 slips.append(("what", "says in words which size was measured"))
             if kind not in MEASURED_KINDS:
-                slips.append(("kind", ("missing" if kind is None else f"{_short(kind)!r} is not") + f" one of {', '.join(MEASURED_KINDS)}"))
+                slips.append(("kind", ("missing" if kind is None else f"{_short(kind)!r} is not") + f" one of {', '.join(MEASURED_KINDS)}"
+                               " (a peg or a width is an outside, a slot a hole)"))
             if not _length(designed):
                 slips.append(("designed_mm", "is the size in the design, a number of mm over 0"))
             if not read or not all(map(_length, read)):
@@ -551,6 +552,37 @@ def misses(records: Records, printer: str = "", material: str = "") -> List[Dict
     return out
 
 
+def printed_change(where: Union[str, Path], printer: str = "", material: str = "") -> Dict[str, Any]:
+    """What printing does to the gap between a hole and what goes into it, on each side, by the sizes measured on one
+    printer's prints in one material: ``change_mm`` on average (negative: the gap closes), and from ``least_mm`` to
+    ``greatest_mm`` when the worst hole meets the worst peg and the best the best. A hole or an outside that was never
+    measured counts as printed true, and ``missing`` names it. A ``ValueError`` says what to choose or to measure."""
+    records = load(place(str(where)))
+    every, groups = misses(records), misses(records, printer, material)
+    known = lambda gs: list(dict.fromkeys(  # noqa: E731
+        f"{g['printer'] or 'no printer named'}, {g['material'] or 'no material named'}" for g in gs))
+    if not every:
+        raise ValueError(f"no job under {where} has a size measured on its print ([[item.measured]])")
+    if not groups:
+        asked = " ".join(f"--{k} {v!r}" for k, v in (("printer", printer), ("material", material)) if v)
+        raise ValueError(f"no size measured on a print with {asked}; there are: {'; '.join(known(every))}")
+    if len(known(groups)) > 1:
+        raise ValueError(f"sizes were measured on several kinds of print ({'; '.join(known(groups))}): "
+                         "choose with --printer and --material")
+    by = {g["kind"]: g for g in groups if g["kind"] != "height"}
+    if not by:
+        raise ValueError(f"only heights were measured for {known(groups)[0]}: a gap takes a hole or an outside")
+    true = {"mean_mm": 0.0, "least_mm": 0.0, "greatest_mm": 0.0, "sizes": []}
+    hole, outside = by.get("hole", true), by.get("outside", true)
+    return {"printer": groups[0]["printer"], "material": groups[0]["material"],
+            "hole_mm": hole["mean_mm"], "outside_mm": outside["mean_mm"], "sizes": len(hole["sizes"]) + len(outside["sizes"]),
+            "missing": [k for k in ("hole", "outside") if k not in by],
+            "disagree": [k for k in ("hole", "outside") if k in by and disagree(by[k])],
+            "change_mm": (hole["mean_mm"] - outside["mean_mm"]) / 2.0,          # a size is across: each side has half
+            "least_mm": (hole["least_mm"] - outside["greatest_mm"]) / 2.0,
+            "greatest_mm": (hole["greatest_mm"] - outside["least_mm"]) / 2.0}
+
+
 def disagree(group: Mapping[str, Any]) -> bool:
     """Whether a group's sizes missed by so different an amount that their mean is no guide to the next one: more than
     0.2 mm apart, or some clearly large and some small. A long size shrinks by more than a short one."""
@@ -569,7 +601,7 @@ def told_misses(found: List[Dict[str, Any]]) -> List[str]:
         off, n = round(g["mean_mm"], 2), len(g["sizes"])
         way = "as designed" if off == 0 else f"{abs(off):.2f} mm {'large' if off > 0 else 'small'}"
         spread = f", from {g['least_mm']:+.2f} to {g['greatest_mm']:+.2f}" if n > 1 else ""
-        lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})" 
+        lines.append(f"  {many[g['kind']]} come out {way} ({n} size(s){spread})"
                      + ("; one size is no rule" if n == 1 else "; they disagree, so go by the sizes near yours" if disagree(g) else ""))
         lines += [f"    {s['part']}, {s['what']}: designed {s['designed_mm']:g}, measured {s['measured_mm']:.2f}"
                   + (f" (mean of {s['readings']})" if s["readings"] > 1 else "") + f", {s['off_mm']:+.2f} ({s['job']})" for s in g["sizes"]]

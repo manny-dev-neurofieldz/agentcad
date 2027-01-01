@@ -372,6 +372,7 @@ maceff_agentcad records check LIBRARY/             # every record under a folder
 maceff_agentcad records check parts/x/part.toml    # one record, its own fields only
 maceff_agentcad records check LIBRARY/ --json      # the whole reading (schema maceff_agentcad.records/1)
 maceff_agentcad records measured LIBRARY/          # by how much prints missed their design, per printer and material
+maceff_agentcad fit A B --mate NAME --printed LIBRARY/   # what such misses leave of a mate's gap
 maceff_agentcad duties LIBRARY/                    # the work the records say is owed, with its evidence
 maceff_agentcad duties LIBRARY/ --as-of 2026-03-11 --json
 ```
