@@ -181,6 +181,22 @@ def test_contacts_find_where_two_bodies_touch():
     assert fitmod.contacts(base, apart, threshold=0.05) == []
 
 
+@pytest.mark.parametrize("gap, touching", [(0.0, 1), (0.03, 1), (0.2, 0)])
+def test_a_small_thing_on_a_large_one_touches_it_whichever_is_named_first(gap, touching):
+    """The points of a 200 wide block are 3 mm apart: a pin 0.6 wide stands between them."""
+    pytest.importorskip("build123d")
+    pytest.importorskip("scipy")
+    from maceff_agentcad import fit as fitmod
+    b3d = fitmod._b3d()
+    block = b3d.Pos(0, 0, -5) * b3d.Box(200, 200, 10)
+    for x, y in ((0.0, 0.0), (1.3, 0.7), (51.1, -33.3)):
+        pin = b3d.Pos(x, y, 3 + gap) * b3d.Cylinder(0.3, 6)
+        for pair in ((block, pin), (pin, block)):
+            found = fitmod.contacts(*pair, threshold=0.05)
+            assert len(found) == touching, (x, y, found)
+            assert not found or found[0]["min_mm"] == pytest.approx(gap, abs=1e-3) and found[0]["centroid"][:2] == pytest.approx([x, y], abs=0.3)
+
+
 def test_contacts_on_two_ears_are_two_regions():
     pytest.importorskip("build123d")
     pytest.importorskip("scipy")
