@@ -380,9 +380,10 @@ def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
     return out
 
 
-def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
-    """How far from its axis the nearest material stands over the face round each end of a hole; None where none does,
-    or where the end isn't open."""
+def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[Dict[str, Optional[float]]]]:
+    """The nearest material that stands over the face round each end of a hole: ``away``, how far from the axis, and
+    ``roof``, how far before the face something lies over the room between, None where nothing does. None where no
+    material stands there, or where the end isn't open."""
     d, out = hole["axis"], []
     for i, (at, side) in enumerate(((hole["low"], -1.0), (hole["high"], 1.0))):
         far: List[Optional[float]] = [None]
@@ -390,7 +391,14 @@ def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
             middle, *rim = _over_the_end(hole["foot"], d, at + side * over, 1.0, _ROUND_ABOUT)
             if not _inside(solid, middle):
                 far += [solid.reach(middle, [a - b for a, b in zip(p, middle)]) for p in rim]
-        out.append(min((x for x in far if x is not None), default=None))
+        away = min((x for x in far if x is not None), default=None)
+        if away is None:
+            out.append(None)
+            continue
+        mouth = hole["steps"][-1]["r_high"] if i else hole["steps"][0]["r_low"]
+        beside = _over_the_end(hole["foot"], d, at + side * PAST_END, max(away + mouth, 0.0) / 2 / 0.8)[1:]
+        over_it = [x for p in beside if not _inside(solid, p) and (x := solid.reach(p, [side * c for c in d])) is not None]
+        out.append({"away": away, "roof": min(over_it, default=None)})
     return out
 
 

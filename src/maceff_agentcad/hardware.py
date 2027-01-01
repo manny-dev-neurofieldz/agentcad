@@ -320,10 +320,10 @@ def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change:
     out = []
     for above in (True, False):
         wall = hole["walls"][1 if above else 0]
-        stop = hole["stops"][1 if above else 0]
         # a slot or a gap with less than two screws' widths before the end is no face a head or a nut is put on
-        if wall is None or above in taken or stop is not None and abs(stop - (hole["high"] if above else hole["low"])) < 2 * t["d"]:
+        if wall is None or above in taken or wall["roof"] is not None and wall["roof"] < 2 * t["d"]:
             continue
+        wall = wall["away"]
         lacks = [f"a {least} head needs {head:.2f}"] * (wall < head - 1e-3)
         if verdict != "thread":
             lacks += [f"a nut needs {flat:.2f}"] * (wall < flat - 1e-3) or [f"a nut needs {corner:.2f} to be turned"] * (wall < corner - 1e-3)
