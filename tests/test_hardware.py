@@ -532,6 +532,29 @@ def test_two_ends_with_different_answers_are_named(b):
         "8 long, with its head on the face, it has 8.00 of its thread in the hole"]
 
 
+@pytest.mark.parametrize("name, words", [
+    ("M3x10", "ends 0.00 above the bottom; it goes through an insert 3, 4 or 5.7 long"),
+    ("M3x8", "ends 2.00 above the bottom; it goes through an insert 3 or 4 long; it reaches 5.00 into an insert 5.7 long"),
+    ("M3x5", "ends 5.00 above the bottom; it reaches 2.00 into an insert 3, 4 or 5.7 long"),
+    ("M3x3", "ends 7.00 above the bottom; it doesn't reach an insert 3, 4 or 5.7 long"),
+    ("M3x12", "is 2.00 too long: it meets material before its head sits")])
+@pytest.mark.parametrize("turn", [(0, 0, 0), (180, 0, 0)])
+def test_a_screw_is_followed_into_an_insert(b, turn, name, words):
+    """A blind hole 7 deep for an insert, and 3 of another part on it."""
+    assert _long(b, name, _bore(b, 4, 3, 10), over=3, turn=turn) == [[f"{name[3:]} long, with its head on 3 of another part, it {words}"]]
+
+
+def test_an_insert_is_reached_from_its_own_side_or_from_behind(b):
+    """A pocket 5 deep for an insert over a hole the screw passes: from behind, the insert's inner end comes first."""
+    says = _long(b, "M3x8", _bore(b, 3.4, 0, 10), _bore(b, 4, 5, 10))[0]
+    assert says == ["8 long from +z, with its head on the face, it ends 2.00 inside the hole; it goes through an insert 3 or 4 long",
+                    "8 long from -z, with its head on the face, it ends 2.00 inside the hole; it reaches 1.00 into an insert 3 long; "
+                    "it reaches 2.00 into an insert 4 long"]
+    assert all("insert" not in w for w in _long(b, "M3x8", _bore(b, 3.4, 0, 10))[0] + _long(b, "M3x8", _bore(b, 2.5, 0, 10))[0])
+    # too shallow for any: the line before says so, and there is none to reach
+    assert all("insert" not in w for w in _long(b, "M3x8", _bore(b, 3.4, 0, 10), _bore(b, 4, 8, 10))[0])
+
+
 def test_a_countersunk_screws_length_begins_at_its_top(b):
     tools = (_bore(b, 3.4, 0, 10), b.Pos(0, 0, 9.17) * b.Cone(1.7, 3.36, 1.66))
     assert _long(b, "M3x12", *tools) == [["12 long, with a countersunk head, it stands 2.00 out at the far side"]]

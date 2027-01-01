@@ -165,13 +165,18 @@ def _in_the_hole(t: Mapping[str, Any], across: float) -> Tuple[str, str]:
     return "wide", f"passes with {across - t['d']:.2f} of play, more than in a loose hole ({loose:g})"
 
 
+def _inserts(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[Tuple[float, Tuple[float, ...], List[float]]]:
+    """The inserts a hole this wide takes: how wide each is, its usual lengths, and those there is depth for."""
+    return [(outside, lengths, [v for v in lengths if v + (0 if through else 1) <= deep + 1e-6]) for outside, hole, _, lengths in t["insert"]
+            if hole - INSERT_LESS_MM - 1e-6 <= across <= hole + NEAR_MM + 1e-6]
+
+
 def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[str]:
     out = []
-    for outside, hole, _, lengths in t["insert"]:
-        if hole - INSERT_LESS_MM - 1e-6 <= across <= hole + NEAR_MM + 1e-6:
-            room = [f"{v:g}" for v in lengths if v + (0 if through else 1) <= deep + 1e-6]
-            out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
-                       f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
+    for outside, lengths, fit in _inserts(t, across, deep, through):
+        room = [f"{v:g}" for v in fit]
+        out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
+                   f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
     return out or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
                    if 0 < across - hole <= INSERT_MORE_MM + 1e-6]
 
@@ -303,6 +308,30 @@ def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, A
     return out
 
 
+def _into_inserts(t: Mapping[str, Any], whole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, above: bool, into, tip: float) -> str:
+    """How far a screw's end at ``tip`` gets into the inserts a hole takes, each set flush with the mouth of its step: from
+    the side it is set from, or from behind. ``into`` turns a place on the axis into a depth from where the screw comes."""
+    reached: Dict[str, List[float]] = {}
+    for p in whole["steps"]:
+        if p["kind"] != "cylinder":
+            continue
+        ends = [whole["open"][0] is not False, whole["open"][1] is not False]
+        if p is narrow:
+            blind = not ends[0] and p is whole["steps"][0] or not ends[1] and p is whole["steps"][-1]
+            set_above = above if all(ends) else ends[1]
+        else:
+            blind, set_above = False, p["low"] >= narrow["high"] - 1e-3
+            if not ends[1 if set_above else 0]:
+                continue
+        mouth = into(p["high"] if set_above else p["low"])
+        for _, _, fit in _inserts(t, 2 * p["r_low"] + change, p["high"] - p["low"], not blind):
+            for v in fit:
+                got = tip - (mouth if set_above is above else mouth - v)
+                how = "goes through" if got >= v - 1e-6 else f"reaches {got:.2f} into" if got > 0.005 else "doesn't reach"
+                reached.setdefault(how, []).append(v)
+    return "".join(f"; it {how} an insert {_or([f'{v:g}' for v in sorted(set(lengths))])} long" for how, lengths in reached.items())
+
+
 def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, verdict: str) -> List[str]:
     """How far a screw this long gets in a hole it passes or cuts its thread in, by where its head can sit: in the hole's own
     pocket or on its face, with ``over`` of another part under it."""
@@ -352,6 +381,8 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
             what = f"ends {max(end - tip, 0):.2f} above the bottom"
         else:
             what = f"stands {tip - end:.2f} out at the far side" if tip >= end else f"ends {end - tip:.2f} inside the hole"
+        if not nut and verdict != "thread" and not (stop is not None and tip > into(stop) + NEAR_MM):
+            what += _into_inserts(t, whole, narrow, change, above, into, tip)
         if all(words != f"{seat['head']}, it {what}" for _, words in told):
             told.append((above, f"{seat['head']}, it {what}"))
     if len({above for above, _ in told}) < 2:
