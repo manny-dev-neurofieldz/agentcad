@@ -824,9 +824,10 @@ def contacts(a, b, threshold: float = 0.05, tol: Optional[float] = None, step: O
     """Where the two bodies come within ``threshold`` of each other.
 
     The points of A's surface lattice whose distance to B's surface (exact to B's tessellation) is
-    at most ``threshold``, joined into regions: points closer than ``link_mm`` (default: twice A's
-    lattice spacing) belong to one region. Each region gives its centroid, bounding box, smallest
-    distance and point count, largest first. Overlapping volume is ``interference``'s question;
+    at most ``threshold``, and B's that come that close to A where none of A's points does (a small B
+    lies between the points of a large A), joined into regions: points closer than ``link_mm`` (default:
+    twice A's lattice spacing) belong to one region. Each region gives its centroid, bounding box,
+    smallest distance and point count, largest first. Overlapping volume is ``interference``'s question;
     this one answers where the surfaces meet."""
     import numpy as np
     from scipy.sparse import coo_matrix
@@ -836,17 +837,24 @@ def contacts(a, b, threshold: float = 0.05, tol: Optional[float] = None, step: O
     bb = a.bounding_box()
     diag = math.sqrt(bb.size.X ** 2 + bb.size.Y ** 2 + bb.size.Z ** 2)
     tol = tol or diag / 2000.0
-    pts_a, _, _, _, spacing_a = _lattice(a, tol, step)
-    lat_b = _lattice(b, tol, step)
-    tree_b = cKDTree(lat_b[0])
-    # the nearest lattice point of B is at most `spacing` farther than B's surface: prune with it
-    candidates = pts_a[tree_b.query(pts_a)[0] <= threshold + lat_b[4]]
-    dist = _surface_distances(candidates, lat_b, tree_b)
-    near = dist <= threshold + 1e-6             # a gap of the threshold itself is within it, whichever way it rounds
-    close, dist = candidates[near], dist[near]
+    lat_a, lat_b = _lattice(a, tol, step), _lattice(b, tol, step)
+
+    def closest(points, other):
+        tree = cKDTree(other[0])
+        # the nearest lattice point of the other is at most `spacing` farther than its surface: prune with it
+        candidates = points[tree.query(points)[0] <= threshold + other[4]]
+        dist = _surface_distances(candidates, other, tree) if len(candidates) else np.empty(0)
+        near = dist <= threshold + 1e-6         # a gap of the threshold itself is within it, whichever way it rounds
+        return candidates[near], dist[near]
+    link = link_mm or 2.0 * max(lat_a[4], 1e-6)
+    close, dist = closest(lat_a[0], lat_b)
+    from_b, dist_b = closest(lat_b[0], lat_a)
+    if len(close) and len(from_b):
+        unseen = cKDTree(close).query(from_b)[0] > link
+        from_b, dist_b = from_b[unseen], dist_b[unseen]
+    close, dist = np.concatenate([close, from_b]), np.concatenate([dist, dist_b])
     if len(close) == 0:
         return []
-    link = link_mm or 2.0 * max(spacing_a, 1e-6)
     pairs = cKDTree(close).query_pairs(link, output_type="ndarray")
     graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(len(close), len(close)))
     n_regions, label = connected_components(graph, directed=False)

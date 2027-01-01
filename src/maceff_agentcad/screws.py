@@ -158,6 +158,25 @@ def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
     return next((m.at(n["at"]) for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up)), None)
 
 
+def _shut(m: _Hole, up: bool) -> bool:
+    """Whether this hole's outer end lies inside the part, with no pocket behind a bridging layer: no head or nut gets to it."""
+    return m.hole["open"][1 if m.outward(up) else 0] is False and not _skins(m)
+
+
+def _skins(m: _Hole) -> List[Mapping[str, Any]]:
+    return [x for k in ("behind", "hexagons", "nut_slots") for x in m.hole.get(k) or [] if x["skin"] > hw.NEAR_MM]
+
+
+def _far_nut(size: str, members: Sequence[_Hole], up: bool) -> Tuple[Optional[float], Optional[str]]:
+    """The nut a screw from the other end goes through, and its part: in a pocket at the last hole's outer end, or slid into a slot
+    further in, past a hole of another part than the one under the head."""
+    way = list(reversed(members)) if up else list(members)
+    for m in way:
+        if (at := _nut(size, m, up)) is not None and (m is way[0] or m.part != way[-1].part):
+            return at, m.part
+    return None, None
+
+
 def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str], bool]:
     """Whether the head lies on the upper end; what the screw's length has to be, or what one of a given length does; and whether
     it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole, but
@@ -173,12 +192,20 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
         up = members.index(holds) < (len(members) - 1) / 2 or holds is first     # the head's side: where the other part is
     else:
         holds = None
-        nuts = {False: _nut(size, first, False), True: _nut(size, last, True)}
-        up = nuts[True] is None or nuts[False] is not None
-        if nuts[True] is None and nuts[False] is None:       # the head goes where there is a seat for it
+        nuts = {up: _far_nut(size, members, up) for up in (False, True)}
+        sunk = {up: at is not None for up, (at, _) in nuts.items()}
+        up = not sunk[True] or sunk[False]
+        shut = {False: _shut(first, False), True: _shut(last, True)}
+        if shut[True] is not shut[False]:                    # no head at the bottom of a blind hole
+            up = shut[False]
+        elif not sunk[True] and not sunk[False]:       # the head goes where there is a seat for it
             seats = {False: "face" not in _head(t, first, False)[1], True: "face" not in _head(t, last, True)[1]}
             up = seats[True] if seats[True] is not seats[False] else last.part == "A" or first.part != "A"      # else on part A
     top, end = (last, first) if up else (first, last)
+    if _shut(top, up):
+        return up, [f"the hole ends inside part {top.part}, where the screw's head would have to be: nothing holds the screw"], False
+    if holds is None and not sunk[not up] and _shut(end, not up):
+        return up, [f"the hole ends inside part {end.part} and has no thread, insert or nut: nothing holds the screw"], False
     begins, seated = _head(t, top, up)
     sign = -1.0 if up else 1.0
 
@@ -193,15 +220,15 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     if stop is not None and tip["kind"] == "cone" and end.hole["open"][k] is False:
         stop = tip["low"] if k else tip["high"]              # a drill's point has no room for the screw's end
     stops = [into(end.at(stop))] if stop is not None else []
-    skins = [x for x in (*(end.hole.get("behind") or []), *(end.hole.get("hexagons") or []), *(end.hole.get("nut_slots") or [])) if x["skin"] > hw.NEAR_MM]
+    skins = _skins(end)
     if end.hole["open"][k] is not False and not skins and \
             (past := _first(solids, _along(_on(end, first.d), first.d, far + sign * PAST_END), side)) is not None:
         stops.append(into(far) + past)
     most, shallow = min(stops, default=math.inf), ""
     if holds is None:
-        pocket = nuts[not up]
+        pocket, whose = nuts[not up]
         least = needs = into(far if pocket is None else pocket) + thick
-        what = f"{least:.2f} to go through a nut {'on the face' if pocket is None else 'in the pocket'} of part {end.part} ({least - thick:.2f} clamped, the nut {thick:g})"
+        what = f"{least:.2f} to go through a nut {'on the face' if pocket is None else 'in the pocket'} of part {whose or end.part} ({least - thick:.2f} clamped, the nut {thick:g})"
 
         def does(v):
             return f"goes through the nut, {v - least:.2f} past it" if v >= least - 1e-6 else f"is {least - v:.2f} too short for the nut"

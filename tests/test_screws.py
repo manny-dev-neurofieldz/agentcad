@@ -389,3 +389,41 @@ def test_a_joint_thicker_than_screws_are_long_says_so():
     tall = [cut(b.Pos(0, 0, z) * b.Box(40, 40, 60), *holes(3.4, z - 30, z + 30)) for z in (30, -30)]
     found = judge(asked(*tall), 4)
     assert found["taken"] == 0 and "122.40 to go through a nut" in " ".join(told(found)) and "longer than the usual lengths, which end at 100" in " ".join(told(found))
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("name", ["M3", "M3x8", "M3x12"])
+@pytest.mark.parametrize("above, below, deep, words", [
+    (3.4, 3.4, 6, "has no thread, insert or nut: nothing holds the screw"),
+    (2.5, 3.4, 6, "where the screw's head would have to be: nothing holds the screw"),
+    (3.4, 2.5, 8, None),
+    (3.4, 3.4, 10, None),
+])
+def test_it_is_the_same_joint_whichever_part_is_named_first(turn, name, above, below, deep, words):
+    """No head goes to the bottom of a blind hole."""
+    parts = lid(*holes(above, 0, 4)), base(*holes(below, -deep, 0))
+    one, two = (judge(asked(*pair, name, turn), 4) for pair in (parts, parts[::-1]))
+    assert one["taken"] == two["taken"] and (one["taken"] == 0 or not words), (told(one), told(two))
+    for found, part in ((one, "B"), (two, "A")):
+        assert not words or any(f"ends inside part {part}" in line and words in line for line in told(found)), told(found)
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("deep, taken", [(9, {12: 1, 10: 0, 16: 0}), (10, {12: 1, 10: 0, 16: 1}), (7.3, {12: 0, 10: 0})])
+def test_a_nut_slid_into_a_slot_from_the_side_is_the_screw_s(turn, deep, taken):
+    """4 of lid and 4.7 of the base over the slot, and the nut's 2.4: 11.1 at least; 13 to the bottom of the blind hole."""
+    slot = b.Pos(8.4, 0, -6) * b.Box(23.4, 5.9, 2.6)
+    parts = lid(bore(3.4, 0, 4)), base(bore(3.4, -deep, 0), slot)
+    for pair, part in ((parts, "B"), (parts[::-1], "A")):
+        for long, n in taken.items():
+            found = judge(asked(*pair, f"M3x{long}", turn), 1)
+            assert found["taken"] == n, (long, told(found))
+        assert f"11.10 to go through a nut in the pocket of part {part} (8.70 clamped" in " ".join(told(asked(*pair, "M3", turn)))
+
+
+def test_one_screw_may_be_asked_for_and_a_shallow_hole_names_one_length(capsys, pair):
+    at, say = pair
+    code, out, err = ran(capsys, at / "lid" / "lid.step", at / "base" / "base.step", "--mate", "lid", "--screw", "M3x10", "--screws", "1")
+    assert "1 x M3x10: PASS" in out, out + err
+    top = cut(b.Pos(0, 0, 2.5) * b.Box(40, 40, 5), *holes(3.4, 0, 5))
+    assert told(asked(top, base(*holes(2.5, -3.5, 0))))[-1].endswith("of the usual lengths 8")
