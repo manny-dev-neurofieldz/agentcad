@@ -15,7 +15,7 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 - After any change to a mate's parameters: the same fit again; finalize runs every declared mate and records it (`maceff-agentcad-session`).
 - A mate whose counterpart exists only as a mesh (an STL from OpenSCAD, a vendor, a scan of your own print): `maceff_agentcad fit` takes the STL on either side; its interference is an estimate, labelled as one (section 3.2).
 - A part checked against an original it should match, rather than a part it should fit: `maceff_agentcad compare` (`maceff-agentcad-compare`).
-- A clearance that depends on the material: fit sets the nominal; a printed plate of variants finds the real one (`maceff-agentcad-render-export`).
+- A clearance that depends on the printer and the material: `maceff_agentcad fit --printed LIBRARY` says what earlier prints leave of it (section 4.1); where nothing was measured yet, a printed plate of variants finds the real one (`maceff-agentcad-render-export`).
 
 ## CEP Navigation Guide
 
@@ -49,6 +49,10 @@ A mate stated in one part's program is a hypothesis; only a check with both bodi
 **4 Verdicts**
 - When does a window fail, and when is it unmeasured?
 - What does the overall verdict say, and when does the command exit non-zero?
+
+**4.1 The Gap Once Printed**
+- What is left of a gap when both parts miss their design as earlier prints did?
+- For which gaps does that forecast hold, and what does it leave unchanged?
 
 **5 The Views**
 - Which images does fit write, and how is overlapping material marked?
@@ -141,6 +145,14 @@ A window with a `nominal_mm` gets a verdict: `fail` when its smallest clearance 
 
 The overall verdict of a fit is `fail` (overlap beyond `--allow`, or a failing window), `unmeasured` (the overlap or a declared window could not be measured), `pass` (every declared nominal met) or `measured` (numbers recorded, no nominal declared to judge them by). The command exits 1 when a window fails or the interference exceeds `--allow` (mm^3, default 0), and 2 when the pose or the parts cannot be read.
 
+### 4.1 The Gap Once Printed
+
+A gap as drawn is not the gap in the hand: printed holes come out small and pegs often large. Where a library keeps sizes measured on its prints (`maceff-agentcad-records`, section 3.2), `--printed LIBRARY` says what is left of each window's smallest gap when these two parts miss their design as those prints did: on average, and from the worst hole with the worst peg to the best with the best. A size is measured across, so each side of the gap loses half of what the hole and the peg miss together. `--printer` and `--material` choose the prints, and are needed when the library has more than one kind; they take effect with `--printed`.
+
+- It is for a gap all round or on both sides: a peg in a hole, a tab in a slot. A gap between two flat faces, or along the height of the layers, closes by another amount; `--printed` does not know which kind a window is.
+- A kind that was never measured, holes or outsides, is taken as drawn and named. Parts that touch or overlap as drawn have no gap to take from, and the window says so.
+- It is a forecast from other prints, so it changes neither a verdict nor the exit status. `fit.json` has it under `as_printed`; a record does not keep it.
+
 ## 5 The Views
 
 With `-o`/`--output-dir DIR`, fit writes `fit.json` and its views, part A grey and part B blue in each: `fit_assembled.png` and `fit_exploded.png`, seen from the side B leaves to, where the second draws B away along the axis to that side; `fit_cutaway.png`, both parts cut open along the plane through the mate's axis and key line; and `fit_section_1.png` and `fit_section_2.png`, the two planes that contain the axis. Overlapping material is filled in one flat red in the cutaway and both sections. The frame is A's side of the mate when the pose came from datums; otherwise it is B's bounding-box centre with z as the axis. The numbers on a section's axes count from the mate's axis point; without a mate they are A's own coordinates.
@@ -185,6 +197,18 @@ fit: INTERFERENCE (the bodies overlap)
 ```
 
 The window still reads PASS: a window's verdict guards against too tight a gap within its tolerance, and an overlap reads as a gap near zero. The interference decides, and the command exits 1. The place says how much to take off: 0.05 mm all round, and its box is the whole wall of the hole. The sweep shows the overlap growing with depth from the first millimetres in, a peg too large all along rather than a burr at the bottom. Next: change the part the mate belongs to, and fit again.
+
+The pair as drawn again, and what is left of the gap on a printer whose prints were measured:
+
+```console
+# recipe: fixtures
+$ maceff_agentcad fit examples/peg_plate/source/peg_plate.py examples/peg_plate/source/peg_plate.py --a-define part=plate --b-define part=peg --mate middle_peg --a-mates examples/peg_plate/parts/plate --b-mates examples/peg_plate/parts/peg --printed fixtures/records_library
+window middle_peg: PASS (clearance 0.05 mm; nominal 0.05 +/- 0.05 mm)
+as printed (MK4, PLA: holes 0.15 mm small, outsides 0.05 mm large; 3 size(s) measured):
+window middle_peg: about -0.050 mm left of 0.050 on each side, from -0.055 to -0.045: they would bind
+```
+
+The fit passes as drawn and would bind as printed. Next: decide how much play the pair needs on each side once printed, raise the `clearance` by twice what is missing to get there, and fit again. Here 0.05 mm is missing before there is any gap at all, so 0.05 mm of play takes 0.2 mm more `clearance`: 0.3 instead of 0.1.
 
 A part built in build123d against the STL of its mate: the peg is exported to a mesh, then the plate program is fitted against it with `--map`, the offset seating the peg in the plate's middle hole as the assembly does (3 mm below the plate's centre plane).
 
