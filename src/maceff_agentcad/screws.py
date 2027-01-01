@@ -15,6 +15,8 @@ ACROSS_MM = 10.0
 #: How near (mm) a hole's end must come to the other part to be told as ending on it.
 ON_IT_MM = 1.0
 HELD_TWICE = "both parts hold its thread: the screw keeps them apart as they are and doesn't clamp them, one of them has to let it pass"
+#: The fewest turns of a thread that hold, by the rule of thumb for tapped sheet metal.
+LEAST_TURNS = 3
 #: Lengths (mm) metric screws are commonly sold in.
 USUAL = (3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100)
 
@@ -158,7 +160,8 @@ def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
 
 def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Tuple[bool, List[str], bool]:
     """Whether the head lies on the upper end; what the screw's length has to be, or what one of a given length does; and whether
-    it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole), and not too long. With no length
+    it holds: through the nut, or as far in the thread as a nut is high (all of a shorter hole, but
+    three turns of a thread), and not too long. With no length
     given, whether one of the usual lengths does."""
     t, thick = hw.TABLE[size], hw.TABLE[size]["nut"][1]
     holders = [m for m in members if m.role in ("thread", "insert")]
@@ -194,7 +197,7 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     if end.hole["open"][k] is not False and not skins and \
             (past := _first(solids, _along(_on(end, first.d), first.d, far + sign * PAST_END), side)) is not None:
         stops.append(into(far) + past)
-    most = min(stops, default=math.inf)
+    most, shallow = min(stops, default=math.inf), ""
     if holds is None:
         pocket = nuts[not up]
         least = needs = into(far if pocket is None else pocket) + thick
@@ -206,7 +209,9 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     else:
         step = holds.narrow
         near, ends = sorted((into(holds.at(step["low"])), into(holds.at(step["high"])))) if step else (into(holds.high if up else holds.low), into(holds.low if up else holds.high))
-        needs = min(near + thick, ends)
+        needs, turns = min(near + thick, ends), LEAST_TURNS * t["pitch"]
+        if holds.role == "thread" and ends - near < turns - 1e-6:
+            shallow = f"the hole for its thread is {ends - near:.2f} deep, less than {LEAST_TURNS} turns of it ({turns:g}), and doesn't hold it"
         name = "insert" if holds.role == "insert" else "thread"
         what = f"{near:.2f} clamped, to where its {name} begins in part {holds.part}, {min(ends, most):.2f} to the end of that hole"
 
@@ -219,11 +224,12 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
             [v for v in USUAL if needs - 1e-6 <= v <= most + hw.NEAR_MM][:1]             # a shallow hole: what still holds
     begin = f"with {seated}"
     if long is not None:
-        return up, [f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
-            needs - 1e-6 <= long <= most + hw.NEAR_MM
+        return up, [*filter(None, [shallow]), f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
+            not shallow and needs - 1e-6 <= long <= most + hw.NEAR_MM
     limit = f", {most:.2f} at most" if most < math.inf and holds is None else ""
-    usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else "; no usual length fits" if most < math.inf else ""
-    return up, [f"length, {begin}: {what}{limit}{usual}"], bool(fits)
+    usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else \
+        f"; longer than the usual lengths, which end at {USUAL[-1]}" if needs > USUAL[-1] else "; no usual length fits"
+    return up, [*filter(None, [shallow]), f"length, {begin}: {what}{limit}{usual}"], bool(fits) and not shallow
 
 
 def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:

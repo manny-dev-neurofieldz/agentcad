@@ -330,14 +330,14 @@ def test_a_failing_count_says_when_only_the_pose_is_off(turn):
 
 
 @pytest.mark.parametrize("turn", TURNS[:2])
-@pytest.mark.parametrize("deep, usual, taken", [(1.0, None, 4), (1.5, None, 0), (2.0, None, 0), (2.3, None, 0), (3.0, 8, 4), (3.5, 8, 4), (5.5, 8, 4)])
+@pytest.mark.parametrize("deep, usual, taken", [(1.0, 6, 0), (1.5, None, 0), (2.0, None, 0), (2.3, None, 0), (3.0, 8, 4), (3.5, 8, 4), (5.5, 8, 4)])
 def test_with_no_length_named_a_usual_one_has_to_hold(turn, deep, usual, taken):
     """A lid 5 thick: 6, 8 and 10 are sold, 6.5, 7 and 7.3 are not."""
     top = cut(b.Pos(0, 0, 2.5) * b.Box(40, 40, 5), *holes(3.4, 0, 5))
     found = judge(asked(top, base(*holes(2.5, -deep, 0)), "M3", turn), 4)
     text = " ".join(told(found))
     assert found["taken"] == taken, text
-    assert ("no usual length fits" in text) == (taken == 0) and (usual is None or f"of the usual lengths {usual}" in text), text
+    assert ("no usual length fits" in text) == (taken == 0 and deep != 1.0) and (usual is None or f"of the usual lengths {usual}" in text), text
     for long in (6, 8, 10):
         named = judge(asked(top, base(*holes(2.5, -deep, 0)), f"M3x{long}", turn), 4)
         assert not (named["taken"] and not taken), (long, told(named))
@@ -372,3 +372,20 @@ def test_two_sides_that_agree_are_one_and_finalize_reads_a_part_s_side(capsys, p
     (at / "maceff-agentcad.toml").write_text('[mates.lid]\nparts = ["lid", "base"]\nscrew = "M3x8"\nscrews = 4\n', encoding="utf-8")
     code, out, err = ran(capsys, at / "lid" / "lid.step", at / "base" / "base.step", "--mate", "lid")
     assert code == 2 and "4 x M3x8" in err and "4 x M3x10" in err            # the assembly's against the part's
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("name, wide, thick, taken", [("M3", 2.5, 1.5, 4), ("M3", 2.5, 1.45, 0), ("M3x20", 2.5, 1.45, 0), ("M5", 4.2, 2.4, 4), ("M5", 4.2, 2.3, 0), ("M3", 4.0, 1.0, 4)])
+def test_a_thread_has_three_turns_at_least_and_an_insert_needs_none(turn, name, wide, thick, taken):
+    sheet = cut(b.Pos(0, 0, -thick / 2) * b.Box(40, 40, thick), *(holes(wide, -thick, 0) if wide != 4.0 else []))
+    if wide == 4.0:                              # a blind hole for an insert, in a thicker part
+        sheet = base(*holes(wide, -thick, 0))
+    found = judge(asked(lid(*holes(5.5 if name == "M5" else 3.4, 0, 4)), sheet, name, turn), 4)
+    text = " ".join(told(found))
+    assert found["taken"] == taken and ("less than 3 turns of it" in text) == (taken == 0), text
+
+
+def test_a_joint_thicker_than_screws_are_long_says_so():
+    tall = [cut(b.Pos(0, 0, z) * b.Box(40, 40, 60), *holes(3.4, z - 30, z + 30)) for z in (30, -30)]
+    found = judge(asked(*tall), 4)
+    assert found["taken"] == 0 and "122.40 to go through a nut" in " ".join(told(found)) and "longer than the usual lengths, which end at 100" in " ".join(told(found))
