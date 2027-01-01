@@ -1,0 +1,73 @@
+# The record of one printed size coupon. Copy this folder into your parts library, for example to
+# print_jobs/<day>_<printer>_<material>_size_coupon/, and fill in what is empty.
+
+[job]
+date = ""                     # the day you staged it, as 2026-01-31
+printer = ""                  # the same word in every record of this printer
+material = ""                 # PLA, PETG, ...
+settings = ""                 # nozzle, layer height, slicer profile: another setting gives another miss
+
+[outcome]
+date_printed = ""
+verdict = ""                  # success | partial | failed
+
+[[item]]
+part = "size_coupon"
+quantity = 1
+
+# One reading, or better one along x and one along y: measured_mm = [5.81, 5.84]
+# Holes: from above, with the inner jaws. Posts: halfway up. Leave a size out by deleting its table.
+
+[[item.measured]]
+what = "hole 4"
+kind = "hole"
+designed_mm = 4.0
+measured_mm = []
+
+[[item.measured]]
+what = "hole 6"
+kind = "hole"
+designed_mm = 6.0
+measured_mm = []
+
+[[item.measured]]
+what = "hole 10"
+kind = "hole"
+designed_mm = 10.0
+measured_mm = []
+
+[[item.measured]]
+what = "hole 16"
+kind = "hole"
+designed_mm = 16.0
+measured_mm = []
+
+[[item.measured]]
+what = "post 4"
+kind = "outside"
+designed_mm = 4.0
+measured_mm = []
+
+[[item.measured]]
+what = "post 6"
+kind = "outside"
+designed_mm = 6.0
+measured_mm = []
+
+[[item.measured]]
+what = "post 10"
+kind = "outside"
+designed_mm = 10.0
+measured_mm = []
+
+[[item.measured]]
+what = "post 16"
+kind = "outside"
+designed_mm = 16.0
+measured_mm = []
+
+[[item.measured]]
+what = "height, plate and post"
+kind = "height"
+designed_mm = 13.0
+measured_mm = []

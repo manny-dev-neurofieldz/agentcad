@@ -94,6 +94,7 @@ flowchart TB
 - [Reference](docs/reference.md): every engine, command family and convention in full.
 - Policies: `maceff_agentcad policy list`, then `navigate` and `read`; [how they are written](docs/reference.md#policies).
 - [Cold-start acceptance](docs/reference.md#cold-start-acceptance-before-a-release): the pre-release test that an agent arriving cold can use the tool.
+- [The size coupon](examples/size_coupon/README.md): a 21-minute print to measure before a clearance is chosen; it says by how much your printer misses.
 - [The gallery](https://manny-dev-neurofieldz.github.io/maceff-agentcad/): every example built by CI, each with its viewer.
 - [Where the guidance came from](docs/policy_ledger.md).
 

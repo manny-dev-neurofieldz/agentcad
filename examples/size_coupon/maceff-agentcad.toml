@@ -1,0 +1,9 @@
+[project]
+name = "size_coupon"
+engine = "build123d"
+description = "A small plate with holes and posts of known size: print it, measure it, and learn by how much the printer misses"
+[output]
+base_dir = ".."
+sub_dir = "."
+image_size = 512
+default_views = ["iso", "front", "top", "right"]
