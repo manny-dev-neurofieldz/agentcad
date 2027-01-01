@@ -17,6 +17,8 @@ PAST_END = 0.01
 _GRID = 9
 #: The part of a full turn from which a hollow cylinder is a hole with its side open: more than a slot's round end.
 MOSTLY = 0.55
+#: The thickest layer (mm) between a hole and its pocket that is taken for one printed as a bridge, to be drilled through.
+BRIDGE_MM = 0.6
 #: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
 SIDE_LEAST = 0.4
 #: The surfaces a round hole is made of.
@@ -121,6 +123,29 @@ def _chains(pieces: Sequence[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
         else:
             out.append([p])
     return out
+
+
+class _Material:
+    """A solid asked many times whether a place lies in it: made ready once, which is most of the work of asking."""
+
+    def __init__(self, solid):
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+        self._ask = BRepClass3d_SolidClassifier(solid.wrapped)
+        self._line = IntCurvesFace_ShapeIntersector()
+        self._line.Load(solid.wrapped, 1e-6)
+
+    def is_inside(self, p, tolerance: float) -> bool:
+        from OCP.gp import gp_Pnt
+        from OCP.TopAbs import TopAbs_State
+        self._ask.Perform(gp_Pnt(*p), tolerance)
+        return self._ask.State() == TopAbs_State.TopAbs_IN or self._ask.IsOnAFace()
+
+    def is_open(self, p, way) -> bool:
+        """Whether nothing of the solid lies in a direction from a place outside it."""
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        self._line.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*way)), 0.0, 1e6)
+        return self._line.NbPnt() == 0
 
 
 def _inside(solid, p) -> bool:
@@ -258,12 +283,87 @@ def _way_out(solid, foot, d, pocket: Mapping[str, Any], above: bool, rounds, oth
     return {**pocket, "mouth": t, "floor": pocket["low"] if above else pocket["high"], "way": min(widths, default=None)}
 
 
+def _parted(solid, foot, d, hole: Tuple[float, float], pocket: Tuple[float, float]) -> Optional[Tuple[bool, float]]:
+    """Whether a pocket begins where a hole ends, or behind a thin layer: on which side (True: further along the axis)
+    and how much material lies between on the axis (0 where they meet, or where the layer leaves the axis open)."""
+    for above, gap, middle in ((True, pocket[0] - hole[1], (pocket[0] + hole[1]) / 2), (False, hole[0] - pocket[1], (hole[0] + pocket[1]) / 2)):
+        if abs(gap) < SAME_MM:
+            return above, 0.0
+        if 0 < gap <= BRIDGE_MM + 1e-6:
+            return above, gap if _inside(solid, _along(foot, d, middle)) else 0.0
+    return None
+
+
+def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole: Tuple[float, float], six) -> List[Dict[str, Any]]:
+    """The slots at a hole's ends that a nut is pushed into from the side: two walls along the axis that face each other
+    at one distance from it, open to the outside at one end or both. ``width`` between the walls, ``low`` and ``high``
+    along the axis, ``room``, the widest nut (across its flats) that sits on the axis with two flats along the walls,
+    ``from``, the open ends, and ``roof``, whether material lies over it, away from the hole."""
+    walls = []
+    for f in flat:
+        away = -_dot([a - b for a, b in zip(f["place"], foot)], f["normal"])
+        if away < SAME_MM or abs(_dot(f["normal"], d)) > 1e-4 or not f["corners"]:
+            continue
+        n = f["normal"]
+        w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+        beside = [_dot([a - b for a, b in zip(c, foot)], w) for c in f["corners"]]
+        if min(beside) < SAME_MM and max(beside) > -SAME_MM:       # one that begins at the axis, at a round end, counts
+            along = [_dot(c, d) for c in f["corners"]]
+            walls.append({"away": away, "low": min(along), "high": max(along), "normal": n, "way": w})
+    out = []
+    for i, a in enumerate(walls):
+        b = next((b for b in walls[i + 1:] if _dot(a["normal"], b["normal"]) < -1 + 1e-6
+                  and all(abs(a[k] - b[k]) < SAME_MM for k in ("away", "low", "high"))), None)
+        met = b and _parted(solid, foot, d, hole, (a["low"], a["high"]))
+        if not met or any(abs(x["low"] - a["low"]) < SAME_MM for x in six):
+            continue
+        above, skin = met
+        low, high, half, n, w = a["low"], a["high"], a["away"], a["normal"], a["way"]
+
+        def at(t, s, e):
+            return tuple(p + s * x + e * y for p, x, y in zip(_along(foot, d, t), w, n))
+
+        def sits(flats):
+            r, e = flats / math.sqrt(3), flats / 2
+            ring = [(r, 0.0), (r / 2, e), (-r / 2, e), (-r, 0.0), (-r / 2, -e), (r / 2, -e)]
+            ring += [((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in zip(ring, ring[1:] + ring[:1])]
+            return not any(_inside(solid, at((low + high) / 2, 0.999 * s, 0.999 * u)) for s, u in ring)
+
+        ways = [way for way in (w, tuple(-x for x in w)) if all(
+            not _inside(solid, at(t, 0.0, e)) and solid.is_open(at(t, 0.0, e), way)
+            for t in (low + 0.02 * (high - low), high - 0.02 * (high - low)) for e in (-0.98 * half, 0.0, 0.98 * half))]
+        if not ways:
+            continue
+        least, most = 0.0, 2 * half
+        if not sits(most):
+            while most - least > 1e-3:
+                mid = (least + most) / 2
+                least, most = (mid, most) if sits(mid) else (least, mid)
+        over = high + PAST_END if above else low - PAST_END
+        out.append({"width": 2 * half, "low": low, "high": high, "room": most, "from": ways, "skin": skin,
+                    "roof": all(_inside(solid, at(over, 0.0, e)) for e in (-0.95 * half, 0.95 * half))})
+    return out
+
+
+def _behind(solid, foot, d, holes: Sequence[Dict[str, Any]]) -> None:
+    """To each hole of an axis, the wider ones that begin behind a thin layer: a head's pocket over a printed bridge."""
+    def widths(h):
+        r = [min(p["r_low"], p["r_high"]) for p in h["steps"] if p["kind"] == "cylinder"]
+        return min(r), max(r)
+    for h in holes:
+        for k in holes:
+            met = h is not k and _parted(solid, foot, d, (h["low"], h["high"]), (k["low"], k["high"]))
+            if met and widths(k)[0] > widths(h)[0] - SAME_MM and widths(k)[1] > widths(h)[1] + SAME_MM:
+                h["behind"].append({"above": met[0], "skin": met[1], "hole": k})
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
+    solid = _Material(solid)
     found, halves = [], []
     for foot, d in _axes(faces):
         pieces = [p for f in faces if (p := _on_axis(f, foot, d))]
-        six, rounds = hexagons(flat, foot, d), _whole_pieces([p for p in pieces if p["hollow"]])
+        six, rounds, first = hexagons(flat, foot, d), _whole_pieces([p for p in pieces if p["hollow"]]), len(found)
         for hollow in (True, False):
             for chain in _chains(_whole_pieces([p for p in pieces if p["hollow"] is hollow])):
                 straight = [p for p in chain if p["kind"] in ("cylinder", "cone")]
@@ -276,8 +376,10 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                 found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
                               "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
                                             _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None,
-                              "hexagons": [_way_out(solid, foot, d, x, abs(x["low"] - high) < SAME_MM, rounds, six) for x in six
-                                           if abs(x["low"] - high) < SAME_MM or abs(x["high"] - low) < SAME_MM] if what == "hole" else []})
+                              "hexagons": [{**_way_out(solid, foot, d, x, met[0], rounds, six), "skin": met[1]} for x in six
+                                           if (met := _parted(solid, foot, d, (low, high), (x["low"], x["high"])))] if what == "hole" else [],
+                              "nut_slots": nut_slots(solid, flat, foot, d, (low, high), six) if what == "hole" else [], "behind": []})
+        _behind(solid, foot, d, [h for h in found[first:] if h["what"] == "hole" and any(p["kind"] == "cylinder" for p in h["steps"])])
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01

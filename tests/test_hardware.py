@@ -360,6 +360,87 @@ def test_other_pockets_are_no_nuts(b):
     assert len(_judged(b, b.Cylinder(1.7, 10), beside)["holes"][0]["says"]) == 1
 
 
+def _block_says(b, *tools, turn=(0, 0, 0), size="M3", printed=None):
+    """What a block from 0 to 10 with these cut out says of a screw, hole by hole, and the widths it leaves aside."""
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(0, 0, 5) * b.Box(20, 20, 10)
+    for tool in tools:
+        shape = shape - tool
+    found = hardware.in_part(size, read_holes(b.Rot(*turn) * shape), printed)
+    return [h["says"] for h in found["holes"]], found["others"]
+
+
+def _bore(b, across, low, high):
+    return b.Pos(0, 0, (low + high) / 2) * b.Cylinder(across / 2, high - low)
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (180, 0, 0), (31, 20, 7)])
+def test_pockets_behind_a_printed_bridge_are_told_with_their_hole(b, turn):
+    """A hole closed by 0.3 below a head's pocket and by 0.2 above a nut's: both are its own, and neither is left over."""
+    says, others = _block_says(b, _bore(b, 3.4, 2.6, 6.7), _bore(b, 6.2, 7, 10), _hex(b, 5.7, 0, 2.4), turn=turn)
+    assert says == [["passes, as in a normal hole (3.4)",
+                     "its 6.20 pocket, behind 0.30 of material, takes a socket head, flush; a button head, 1.35 below the face",
+                     "its six-sided pocket, 5.70 across the flats, behind 0.20 of material, takes the nut with 0.20 of play, flush",
+                     hardware.BRIDGED]]
+    assert others == []
+
+
+def test_a_wall_is_no_bridge_and_an_open_one_is_no_material(b):
+    assert _block_says(b, _bore(b, 3.4, 3.4, 10), _hex(b, 5.7, 0, 2.4)) == ([["passes, as in a normal hole (3.4)"]], [])
+    says, others = _block_says(b, _bore(b, 3.4, 0, 6), _bore(b, 6.2, 7, 10))
+    assert len(says[0]) == 1 and others == [6.2]
+    # the layer in two steps: a square as wide as the hole first
+    stepped = _block_says(b, _bore(b, 3.4, 2.8, 10), _hex(b, 5.7, 0, 2.4), b.Pos(0, 0, 2.6) * b.Box(3.4, 3.4, 0.4))[0]
+    assert stepped == [["passes, as in a normal hole (3.4)", "its six-sided pocket, 5.70 across the flats, takes the nut with 0.20 of play, flush"]]
+
+
+def _side_slot(b, wide, high, end):
+    """A slot from +x at height 4: square with its end at ``end``, or with a nut's own corner behind the hole (None)."""
+    run = b.Pos(10, 0, 4 + high / 2) * b.Box(20, wide, high)
+    if end is None:
+        return run + _hex(b, wide, 4, 4 + high)
+    return b.Pos((20 + end) / 2, 0, 4 + high / 2) * b.Box(20 - end, wide, high)
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (20, 30, 40)])
+@pytest.mark.parametrize("wide, high, end, words", [
+    (5.7, 2.7, None, "takes the nut with 0.20 of play and 0.30 along the screw"),
+    (5.7, 2.7, -3.3, "takes the nut with 0.20 of play and 0.30 along the screw"),
+    (5.7, 2.7, -3.0, "ends too close behind the hole: the nut (5.5) doesn't get over it"),
+    (5.7, 2.2, None, "is too low for the nut (2.4 thick)"),
+    (5.4, 2.7, None, "is too narrow for the nut (5.5)"),
+    (6.1, 2.7, None, "takes the nut, which may turn in it (6.01 across its corners at least) and 0.30 along the screw"),
+    (6.5, 2.7, None, "lets the nut (5.5) turn and 0.30 along the screw")])
+def test_a_slot_takes_the_nut_from_the_side(b, turn, wide, high, end, words):
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), _side_slot(b, wide, high, end), turn=turn)
+    assert len(says) == 2 and all(len(s) == 2 and s[1].endswith(words) for s in says)       # the hole over it and the one under it
+    if turn == (0, 0, 0):
+        assert says[0][1] == f"its slot from +x, {wide:.2f} wide and {high:.2f} high, {words}"
+
+
+@pytest.mark.parametrize("turn", [0, 180])
+@pytest.mark.parametrize("back, words", [(0, "ends too close behind the hole"), (0.5, "ends too close behind the hole"), (1.5, "takes the nut with")])
+def test_a_round_end_on_the_hole_keeps_the_nut_off_it(b, turn, back, words):
+    """A slot drawn with a slot tool round the hole's own axis: the nut's corner meets the round end before the nut is over the hole."""
+    slot = b.Pos((20 - back) / 2, 0, 5.35) * b.Box(20 + back, 5.7, 2.7) + b.Pos(-back, 0, 5.35) * b.Cylinder(2.85, 2.7)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), slot, turn=(0, 0, turn))
+    assert len(says) == 2 and all(words in s[1] for s in says)
+
+
+def test_a_channel_holds_the_nut_and_a_closed_room_is_not_told(b):
+    channel = b.Pos(0, 0, 8.75) * b.Box(20, 5.7, 2.5)
+    assert _block_says(b, _bore(b, 3.4, 0, 10), channel)[0] == [
+        ["passes, as in a normal hole (3.4)", "its channel from +x and -x, 5.70 wide and 2.50 high, takes the nut with 0.20 of play, 0.10 below the face"]]
+    assert _block_says(b, _bore(b, 3.4, 0, 10), b.Pos(0, 0, 9.5) * b.Box(20, 5.7, 1))[0] == [["passes, as in a normal hole (3.4)"]]    # too flat
+    for other in (b.Box(8, 5.7, 2.7), b.Box(20, 9, 2.7)):       # closed on all sides; a channel of the part
+        assert all(len(s) == 1 for s in _block_says(b, _bore(b, 3.4, 0, 10), b.Pos(0, 0, 5) * other)[0])
+
+
+def test_a_slot_is_judged_as_printed(b):
+    says, _ = _block_says(b, _bore(b, 3.6, 0, 10), _side_slot(b, 5.7, 2.7, None), printed=SMALL)
+    assert all("5.55 wide" in s[1] and "takes the nut with 0.05 of play" in s[1] for s in says)
+
+
 def test_a_thread_holes_own_mouth_is_no_pocket(b):
     found = _judged(b, b.Cylinder(1.25, 10), b.Pos(0, 0, 4) * b.Cylinder(1.7, 2))["holes"][0]
     assert found["says"] == ["its thread can be cut here (2.5 wanted)"]
@@ -378,3 +459,21 @@ def test_the_part_is_asked_from_the_command(capsys, tmp_path, b):
     assert code == 0 and "once printed" in out
     code, out, err = _run(capsys, "M3", "--part", tmp_path / "none.step")
     assert code == 2 and err.startswith("Error: ")
+
+
+def test_bridged_pockets_and_slots_in_rows_are_each_their_own_holes(b):
+    """Rows of slots to both sides, and a grid of bridged holes: no neighbour's wall is taken for one of this hole's."""
+    from maceff_agentcad.holes import read_holes
+
+    plate = b.Pos(0, 0, 5) * b.Box(24, 60, 10)
+    slots = plate
+    for y, turned in ((-20, 0), (-8, 180), (4, 0), (16, 180)):
+        slots = slots - b.Pos(0, y, 0) * _bore(b, 3.4, 0, 10) - b.Pos(0, y, 0) * b.Rot(0, 0, turned) * _side_slot(b, 5.7, 2.7, None)
+    found = hardware.in_part("M3", read_holes(slots))["holes"]
+    assert [(h["count"], h["says"][1][:17]) for h in found] == [(2, "its slot from +x,"), (2, "its slot from -x,")] * 2
+    bridged = plate
+    for x in (-6, 6):
+        for y in (-20, -10, 0, 10, 20):
+            bridged = bridged - b.Pos(x, y, 0) * (_bore(b, 3.4, 2.6, 6.7) + _bore(b, 6.2, 7, 10) + _hex(b, 5.7, 0, 2.4))
+    found = hardware.in_part("M3", read_holes(bridged))
+    assert [(h["count"], len(h["says"])) for h in found["holes"]] == [(10, 4)] and found["others"] == []
