@@ -449,3 +449,19 @@ def test_b_is_seen_in_both_views_and_leaves_to_its_own_side(tmp_path, axis):
         middle = [np.array([ij.mean() for ij in np.nonzero(seen)]) for seen in (blue, grey)]
         apart[name] = np.linalg.norm(middle[0] - middle[1]) / grey.sum() ** 0.5                 # in sizes of A as drawn
     assert apart["exploded"] > 1.3 * apart["assembled"]
+
+
+def test_the_cutaway_shows_the_whole_pair_wherever_its_mate_is(tmp_path):
+    """The mate's axis at one end of a long plate: the other end is in the picture too."""
+    pytest.importorskip("pyvista")
+    import numpy as np
+    from PIL import Image
+    from build123d import Box, Cylinder, Pos
+    from maceff_agentcad.fit import render_cut
+    plate, peg = Box(120, 20, 6) - Pos(-50, 0, 0) * Cylinder(2.5, 6), Pos(-50, 0, 0) * Cylinder(2.4, 14)
+    made = render_cut(plate, peg, tmp_path, ((-50, 0, 0), (1, 0, 0), (0, 0, 1)))
+    if "cutaway" not in made:
+        pytest.skip("no cutaway on this machine")
+    dark = np.asarray(Image.open(made["cutaway"]).convert("L")) < 250
+    assert dark.any() and not (dark[0].any() or dark[-1].any() or dark[:, 0].any() or dark[:, -1].any())
+    assert np.ptp(np.nonzero(dark.any(axis=0))[0]) > 0.6 * dark.shape[1]

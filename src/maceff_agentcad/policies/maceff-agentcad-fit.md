@@ -172,7 +172,7 @@ screw = "M3x12"
 screws = 4
 ```
 
-- A place counts when the screw goes through both parts as they are posed and holds: through the whole nut, or as deep in the thread or the insert as a nut is high (2.4 for an M3), or all of a hole that is shorter. One that is too long for its hole, binds, or is threaded in both parts doesn't count. With no length named, a place counts when one of the usual lengths would do; name an unusual one to have it judged.
+- A place counts when the screw goes through both parts as they are posed and holds: through the whole nut, or as deep in the thread or the insert as a nut is high (2.4 for an M3), or all of a hole that is shorter. A hole for a thread less than three turns deep (1.5 for an M3) doesn't hold, a rule of thumb for tapped sheet metal. One that is too long for its hole, binds, or is threaded in both parts doesn't count. With no length named, a place counts when one of the usual lengths would do; name an unusual one to have it judged.
 - One side of the mate may say it, or the assembly. Where two of them say it and differ, that is an error that names both, and `session finalize` leaves the mate unfitted and says why.
 - Fewer places than `screws` is a `fail`, and the command exits 1. More is a pass, and the count is told.
 - A nut's height is the least that holds. A thread cut straight into plastic wants more, twice the screw's diameter as a rule of thumb: read how far the screw reaches from the place's own line.
