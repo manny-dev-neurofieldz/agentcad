@@ -24,7 +24,12 @@ BRIDGE_MM = 0.6
 SIDE_LEAST = 0.4
 #: How far over a face (mm) material beside a hole is looked for: at a wall's foot, and just under the tops of the heads and
 #: nuts of M2 to M8, which are 1.6 to 8 high.
-WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.9, 5.9, 7.9)
+WALL_AT_MM = (0.1, 1.5, 1.9, 2.3, 2.9, 3.9, 4.6, 4.9, 5.9, 6.7, 7.9)
+#: At how many depths of a hole the material round it is measured.
+_SHELL_AT = 15
+#: A face this square to a hole lies across it, as the slope round its mouth does (the cosine of 46 degrees, so that a chamfer
+#: of 45 is one for certain); a flat one squarer than the second number is level, a step and not a slope.
+_SLOPES, _LEVEL = math.cos(math.radians(46)), 0.9998
 #: In how many directions round a hole a wall is looked for.
 _ROUND_ABOUT = 96
 #: The surfaces a round hole is made of.
@@ -156,6 +161,22 @@ class _Material:
         from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
         self._line.Perform(gp_Lin(gp_Pnt(*p), gp_Dir(*way)), 0.0, 1e6)
         return min((self._line.WParameter(i) for i in range(1, self._line.NbPnt() + 1)), default=None)
+
+    def meets(self, p, way, d) -> Tuple[float, float, bool]:
+        """How far it is in a direction to the first of the solid, infinite where nothing is, how square the surface there
+        stands to the direction ``d``, 1 for a floor and 0 for a wall along it, and whether it is flat."""
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.GeomAbs import GeomAbs_SurfaceType
+        from OCP.gp import gp_Pnt, gp_Vec
+        if (far := self.reach(p, way)) is None:
+            return math.inf, 0.0, False
+        i = min(range(1, self._line.NbPnt() + 1), key=self._line.WParameter)
+        at, along_u, along_v = gp_Pnt(), gp_Vec(), gp_Vec()
+        face = BRepAdaptor_Surface(self._line.Face(i))
+        face.D1(self._line.UParameter(i), self._line.VParameter(i), at, along_u, along_v)
+        n = along_u.Crossed(along_v)
+        square = abs(_dot((n.X(), n.Y(), n.Z()), d)) / n.Magnitude() if n.Magnitude() > 1e-12 else 0.0
+        return far, square, face.GetType() == GeomAbs_SurfaceType.GeomAbs_Plane
 
 
 def _inside(solid, p) -> bool:
@@ -382,6 +403,35 @@ def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
     return out
 
 
+def _in_the_mouth(solid: _Material, p, d, t: float, low: float, high: float) -> bool:
+    """Whether a place beside a hole is out of the material because the face the hole opens in slopes: nothing lies between
+    it and the hole's end, and a slope is met the other way. A step beside the hole, or a side left open, is no slope."""
+    for way, end in ((1.0, high - t), (-1.0, t - low)):
+        if solid.meets(p, [way * c for c in d], d)[0] > end - SAME_MM:
+            _, square, flat = solid.meets(p, [-way * c for c in d], d)
+            if square > _SLOPES and not (flat and square > _LEVEL):
+                return True
+    return False
+
+
+def _shell(solid: _Material, foot, d, low: float, high: float, radius: float) -> float:
+    """The least material round a hole of this radius between two places on its axis, square to it; infinite where it goes on
+    for good, 0 where the hole's side is open. What ends at a face that lies more across the hole than along it isn't
+    counted: that is the slope or the chamfer round the hole's mouth, not a wall beside it."""
+    least = math.inf
+    for k in range(_SHELL_AT):
+        t = low + (high - low) * (k + 0.5) / _SHELL_AT
+        middle, *rim = _over_the_end(foot, d, t, (radius + PAST_END) / 0.8, _ROUND_ABOUT)
+        for p in rim:
+            if _inside(solid, p):
+                far = solid.reach(p, way := [a - b for a, b in zip(p, middle)])
+                if far is not None and far + PAST_END < least and solid.meets(p, way, d)[1] <= _SLOPES:
+                    least = far + PAST_END
+            elif least > 0 and not _in_the_mouth(solid, p, d, t, low, high):
+                least = 0.0
+    return least
+
+
 def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[Dict[str, Any]]]:
     """The nearest material that stands over the face round each end of a hole: ``away``, how far from the axis at each
     height over the face (``WALL_AT_MM``, those where some is), and
@@ -431,6 +481,7 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
         _behind(solid, foot, d, here)
         for h in here:
             h["stops"] = _stops(solid, h)
+            h["shell"] = cache(partial(_shell, solid, foot, d))
             h["walls"] = cache(partial(_walls, solid, h))          # slow to measure, and asked for a few holes only
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces

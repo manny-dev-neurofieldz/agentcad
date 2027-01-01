@@ -597,6 +597,92 @@ def test_an_overhang_counts_up_to_the_height_of_the_head(b, size, bore, from_, f
     assert says == ([f"at its +z end material stands {far:.2f} from its axis: {lacks}"] if lacks else [])
 
 
+@pytest.mark.parametrize("turn", [(0, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("what, least", [("middle", None), ("boss", None), ("edge", 1.2), ("thin boss", 1.0), ("neighbour", 0.8), ("cross bore", 0.5), ("open", 0.0)])
+def test_an_insert_wants_material_round_its_hole(b, turn, what, least):
+    from maceff_agentcad.holes import read_holes
+    block = b.Pos(0, 0, 5) * b.Box(40, 20, 10)
+    hole = _bore(b, 4, 2, 10)
+    shape = {"middle": lambda: block - hole, "edge": lambda: block - b.Pos(16.8, 0, 0) * hole, "open": lambda: block - b.Pos(18.5, 0, 0) * hole,
+             "boss": lambda: block + _bore(b, 7.2, 10, 18) - _bore(b, 4, 8, 18), "thin boss": lambda: block + _bore(b, 6, 10, 18) - _bore(b, 4, 8, 18),
+             "neighbour": lambda: block - b.Pos(-2.4, 0, 0) * hole - b.Pos(2.4, 0, 0) * hole,
+             "cross bore": lambda: block - hole - b.Pos(4, 0, 5) * b.Rot(90, 0, 0) * b.Cylinder(1.5, 20)}[what]()
+    found = hardware.in_part("M3", read_holes(b.Rot(*turn) * shape))["holes"]
+    says = next(h["says"] for h in found if h["drawn_mm"] == 4)
+    thin = [float(w.split()[1]) for w in says if "material round" in w]
+    assert thin == ([] if least is None else [pytest.approx(least, abs=0.03)])
+    assert not thin or says[-1].endswith("of material round its 4.00 hole at the thinnest: an insert wants 1.6")
+
+
+def test_a_pocket_for_an_insert_wants_material_too_and_a_plain_hole_does_not(b):
+    edge = b.Pos(7, 0, 0)
+    says, _ = _block_says(b, edge * _bore(b, 3.4, 0, 10), edge * _bore(b, 4, 5, 10))
+    assert says[0][-1] == "only 1.00 of material round its 4.00 pocket at the thinnest: an insert wants 1.6"
+    assert len(_block_says(b, edge * _bore(b, 3.4, 0, 10))[0][0]) == 1
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("what, least", [
+    ("slanted 3", None), ("slanted 10", None), ("slanted 20", None), ("slanted 40", None), ("slanted 45", None), ("slanted 50", 0.0),
+    ("slanted, blind", None), ("slanted and near an edge", 1.0), ("slanted at the far end", None), ("blind over a slanted back", None),
+    ("rod of 10", None), ("ball", None), ("rod of 4", 0.98), ("rod of 10, blind", None),
+    ("chamfered boss", None), ("rounded boss", None), ("thin chamfered boss", 1.0), ("cone of 10", 1.1), ("cone of 30", 0.7),
+    ("in a recess", None), ("beside a step", 0.0), ("groove", 0.0), ("round groove", 0.0), ("groove under a slant", 0.0),
+    ("into a tube", None), ("into a tube near its end", 1.0), ("into a ball", None), ("into a round trough", None)])
+def test_the_slope_round_a_mouth_is_no_thin_wall(b, turn, what, least):
+    """Shapes by Bez and by the author: what slopes at the mouth is left out, what is thin or open beside the hole is not."""
+    from maceff_agentcad.holes import read_holes
+    block, through = b.Box(40, 40, 20), b.Cylinder(2, 80)
+    blind = b.Pos(0, 0, 6) * b.Cylinder(2, 20)
+
+    def slanted(a):
+        return block - b.Rot(0, a, 0) * b.Pos(0, 0, 40) * b.Box(200, 200, 80)
+
+    def boss(top, r=4.0):
+        return b.Pos(0, 0, -7) * b.Box(30, 30, 6) + top(b.Pos(0, 0, 0) * b.Cylinder(r, 12)) - b.Pos(0, 0, 3) * b.Cylinder(2, 14)
+
+    def rim(solid):
+        return solid.edges().group_by(b.Axis.Z)[-1]
+
+    if what.split()[0] == "slanted" and what.split()[1].isdigit():
+        shape = b.Rot(0, int(what.split()[1]), 0) * b.Box(70, 70, 20) - through
+    else:
+        shape = {
+            "slanted, blind": lambda: slanted(20) - blind,
+            "slanted and near an edge": lambda: slanted(20) - b.Pos(0, 17, 0) * through,
+            "slanted at the far end": lambda: block - b.Rot(0, 25, 0) * b.Pos(0, 0, -42) * b.Box(200, 200, 80) - through,
+            "blind over a slanted back": lambda: block - b.Rot(0, 25, 0) * b.Pos(0, 0, -42) * b.Box(200, 200, 80) - b.Pos(0, 0, 10) * b.Cylinder(2, 19),
+            "rod of 10": lambda: b.Rot(0, 90, 0) * b.Cylinder(10, 40) - through, "ball": lambda: b.Sphere(12) - b.Pos(0, 0, 10) * b.Cylinder(2, 20),
+            "rod of 4": lambda: b.Rot(0, 90, 0) * b.Cylinder(4, 40) - through,
+            "rod of 10, blind": lambda: b.Rot(0, 90, 0) * b.Cylinder(10, 40) - b.Pos(0, 0, 8) * b.Cylinder(2, 16),
+            "chamfered boss": lambda: boss(lambda c: b.chamfer(rim(c), 1.0)), "rounded boss": lambda: boss(lambda c: b.fillet(rim(c), 1.0)),
+            "thin chamfered boss": lambda: boss(lambda c: b.chamfer(rim(c), 0.5), 3.0),
+            "cone of 10": lambda: b.Cone(3.05 + 12 * 0.17633, 3.05, 12) - b.Pos(0, 0, 3) * b.Cylinder(2, 14),
+            "cone of 30": lambda: b.Cone(2.5 + 12 * 0.57735, 2.5, 12) - b.Pos(0, 0, 3) * b.Cylinder(2, 14),
+            "in a recess": lambda: block - b.Pos(0, 0, 8) * b.Cylinder(2.8, 8) - blind,
+            "into a tube": lambda: b.Cylinder(12, 40) - b.Cylinder(6, 40) - b.Pos(10, 0, 0) * b.Rot(0, 90, 0) * b.Cylinder(2, 12),
+            "into a tube near its end": lambda: b.Cylinder(12, 40) - b.Cylinder(6, 40) - b.Pos(10, 0, 17) * b.Rot(0, 90, 0) * b.Cylinder(2, 12),
+            "into a ball": lambda: block - b.Pos(0, 0, -2) * b.Sphere(5) - b.Pos(0, 0, 8) * b.Cylinder(2, 14),
+            "into a round trough": lambda: block - b.Pos(0, 0, 12) * b.Rot(90, 0, 0) * b.Cylinder(6, 50) - b.Pos(0, 0, 4) * b.Cylinder(2, 16),
+            "beside a step": lambda: block - b.Pos(11, 0, 8) * b.Box(20, 50, 8) - b.Pos(2, 0, 2) * b.Cylinder(2, 20),
+            "groove": lambda: block - blind - b.Pos(11, 0, 2) * b.Box(20, 50, 3),
+            "round groove": lambda: block - blind - b.Pos(2.5, 0, 2) * b.Rot(90, 0, 0) * b.Cylinder(1.5, 50),
+            "groove under a slant": lambda: slanted(20) - b.Pos(0, 0, 0) * b.Cylinder(2, 16) - b.Pos(11, 0, -4) * b.Box(20, 50, 2)}[what]()
+    found = hardware.in_part("M3", read_holes(b.Rot(*turn) * shape))["holes"]
+    says = next(h["says"] for h in found if h["drawn_mm"] == 4)
+    thin = [float(w.split()[1]) for w in says if "material round" in w]
+    assert thin == ([] if least is None else [pytest.approx(least, abs=0.1)])
+
+
+@pytest.mark.parametrize("size, bore, from_, far", [("M5", 5.5, 4.2, 3.5), ("M8", 9.0, 6.2, 5.0)])
+def test_an_overhang_just_under_the_top_of_a_nut_counts(b, size, bore, from_, far):
+    from maceff_agentcad.holes import read_holes
+    shape = b.Pos(10, 0, 2.5) * b.Box(60, 30, 5) + b.Pos(-15, 0, 15) * b.Box(4, 30, 30)
+    shape = shape + b.Pos((-13 - far) / 2, 0, 5 + from_ + 2) * b.Box(13 - far, 30, 4) - _bore(b, bore, 0, 5)
+    said = hardware.in_part(size, read_holes(shape))["holes"][0]["says"][1]
+    assert f"material stands {far:.2f} from its axis" in said and "a nut needs" in said
+
+
 def test_a_post_beside_a_hole_is_found_between_the_directions(b):
     from maceff_agentcad.holes import read_holes
     for turned in (0, 1.9, 23):
