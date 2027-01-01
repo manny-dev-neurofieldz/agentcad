@@ -308,6 +308,31 @@ def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, A
     return out
 
 
+def _room(size: str, hole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, verdict: str) -> List[str]:
+    """Where material beside the hole leaves the smallest head, or a nut, no room on the face: at each end that has no pocket for it."""
+    t = TABLE[size]
+    if verdict not in ("passes", "wide", "thread") or _inserts(t, 2 * narrow["r_low"] + change, math.inf, True):
+        return []                                  # on an insert's hole lies the other part
+    head, least = min((t[h][0] / 2, h) for h in ("socket", "button") if t[h])
+    flat, corner = t["nut"][0] / 2, t["nut"][0] / math.cos(math.pi / 6) / 2
+    taken = [s["above"] for s in _heads(t, 2 * narrow["r_low"] + change, hole, narrow, change)[1]]
+    taken += [x["low"] >= hole["high"] - 1e-3 for x in (*(hole.get("hexagons") or []), *(hole.get("nut_slots") or []))]
+    out = []
+    for above in (True, False):
+        wall = hole["walls"][1 if above else 0]
+        stop = hole["stops"][1 if above else 0]
+        # a slot or a gap with less than two screws' widths before the end is no face a head or a nut is put on
+        if wall is None or above in taken or stop is not None and abs(stop - (hole["high"] if above else hole["low"])) < 2 * t["d"]:
+            continue
+        lacks = [f"a {least} head needs {head:.2f}"] * (wall < head - 1e-3)
+        if verdict != "thread":
+            lacks += [f"a nut needs {flat:.2f}"] * (wall < flat - 1e-3) or [f"a nut needs {corner:.2f} to be turned"] * (wall < corner - 1e-3)
+        if lacks:
+            side = _way(hole["axis"] if above else tuple(-x for x in hole["axis"]))[0]
+            out.append(f"at its {side} end material stands {wall:.2f} from its axis: {', '.join(lacks)}")
+    return out
+
+
 def _into_inserts(t: Mapping[str, Any], whole: Mapping[str, Any], narrow: Mapping[str, Any], change: float, above: bool, into, tip: float) -> str:
     """How far a screw's end at ``tip`` gets into the inserts a hole takes, each set flush with the mouth of its step: from
     the side it is set from, or from behind. ``into`` turns a place on the axis into a depth from where the screw comes."""
@@ -422,6 +447,7 @@ def in_part(name: str, holes: Sequence[Mapping[str, Any]], printed: Optional[Map
             says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
             more = _heads(t, across, h, narrow, change)[0] + _nut(size, h, change)
             says += more + [BRIDGED] * any(" of material, " in w for w in more)
+            says += _room(size, h, narrow, change, says[0])
             says += _reach(size, long, over, h, narrow, change, says[0]) if long else []
         return drawn, says
 

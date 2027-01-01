@@ -21,6 +21,10 @@ MOSTLY = 0.55
 BRIDGE_MM = 0.6
 #: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
 SIDE_LEAST = 0.4
+#: How far over a face (mm) a wall beside a hole is looked for: at its foot, and where a screw's head is.
+WALL_AT_MM = (0.1, 1.5)
+#: In how many directions round a hole a wall is looked for.
+_ROUND_ABOUT = 96
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -166,15 +170,15 @@ def _ends(solid, d, low: Sequence, high: Sequence) -> List[Optional[bool]]:
     return out
 
 
-def _over_the_end(foot, d, t: float, radius: float) -> List[Tuple[float, ...]]:
-    """The middle of a hole's end and eight places near its rim."""
+def _over_the_end(foot, d, t: float, radius: float, places: int = 8) -> List[Tuple[float, ...]]:
+    """The middle of a hole's end and eight places near its rim, or as many as asked for."""
     middle = _along(foot, d, t)
     side = min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d)))
     u = _off_axis(side, (0.0, 0.0, 0.0), d)
     u = tuple(x / math.hypot(*u) for x in u)
     v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
     return [middle] + [tuple(m + 0.8 * radius * (math.cos(a) * x + math.sin(a) * y) for m, x, y in zip(middle, u, v))
-                       for a in (k * math.pi / 4 for k in range(8))]
+                       for a in (2 * math.pi * k / places for k in range(places))]
 
 
 def _slots(solid, d, halves) -> List[Dict[str, Any]]:
@@ -376,6 +380,20 @@ def _stops(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
     return out
 
 
+def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
+    """How far from its axis the nearest material stands over the face round each end of a hole; None where none does,
+    or where the end isn't open."""
+    d, out = hole["axis"], []
+    for i, (at, side) in enumerate(((hole["low"], -1.0), (hole["high"], 1.0))):
+        far: List[Optional[float]] = [None]
+        for over in WALL_AT_MM if hole["open"][i] is not False else ():
+            middle, *rim = _over_the_end(hole["foot"], d, at + side * over, 1.0, _ROUND_ABOUT)
+            if not _inside(solid, middle):
+                far += [solid.reach(middle, [a - b for a, b in zip(p, middle)]) for p in rim]
+        out.append(min((x for x in far if x is not None), default=None))
+    return out
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
     solid = _Material(solid)
@@ -402,6 +420,7 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
         _behind(solid, foot, d, here)
         for h in here:
             h["stops"] = _stops(solid, h)
+            h["walls"] = _walls(solid, h)
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces
                    if p["hollow"] and p["kind"] == "cylinder" and abs(p["turn"] - math.pi) < 0.01
