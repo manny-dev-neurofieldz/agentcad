@@ -17,6 +17,8 @@ PAST_END = 0.01
 _GRID = 9
 #: The part of a full turn from which a hollow cylinder is a hole with its side open: more than a slot's round end.
 MOSTLY = 0.55
+#: The part of its length from corner to corner that a six-sided pocket's side has at least, its corners rounded.
+SIDE_LEAST = 0.4
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -198,6 +200,11 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]
             continue
         if math.hypot(*_off_axis(f["place"], foot, d)) > 1.1 * away:
             continue                               # a neighbour's side, in line with this one's
+        n = f["normal"]
+        w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+        beside = [_dot(c, w) for c in f["corners"]]
+        if max(beside) - min(beside) < SIDE_LEAST * 2 * away / math.sqrt(3):
+            continue                               # too short: the far side of a neighbour, one of six round this axis
         along = [_dot(c, d) for c in f["corners"]]
         side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
         for g in groups:
