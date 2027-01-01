@@ -211,7 +211,8 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
 
         def does(v):
             got = min(v, ends) - near
-            return f"reaches {got:.2f} into the {'hole of the insert' if name == 'insert' else 'hole for its thread'}" if got > 0.005 else \
+            short = f", less than a nut is high ({thick:g})" if v < needs - 1e-6 else ""
+            return f"reaches {got:.2f} into the {'hole of the insert' if name == 'insert' else 'hole for its thread'}{short}" if got > 0.005 else \
                 f"is {near - v:.2f} too short to reach part {holds.part}'s {name}"
         fits = [v for v in USUAL if near + t["d"] - 1e-6 <= v <= min(most, ends + t["d"])][-2:]
     begin = f"with {seated}"

@@ -194,6 +194,7 @@ def test_the_command(capsys, tmp_path):
 def test_a_place_counts_when_the_screw_goes_in_and_holds(turn, name, top, bottom, taken):
     found = judge(asked(lid(*holes(top, 0, 4)), base(*(t for x in bottom for t in holes(*x))), name, turn), 4)
     assert (found["taken"], found["verdict"]) == (taken, "pass" if taken == 4 else "fail"), told(found)
+    assert ("less than a nut is high (2.4)" in " ".join(told(found))) == (name in ("M3x6.3", "M3x5.9"))
 
 
 def test_places_out_of_line_and_missing_ones_do_not_count_and_more_than_said_are_no_fault():
