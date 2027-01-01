@@ -55,15 +55,6 @@ class _Hole:
         """Which end of the hole, in its own counting, looks ``up``."""
         return up if self.way > 0 else not up
 
-    def place(self, toward=None) -> Tuple[float, ...]:
-        """A point of its axis; of a slot, the place along it that is nearest to ``toward``."""
-        foot = self.hole["foot"]
-        if self.hole["what"] != "slot" or toward is None:
-            return tuple(foot)
-        free = (self.hole["length"] - self.hole["width"]) / 2
-        along = _dot([a - b for a, b in zip(toward, foot)], self.hole["way"])
-        return _along(foot, self.hole["way"], max(-free, min(free, along)))
-
     @property
     def free(self) -> float:
         """How far the screw's axis may lie from the hole's."""
@@ -86,8 +77,8 @@ def _meet(a: _Hole, b: _Hole, solids) -> bool:
     if abs(_dot(a.hole["axis"], b.hole["axis"])) < _PARALLEL:
         return False
     b.turn(a.d)
-    here = a.place(b.place())
-    if _apart(here, b.place(here), a.d) >= (a.across + b.across) / 2:
+    here, there = _nearest(a, b, a.d)
+    if _apart(here, there, a.d) >= (a.across + b.across) / 2:
         return False
     first, then = (a, b) if a.low + a.high <= b.low + b.high else (b, a)
     gap = then.low - first.high
@@ -104,26 +95,104 @@ def _on(h: _Hole, d) -> Tuple[float, ...]:
     return _off_axis(h.hole["foot"], (0.0, 0.0, 0.0), d)
 
 
-def _room_for_one(members: Sequence[_Hole], d) -> Tuple[float, bool]:
-    """How far the holes' axes are apart at most, and whether one straight screw still goes through them all."""
+def _flat(d) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+    """Two directions across ``d``, for counting places in the plane it looks at."""
     u = _off_axis(min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d))), (0.0, 0.0, 0.0), d)
     u = tuple(x / math.hypot(*u) for x in u)
-    v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
-    fixed = [m.place() for m in members if m.hole["what"] != "slot"] or [members[0].place()]
-    toward = tuple(sum(c) / len(fixed) for c in zip(*fixed))
-    rounds = [(_dot(p, u), _dot(p, v), m.free) for m in members for p in [m.place(toward)]]
-    apart = max(math.hypot(x - s, y - t) for x, y, _ in rounds for s, t, _ in rounds)
-    tries = [(x, y) for x, y, _ in rounds]
-    for i, (x, y, r) in enumerate(rounds):
-        for s, t, q in rounds[i + 1:]:
-            far = math.hypot(s - x, t - y)
-            if far < 1e-9 or far > r + q + 1e-6:
-                continue
-            along = (far * far + r * r - q * q) / (2 * far)
-            off = math.sqrt(max(r * r - along * along, 0.0))
-            for side in (off, -off):
-                tries.append((x + (along * (s - x) - side * (t - y)) / far, y + (along * (t - y) + side * (s - x)) / far))
-    return apart, any(all(math.hypot(a - x, b - y) <= r + 1e-6 for x, y, r in rounds) for a, b in tries)
+    return u, (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
+
+
+def _line(m: _Hole, u, v) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """The ends of the line a screw's axis may stand on in this hole but for its play: a slot's middle line, a round hole's point."""
+    half = (m.hole["length"] - m.hole["width"]) / 2 if m.hole["what"] == "slot" else 0.0
+    return tuple((_dot(p, u), _dot(p, v)) for p in (_along(m.hole["foot"], m.hole["way"], t) if half else m.hole["foot"] for t in (-half, half)))
+
+
+def _onto(p, line) -> Tuple[float, float]:
+    """The point of a line, from end to end, nearest to ``p``."""
+    (x, y), (s, t) = line
+    long = (s - x) ** 2 + (t - y) ** 2
+    k = max(0.0, min(1.0, ((p[0] - x) * (s - x) + (p[1] - y) * (t - y)) / long)) if long > 1e-12 else 0.0
+    return x + k * (s - x), y + k * (t - y)
+
+
+def _cross(one, other) -> Optional[Tuple[float, float]]:
+    """Where two lines, as long as they are, cross; None where they don't or run alongside."""
+    (x, y), (s, t) = one
+    (a, b), (c, e) = other
+    turn = (s - x) * (e - b) - (t - y) * (c - a)
+    if abs(turn) < 1e-12:
+        return None
+    k, n = ((a - x) * (e - b) - (b - y) * (c - a)) / turn, ((a - x) * (t - y) - (b - y) * (s - x)) / turn
+    return (x + k * (s - x), y + k * (t - y)) if -1e-9 <= k <= 1 + 1e-9 and -1e-9 <= n <= 1 + 1e-9 else None
+
+
+def _between(one, other) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """The places of two lines that are nearest to each other."""
+    if (at := _cross(one, other)) is not None:
+        return at, at
+    near = [(p, _onto(p, other)) for p in one] + [(_onto(q, one), q) for q in other]
+    return min(near, key=lambda n: math.dist(*n))
+
+
+def _nearest(a: _Hole, b: _Hole, d) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+    """The places in two holes of one direction that are nearest to each other, of slots along their length."""
+    u, v = _flat(d)
+    out = []
+    for m, (s, t) in zip((a, b), _between(_line(a, u, v), _line(b, u, v))):
+        high = _dot(m.hole["foot"], d)
+        out.append(tuple(s * x + t * y + high * z for x, y, z in zip(u, v, d)))
+    return out[0], out[1]
+
+
+def _shared_place(held) -> bool:
+    """Whether one place lies within every hole's play of its line: ``held`` has each line and its play. What the holes share
+    is round or straight-sided and has a corner where two edges cross, unless it is all of one hole: so those are tried."""
+    tries, edges = [], []
+    for line, play in held:
+        (x, y), (s, t) = line
+        long = math.hypot(s - x, t - y)
+        sides = []
+        if long > 1e-9 and play > 0:
+            n = (-(t - y) / long * play, (s - x) / long * play)
+            sides = [((x + k * n[0], y + k * n[1]), (s + k * n[0], t + k * n[1])) for k in (1, -1)]
+        elif long > 1e-9:
+            sides = [line]
+        tries += [*line, *(p for side in sides for p in side)]
+        edges.append(([line[0], line[1]] if long > 1e-9 else [line[0]], sides, play))
+    for i, (ends, sides, r) in enumerate(edges):
+        for others, more, q in edges[i + 1:]:
+            tries += [at for a in sides for b in more if (at := _cross(a, b)) is not None]
+            for (x, y), (s, t) in ((p, o) for p in ends for o in others):
+                far = math.hypot(s - x, t - y)
+                if 1e-9 < far <= r + q + 1e-6:
+                    along = (far * far + r * r - q * q) / (2 * far)
+                    off = math.sqrt(max(r * r - along * along, 0.0))
+                    tries += [(x + (along * (s - x) - side * (t - y)) / far, y + (along * (t - y) + side * (s - x)) / far) for side in (off, -off)]
+            for round_ones, play, straight in ((ends, r, more), (others, q, sides)):
+                for (x, y), ((a, b), (c, e)) in ((p, side) for p in round_ones for side in straight):
+                    long = math.hypot(c - a, e - b)
+                    k = ((x - a) * (c - a) + (y - b) * (e - b)) / long
+                    across = math.hypot(x - a - k * (c - a) / long, y - b - k * (e - b) / long)
+                    if across <= play + 1e-6:
+                        half = math.sqrt(max(play * play - across * across, 0.0))
+                        tries += [(a + n * (c - a) / long, b + n * (e - b) / long) for n in (k + half, k - half)]
+    return any(all(math.dist(p, _onto(p, line)) <= play + 2e-6 for line, play in held) for p in tries)
+
+
+def _room_for_one(members: Sequence[_Hole], d) -> Tuple[float, float]:
+    """How far two of the holes are out of line at most, and how much room one straight screw lacks to go through them all
+    (0: it goes)."""
+    u, v = _flat(d)
+    held = [(_line(m, u, v), m.free) for m in members]
+    apart = max(math.dist(*_between(one, other)) for one, _ in held for other, _ in held)
+    if _shared_place(held):
+        return apart, 0.0
+    least, most = 0.0, sum(math.dist(held[0][0][0], line[0]) for line, _ in held)
+    while most - least > 1e-4:
+        mid = (least + most) / 2
+        least, most = (least, mid) if _shared_place([(line, play + mid) for line, play in held]) else (mid, most)
+    return apart, most
 
 
 def _groups(near: Sequence[_Hole], solids) -> List[List[_Hole]]:
@@ -261,10 +330,14 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
 
 def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:
     d, says = members[0].d, []
-    apart, goes = _room_for_one(members, d)
+    apart, lacks = _room_for_one(members, d)
+    goes = not lacks
     stuck = [m for m in members if m.role == "stuck"]
     verdict = "stuck" if stuck else "off" if not goes else "through"
-    if not goes:
+    pairs = [(a, b) for i, a in enumerate(members) for b in members[i + 1:]]
+    if not goes and not stuck and len(members) > 2 and all(not _room_for_one(pair, d)[1] for pair in pairs):
+        says.append(f"any two of the holes take the screw, all of them together don't: it lacks {lacks:.2f} of room")
+    elif not goes:
         allowed = sum(m.free for m in members) if len(members) == 2 else None
         says.append(f"the holes are {apart:.2f} out of line, and the screw doesn't go through them"
                     + (f": they leave it {allowed:.2f}" if allowed is not None else "") if not stuck else f"the holes are {apart:.2f} out of line")
@@ -292,14 +365,12 @@ def _together(size: str, groups: Sequence[Sequence[_Hole]]) -> List[Dict[str, An
         d = left[0][0].d
         here = [g for g in left if abs(_dot(g[0].d, d)) >= _PARALLEL]
         left = [g for g in left if abs(_dot(g[0].d, d)) < _PARALLEL]
-        u = _off_axis(min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), key=lambda a: abs(_dot(a, d))), (0.0, 0.0, 0.0), d)
-        u = tuple(x / math.hypot(*u) for x in u)
-        v = (d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0])
+        u, v = _flat(d)
         pairs = []
         for g in here:
             for a in (m for m in g if m.part == "A"):
                 for b in (m for m in g if m.part == "B"):
-                    p, q = a.place(b.place()), b.place(a.place(b.place()))
+                    p, q = _nearest(a, b, d)
                     slots = [(_dot(m.hole["way"], u), _dot(m.hole["way"], v)) for m in (a, b) if m.hole["what"] == "slot"]
                     pairs.append((_dot(p, u), _dot(p, v), _dot(q, u), _dot(q, v), a.free + b.free, slots))
         if len(here) < 2:
@@ -338,7 +409,7 @@ def _alone(h: _Hole, others: Sequence[_Hole], theirs) -> Optional[str]:
             continue
         far = _first(theirs, _along(_on(h, h.d), h.d, face + side * PAST_END), tuple(side * x for x in h.d))
         if far is not None and far <= ON_IT_MM:
-            off = [_apart(h.place(o.place()), o.place(h.place()), h.d) for o in others if abs(_dot(o.hole["axis"], h.d)) >= _PARALLEL]
+            off = [_apart(*_nearest(h, o, h.d), h.d) for o in others if abs(_dot(o.hole["axis"], h.d)) >= _PARALLEL]
             other = "B" if h.part == "A" else "A"
             return f"part {h.part}: {_shape_words(h.hole)}: ends on part {other}, which has no hole there" + \
                 (f"; its nearest one for this screw is {min(off):.2f} away" if off else "")

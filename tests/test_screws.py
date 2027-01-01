@@ -443,3 +443,31 @@ def test_screws_from_two_sides_in_a_long_part_with_a_slot(turn, hole_mm, taken):
         found = judge(asked(*pair, "M3", turn, hole_mm=hole_mm), 3)
         assert found["taken"] == taken, told(found)
         assert taken < 3 or len({tuple(round(abs(x), 2) for x in p["axis"]) for p in found["places"]}) == 2
+
+
+def slot(long, z0, z1, x=0.0, y=0.0, turn=0.0, wide=3.4):
+    return b.Pos(x, y, z0) * b.Rot(0, 0, turn) * b.extrude(b.SlotOverall(long, wide), z1 - z0)
+
+
+@pytest.mark.parametrize("turn", TURNS[:2])
+@pytest.mark.parametrize("x, y, across, goes", [
+    (0, 0, 90, True), (2, 2, 90, True), (2.4, 2.4, 90, True), (3, 3, 90, False), (2, 2, 60, True), (-2, 1, 30, False), (-2, 0.5, 30, True), (3, 3, 60, False),
+    (1, 0.3, 0, True), (1, 0.5, 0, False),
+])
+def test_two_slots_give_way_to_each_other_along_both(turn, x, y, across, goes):
+    """Each leaves the screw 0.2 to every side of a line 4.6 long: it goes where the lines cross, or come within 0.4."""
+    parts = lid(slot(8, 0, 4)), base(slot(8, -10, 0, x, y, across))
+    for pair in (parts, parts[::-1]):
+        found = judge(asked(*pair, "M3x20", turn), 1)
+        assert found["taken"] == goes, told(found)
+        pin = [b.Pos(i / 10, j / 10, -3) * b.Cylinder(1.5, 16) for i in range(-25, 26) for j in range(-3, 4)] if turn == TURNS[0] and pair is parts and across else []
+        assert not pin or goes == any(all((cut := p & part) is None or sum(s.volume for s in cut.solids()) < 1e-6 for part in parts) for p in pin)
+
+
+def test_three_slots_that_cross_two_by_two_but_not_in_one_place_are_told():
+    """Three middle lines round a triangle: any two cross, and no place is near all three."""
+    fork = cut(b.Pos(0, 0, 2) * b.Box(40, 40, 4) + b.Pos(0, 0, -6) * b.Box(40, 40, 4) + b.Pos(19, 0, -2) * b.Box(2, 40, 12), slot(8, 0, 4, 0, -1), slot(8, -8, -4, 0.866, 0.5, -60))
+    tongue = cut(b.Pos(-2, 0, -2) * b.Box(36, 40, 4), slot(8, -4, 0, -0.866, 0.5, 60))
+    for pair in ((fork, tongue), (tongue, fork)):
+        words = " ".join(told(asked(*pair, "M3")))
+        assert "any two of the holes take the screw, all of them together don't: it lacks 0.80 of room" in words, words
