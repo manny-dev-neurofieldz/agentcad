@@ -27,7 +27,8 @@ class _Hole:
     def __init__(self, part: str, hole: Mapping[str, Any], size: str, change: float):
         self.part, self.hole, self.change, self.screw = part, hole, change, hw.TABLE[size]["d"]
         drawn, says = hw._judged(size, hole, change)
-        self.near, self.across, self.word = bool(says), drawn + change, says[0] if says else ""
+        rod = hole.get("rod")                                    # what something standing in the hole leaves of it
+        self.near, self.across, self.word = bool(says), (drawn if rod is None else rod) + change, says[0] if says else ""
         self.says = says[1] if says else ""
         takes = [w for w in says if w.startswith("takes an insert")]
         wider = [w for w in says if " wider than an insert " in w and " pocket " not in w]

@@ -2,7 +2,7 @@
 
 import pytest
 
-from maceff_agentcad import cli
+from maceff_agentcad import cli, holes
 from maceff_agentcad.engines import get_engine, list_engines
 
 pytestmark = pytest.mark.skipif("build123d" not in list_engines() or not get_engine("build123d").available(),
@@ -148,6 +148,41 @@ def test_a_groove_round_a_core_is_no_hole(b):
 def test_a_hole_slit_open_says_how_far_round_it_goes(b):
     line, = said(drilled(b, b.Cylinder(3, 10), b.Pos(5, 0, 0) * b.Box(10, 1, 10), box=(20, 20, 10)))
     assert line.startswith("hole d 6 along z (open at its side, 340.8 degrees round), through")
+
+
+def filled(b, name):
+    deep = drilled(b, b.Pos(0, 0, 3) * b.Cylinder(1.7, 12), box=(20, 20, 10))
+    hole = drilled(b, b.Cylinder(1.7, 20), box=(20, 20, 10))
+    return {"bar": lambda: hole + b.Pos(1.5, 0, 0) * b.Box(2, 4, 2), "pin across": lambda: hole + b.Pos(1.35, 0, 2) * b.Rot(90, 0, 0) * b.Cylinder(0.3, 4),
+            "post in a blind one": lambda: deep + b.Pos(1, 0, -1) * b.Cylinder(0.4, 8), "pip": lambda: hole + b.Pos(1.7, 0, 3) * b.Sphere(0.3),
+            "turned": lambda: b.Rot(20, 35, 50) * (hole + b.Pos(1.5, 0, 0) * b.Box(2, 4, 2)),
+            "clear": lambda: hole, "slit": lambda: hole - b.Pos(5, 0, 0) * b.Box(10, 1, 10),
+            "sloping floor": lambda: deep + (b.Cylinder(1.7, 4) & b.Pos(0, 0, -3) * b.Rot(0, 30, 0) * b.Box(20, 20, 2))}[name]()
+
+
+@pytest.mark.parametrize("name, rod", [("bar", 2.2), ("pin across", 2.75), ("post in a blind one", 2.3), ("pip", 3.1), ("turned", 2.2),
+                                       ("clear", None), ("slit", None), ("sloping floor", None)])
+def test_what_stands_in_a_hole_is_told(b, name, rod):
+    part = filled(b, name)
+    hole, = [h for h in holes.read_holes(part) if h["what"] == "hole"]
+    line = next(x for x in holes.hole_lines([hole]))
+    assert ("something standing in it" in line) is (rod is not None) and ("open at its side" in line) is (name == "slit")
+    assert hole["rod"] is None if rod is None else abs(hole["rod"] - rod) < 0.1
+    assert holes.record([hole])[0].get("rod") == hole["rod"]
+
+
+@pytest.mark.parametrize("name, verdict", [("bar", "blocked"), ("pin across", "between"), ("pip", "binds"), ("slit", "passes"), ("clear", "passes")])
+def test_a_screw_is_judged_by_the_room_that_is_left(b, name, verdict):
+    from maceff_agentcad import hardware
+    told, = hardware.in_part("M3", holes.read_holes(filled(b, name)))["holes"]
+    assert told["verdict"] == verdict and told["says"][0].startswith("something stands in the hole") is (name not in ("slit", "clear"))
+
+
+def test_a_screw_through_two_parts_is_stuck_where_one_hole_is_filled(b):
+    from maceff_agentcad import screws
+    other = b.Pos(0, 0, 10) * filled(b, "clear")
+    assert screws.screws(filled(b, "clear"), other, "M3")["places"][0]["verdict"] == "through"
+    assert screws.screws(filled(b, "bar"), other, "M3")["places"][0]["verdict"] == "stuck"
 
 
 def test_a_tube_is_crossed_by_two_holes(b):
