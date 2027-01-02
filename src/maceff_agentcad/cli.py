@@ -13,7 +13,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from maceff_agentcad import __version__
+from maceff_agentcad import __version__, whole
 from maceff_agentcad.camera import MULTI_VIEW_DEFAULT, STANDARD_PRESETS
 
 
@@ -347,7 +347,7 @@ def cmd_new_project(args):
         return
     else:
         desc = args.description if args.description else ""
-        config_path.write_text(generate_config_template(args.name, desc, engine_name), encoding="utf-8")
+        whole.put_text(config_path, generate_config_template(args.name, desc, engine_name))
 
     from maceff_agentcad.engines import engine_extensions
     ext = engine_extensions().get(engine_name, "")
@@ -429,7 +429,7 @@ def cmd_config_init(args):
         sys.exit(1)
 
     name = args.name or Path.cwd().name
-    path.write_text(generate_config_template(name, args.description or ""), encoding="utf-8")
+    whole.put_text(path, generate_config_template(name, args.description or ""))
     print(f"Created {path}")
 
 
@@ -1282,7 +1282,7 @@ def cmd_gcode_decode(args):
     text = _read_sliced(bgcode.gcode_text, Path(args.file), verify=not args.no_verify)
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(text, encoding="utf-8")
+        whole.put_text(args.output, text)
         print(f"{args.output}: {len(text.splitlines())} lines")
     else:
         sys.stdout.write(text)
@@ -1318,7 +1318,7 @@ def cmd_gcode_thumbnails(args):
     for i, t in enumerate(_read_sliced(bgcode.read, Path(args.file)).thumbnails()):
         out.mkdir(parents=True, exist_ok=True)
         f = out / f"{stem}_{t.width}x{t.height}_{i}.{t.format}"
-        f.write_bytes(t.data)
+        whole.put_bytes(f, t.data)
         print(f)
         written += 1
     if not written:                       # the file carrying none is the finding
@@ -1561,7 +1561,8 @@ def _supports_png(out, bands, placement, meshes, stl_root, regions):
     for n, (says, colour) in enumerate(used.items()):
         pl.add_text("supports here: " + says, position=(10, 770 - 24 * n), font_size=10, color=colour)
     out.parent.mkdir(parents=True, exist_ok=True)
-    pl.screenshot(str(out))
+    with whole.writing(out) as part:
+        pl.screenshot(str(part))
 
 
 #: The names a picture may have: what pyvista writes.

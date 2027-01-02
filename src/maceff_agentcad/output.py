@@ -5,12 +5,12 @@ Filename conventions are documented in the CAD Knowledge Web (cad_agentcad_confi
 and applied by the agent, not enforced by code.
 """
 
-import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from maceff_agentcad import whole
 from maceff_agentcad.config import OutputConfig
 
 
@@ -133,7 +133,7 @@ class DesignProject:
                 )
             filename = f"{variant.name}{self.source_extension}"
         out = self.source_dir / filename
-        out.write_text(code, encoding="utf-8")
+        whole.put_text(out, code)
         variant.source_code = code
         variant.source_path = out
         return out
@@ -145,7 +145,7 @@ class DesignProject:
         fname = filename or f"{variant.name}_{view}.png"
         dest = self.renders_dir / fname
         if image_path.resolve() != dest.resolve():
-            shutil.copy2(image_path, dest)
+            whole.copy(image_path, dest)
         variant.renders[view] = dest
         return dest
 
@@ -156,7 +156,7 @@ class DesignProject:
         fname = filename or f"{variant.name}.stl"
         dest = self.exports_dir / fname
         if stl_path.resolve() != dest.resolve():
-            shutil.copy2(stl_path, dest)
+            whole.copy(stl_path, dest)
         variant.stl_path = dest
         return dest
 
@@ -166,5 +166,4 @@ class DesignProject:
         self.setup()
         html_path = self._project_dir / "index.html"
         html = generate_html(self)
-        html_path.write_text(html, encoding="utf-8")
-        return html_path
+        return whole.put_text(html_path, html)

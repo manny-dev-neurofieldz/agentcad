@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from maceff_agentcad import carried
+from maceff_agentcad import carried, whole
 from maceff_agentcad.camera import STANDARD_PRESETS
 from maceff_agentcad.config import OutputConfig, ProjectConfig
 from maceff_agentcad.engine import CADEngine, RenderResult
@@ -499,12 +499,12 @@ class DesignSession:
         (dest / "exports").mkdir()
         stem = f"{self.name}_v{it.number}"
         source = dest / "source" / f"{stem}{self.engine.file_extension}"
-        source.write_text(it.source_code, encoding="utf-8")
+        whole.put_text(source, it.source_code)
         if it.source_path:
             carried.write(carried.read(it.source_path), source)
         for view, img in it.image_paths.items():
             if Path(img).exists():
-                shutil.copy2(img, dest / "renders" / f"{stem}_{view}.png")
+                whole.copy(img, dest / "renders" / f"{stem}_{view}.png")
         exported = []
         written = it.source_path.stat().st_mtime if it.source_path and it.source_path.exists() else 0.0
         for candidate in list(self.project.exports_dir.glob(f"{stem}.*")) + list(self._work_dir.glob(f"{stem}.*")):
@@ -513,7 +513,7 @@ class DesignSession:
                     continue
                 target = dest / "exports" / candidate.name
                 if not target.exists():
-                    shutil.copy2(candidate, target)
+                    whole.copy(candidate, target)
                     exported.append(candidate.name)
         if not exported and "stl" in self.engine.supported_export_formats and it.source_path:
             result = self.engine.export(it.source_path, dest / "exports" / f"{stem}.stl", fmt="stl",
@@ -537,10 +537,10 @@ class DesignSession:
             "findings": with_tray(tray, qc) if qc else tray,        # as judged now: the tag's page does not judge again
             "note": note or "",
         }
-        (dest / "TAG.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
-        (dest / "maceff-agentcad.toml").write_text(
-            f'[project]\nname = "{self.name}"\nengine = "{self.config.engine}"\n'
-            f'description = "tag {name} of {self.name}: iteration {it.number}"\n', encoding="utf-8"
+        whole.put_text(dest / "TAG.json", json.dumps(record, indent=2, default=str))
+        whole.put_text(
+            dest / "maceff-agentcad.toml", f'[project]\nname = "{self.name}"\nengine = "{self.config.engine}"\n'
+            f'description = "tag {name} of {self.name}: iteration {it.number}"\n'
         )
         return dest
 

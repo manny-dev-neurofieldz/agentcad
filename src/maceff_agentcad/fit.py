@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from maceff_agentcad import whole
 from maceff_agentcad.textfile import said
 
 
@@ -1233,7 +1234,9 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
             said += "\nmeasured from the mate's axis point"
         ax.set_title(said)
         path = out_dir / f"fit_{name}.png"
-        fig.savefig(path, dpi=110, bbox_inches="tight"); plt.close(fig)
+        with whole.writing(path) as part:
+            fig.savefig(part, dpi=110, bbox_inches="tight")
+        plt.close(fig)
         renders[name] = str(path)
     try:
         import pyvista as pv
@@ -1272,7 +1275,9 @@ def render_cut(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]] =
     plotter.camera_position = [tuple(middle + y * diag * 1.6 + z * diag * 0.35 + x * diag * 0.35), tuple(middle), tuple(z)]
     plotter.reset_camera()                       # the same way of looking, as far off as it takes to see all of it
     path = out_dir / "fit_cutaway.png"
-    plotter.screenshot(str(path)); plotter.close()
+    with whole.writing(path) as part:
+        plotter.screenshot(str(part))
+    plotter.close()
     renders["cutaway"] = str(path)
     return renders
 
@@ -1319,7 +1324,9 @@ def _render_pair(a, b, out_dir: Path, frame: Optional[Sequence[Sequence[float]]]
         plotter.view_vector(tuple(corner), viewup=(0, 0, 1))
         plotter.reset_camera()
         path = out_dir / f"fit_{name}.png"
-        plotter.screenshot(str(path)); plotter.close()
+        with whole.writing(path) as part:
+            plotter.screenshot(str(part))
+        plotter.close()
         renders[name] = str(path)
     return renders
 
@@ -1645,5 +1652,4 @@ def load_mates(project_dir: Path) -> Dict[str, Any]:
 def write_json(data: Dict[str, Any], path: Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, default=float), encoding="utf-8")
-    return path
+    return whole.put_text(path, json.dumps(data, indent=1, default=float))

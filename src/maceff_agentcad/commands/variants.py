@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def cmd_variants(args):
-    from maceff_agentcad import variants
+    from maceff_agentcad import variants, whole
     from maceff_agentcad.cli import _parse_defines
 
     try:
@@ -18,7 +18,7 @@ def cmd_variants(args):
     print("\n".join(variants.render(res)))
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(json.dumps(res, indent=2), encoding="utf-8")
+        whole.put_text(args.output, json.dumps(res, indent=2))
         print(f"variants.json: {args.output}")
     return 0 if res["moves"] else 1
 

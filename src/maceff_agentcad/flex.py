@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from maceff_agentcad import whole
+
 #: What the model is, printed with every result.
 LIMITS = ("linear elastic plane stress on square cells, small displacement (gaps and pin normals are read from the "
           "displaced shape); frictionless contact by penalty; stress read as a 3x3 cell average away from loads, "
@@ -987,7 +989,8 @@ def _figure(np, grid, u, polys, mat, row, path, spec, case, placed=()):
                  f"grey: undeformed outline; linear plane stress, {spec.grid:g} mm cells", fontsize=9)
     fig.colorbar(sc, ax=ax, shrink=0.8)
     fig.tight_layout()
-    fig.savefig(path)
+    with whole.writing(path) as part:
+        fig.savefig(part)
     plt.close(fig)
     row.setdefault("figures", []).append(str(path))
 

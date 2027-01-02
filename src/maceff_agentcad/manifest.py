@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from maceff_agentcad import whole
+
 
 @dataclass
 class PrintManifest:
@@ -73,8 +75,7 @@ class PrintManifest:
         path = Path(path)
         if not self.created:
             self.created = datetime.now().isoformat()
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
-        return path
+        return whole.put_text(path, json.dumps(asdict(self), indent=2))
 
     @classmethod
     def load(cls, path: Path) -> "PrintManifest":
