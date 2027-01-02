@@ -412,8 +412,11 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
             ring += [((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in zip(ring, ring[1:] + ring[:1])]
             return not any(_inside(solid, at((low + high) / 2, 0.999 * s, 0.999 * u)) for s, u in ring)
 
-        ways = [way for way in (w, tuple(-x for x in w)) if all(
-            not _inside(solid, at(t, 0.0, e)) and solid.is_open(at(t, 0.0, e), way)
+        # how far the slot goes each way from the axis: to where the first of its walls ends; the other wall runs the other way
+        long = {1.0: min(a["to"], -b["from"]), -1.0: min(-a["from"], b["to"])}
+        # open where it ends; what stands in it before that is ``free``'s to tell
+        ways = [way for s, way in ((1.0, w), (-1.0, tuple(-x for x in w))) if all(
+            not _inside(solid, p := at(t, s * (long[s] + PAST_END), e)) and solid.is_open(p, way)
             for t in (low + 0.02 * (high - low), high - 0.02 * (high - low)) for e in (-0.98 * half, 0.0, 0.98 * half))]
         if not ways:
             continue
@@ -428,11 +431,10 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
         def free(way) -> float:
             """The height that is left for what is pushed in this way, over the whole width of the slot."""
             s = 1.0 if way is w else -1.0
-            long = min(a["to"], -b["from"]) if way is w else min(-a["from"], b["to"])        # the other wall runs the other way
 
             def shut(t):
                 across = max(2, math.ceil(1.94 * half / _APART_MM))
-                return any(_inside(solid, p) or (far := solid.reach(p, way)) is not None and far < long - PAST_END
+                return any(_inside(solid, p) or (far := solid.reach(p, way)) is not None and far < long[s] - PAST_END
                            for p in (at(t, s * PAST_END, 0.97 * half * (2 * k / across - 1)) for k in range(across + 1)))
             many = max(2, math.ceil((high - low - 2 * PAST_END) / _APART_MM))
             rows = [low + PAST_END + (high - low - 2 * PAST_END) * k / many for k in range(many + 1)]
@@ -453,7 +455,7 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
                         ends.append(edge)
                         continue
                     good, bad = rows[row], rows[past]
-                    for _ in range(6):
+                    for _ in range(10):
                         mid = (good + bad) / 2
                         good, bad = (good, mid) if shut(mid) else (mid, bad)
                     ends.append(good)

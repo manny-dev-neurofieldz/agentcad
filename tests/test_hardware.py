@@ -951,13 +951,33 @@ def test_what_stands_before_a_sunk_nuts_pocket_is_in_the_way_too(b):
     ((2.2, 1.0, 0.0, 2.7), "takes no nut: something stands in it that leaves "),
     ((7.0, 1.3, 0.0, 2.7), "takes no nut: something stands in the way that closes it"),
     ((7.0, 1.3, 0.0, 1.0), "takes no nut: something stands in the way that leaves 1.70 of its height, and the nut is 2.4 thick"),
-    ((7.0, 1.3, 2.5, 0.2), "takes the nut with 0.20 of play and 0.30 along the screw")])
+    ((7.0, 1.3, 2.5, 0.2), "takes the nut with 0.20 of play and 0.30 along the screw"),
+    ((7.0, 0.0, 0.0, 0.2), "takes the nut with 0.20 of play and 0.30 along the screw"),
+    ((7.0, 0.0, 0.0, 1.0), "takes no nut: something stands in the way that leaves 1.70 of its height, and the nut is 2.4 thick"),
+    ((7.0, 0.0, 0.0, 0.3), "takes the nut with 0.20 of play and 0.30 along the screw"),       # just its height is left
+    ((7.0, 0.3, 1.7, 1.0), "takes no nut: something stands in the way that leaves 1.70 of its height, and the nut is 2.4 thick"),
+    ((7.0, 0.0, 0.0, 2.7), "takes no nut: something stands in the way that closes it")])
 def test_what_stands_in_a_nuts_slot(b, turn, post, words):
     """In the nut's place or on its way in; a bump that leaves the nut its height is none of it."""
     x, y, low, high = post
     slot = _side_slot(b, 5.7, 2.7, None) - b.Pos(x, y, 4 + low + high / 2) * b.Cylinder(0.25, high)
     says, _ = _block_says(b, _bore(b, 3.4, 0, 10), slot, turn=turn)
     assert len(says) == 2 and all(words in s[1] for s in says)
+
+
+@pytest.mark.parametrize("at", [5.0, 9.7])
+@pytest.mark.parametrize("high, words", [(0.2, "takes the nut with"), (0.8, "takes no nut: something stands in the way that leaves 1.90 of its height")])
+def test_a_catch_across_the_whole_slot(b, at, high, words):
+    """A low step the nut is pushed over, half way in or at the mouth."""
+    slot = _side_slot(b, 5.7, 2.7, None) - b.Pos(at, 0, 4 + high / 2) * b.Box(0.6, 5.7, high)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), slot)
+    assert len(says) == 2 and all(words in s[1] for s in says)
+
+
+def test_a_slot_that_ends_inside_the_part_is_still_none(b):
+    for end in (b.Pos(3.5, 0, 5.35) * b.Box(7, 5.7, 2.7), b.Pos(3, 0, 5.35) * b.Box(6, 5.7, 2.7) + b.Pos(6, 0, 5.35) * b.Cylinder(2.85, 2.7)):
+        says, _ = _block_says(b, _bore(b, 3.4, 0, 10), _hex(b, 5.7, 4, 6.7) + end)
+        assert not any("slot" in w for s in says for w in s)
 
 
 def test_no_length_is_told_through_a_nut_that_does_not_go_in(b):

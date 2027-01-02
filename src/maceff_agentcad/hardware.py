@@ -294,7 +294,7 @@ def _in_the_way(size: str, x: Mapping[str, Any], change: float) -> str:
     flats, thick = TABLE[size]["nut"]
     if x.get("clear") is not None and not _least(2 * x["clear"] + change, flats):
         return f"takes no nut: something stands in it that leaves {2 * x['clear'] + change:.2f} across the flats, and the nut is {flats:g}"
-    if "free" in x and x["free"] < x["high"] - x["low"] - REACH_MM and not _least(x["free"], thick):
+    if "free" in x and x["free"] < x["high"] - x["low"] - REACH_MM and not _least(x["free"] + 1e-3, thick):       # measured to less than that
         left = f"leaves {x['free']:.2f} of its height, and the nut is {thick:g} thick" if x["free"] > NEAR_MM else "closes it"
         return f"takes no nut: something stands in the way that {left}"
     return ""
