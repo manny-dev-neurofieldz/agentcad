@@ -183,14 +183,20 @@ def _inserts(t: Mapping[str, Any], across: float, deep: float, through: bool) ->
             if _least(across, hole - INSERT_LESS_MM) and _most(across, hole + NEAR_MM)]
 
 
-def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool) -> List[str]:
+def _insert(t: Mapping[str, Any], across: float, deep: float, through: bool, change: float = 0.0) -> List[str]:
+    """Which inserts a hole takes, or how far it is off: a little wide, or drawn right and printed narrower by ``change``."""
     out = []
     for outside, lengths, fit in _inserts(t, across, deep, through):
         room = [f"{v:g}" for v in fit]
         out.append(f"takes an insert {outside:g} wide" + (f", {_or(room)} long" if room else
                    f", but is only {deep:.3g} deep: the shortest is {lengths[0]:g} long" + ("" if through else ", and its hole 1 deeper")))
-    return out or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
-                   if across > hole and _most(across, hole + INSERT_MORE_MM)]
+    if out:
+        return out
+    # said of a print only, and first: it was drawn for that insert. As drawn, a hole this wide may be meant for anything
+    small = [f"{hole - across:.2f} narrower as printed than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
+             if change < 0 and _least(across - change, hole - INSERT_LESS_MM) and _most(across - change, hole + NEAR_MM)]
+    return small or [f"{across - hole:.2f} wider than an insert {outside:g} wide wants ({hole:g})" for outside, hole, _, _ in t["insert"]
+                     if across > hole and _most(across, hole + INSERT_MORE_MM)]
 
 
 def _past(skin: float) -> str:
@@ -241,7 +247,7 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
         room = 2 * free + change                   # a head turns round the screw's axis, so what stands in its pocket counts from there
         if p["kind"] == "cylinder" and p["r_low"] > narrow["r_low"] + 1e-3:
             wide = 2 * p["r_low"] + change
-            inserts = _insert(t, wide, p["high"] - p["low"], True) if free == math.inf else []
+            inserts = _insert(t, wide, p["high"] - p["low"], True, change) if free == math.inf else []
             out += [f"its {wide:.2f} pocket{past} {words if words.startswith('takes') else 'is ' + words}" for words in inserts]
             if t["d"] < wide and _most(wide, t["clearance"][2] + NEAR_MM) and not inserts:
                 continue                           # the screw's own way into its thread, no pocket
@@ -489,6 +495,10 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
     return [f"{long:g} long from {side[above]}, {words}" for above, words in told]
 
 
+def _off_an_insert(words: str) -> bool:
+    return " wider than an insert " in words or " narrower as printed than an insert " in words
+
+
 def cache_by_id(ask):
     """``ask`` of a hole, asked once for each: a hole is a mapping, which can't be a key itself."""
     known: Dict[int, Any] = {}
@@ -524,7 +534,7 @@ def _judged(size: str, h: Mapping[str, Any], change: float, long: Optional[float
         return drawn, ["blocked" if word == "narrow" else word, f"{why}: {said}"]
     if narrow:
         blind = h["open"][0] is False and narrow is h["steps"][0] or h["open"][1] is False and narrow is h["steps"][-1]
-        says += _insert(t, across, narrow["high"] - narrow["low"], not blind)
+        says += _insert(t, across, narrow["high"] - narrow["low"], not blind, change)
         more = _heads(t, across, h, narrow, change)[0] + _nut(size, h, change)
         says += more + [BRIDGED] * any(" of material, " in w for w in more)
         says += _round_inserts(t, h, narrow, change) + _room(size, h, narrow, change, says[0])
@@ -545,7 +555,7 @@ def every_size(holes: Sequence[Mapping[str, Any]], printed: Optional[Mapping[str
         # a hole a little wide for one screw's insert is most often the plain hole of a larger screw
         passed = any(says and says[0] == "passes" for _, says in told)
         for size, says in told:
-            insert = any(w.startswith("takes an insert") and ", but " not in w or not passed and " wider than an insert " in w and " pocket " not in w
+            insert = any(w.startswith("takes an insert") and ", but " not in w or not passed and _off_an_insert(w) and " pocket " not in w
                          for w in says)
             if insert or says and says[0] in ("passes", "thread"):
                 # of a hole that suits for its insert alone nothing is said of the bare screw in it

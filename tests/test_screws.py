@@ -471,3 +471,8 @@ def test_three_slots_that_cross_two_by_two_but_not_in_one_place_are_told():
     for pair in ((fork, tongue), (tongue, fork)):
         words = " ".join(told(asked(*pair, "M3")))
         assert "any two of the holes take the screw, all of them together don't: it lacks 0.80 of room" in words, words
+
+
+def test_an_insert_s_hole_that_prints_small_still_holds_the_insert():
+    found = asked(lid(bore(3.6, 0, 4)), base(bore(4.0, -8, 0)), hole_mm=-0.15)["places"][0]["says"]
+    assert "where its insert begins in part B" in found[-1] and any("0.15 narrower as printed than an insert 4.6 wide" in w for w in found)
