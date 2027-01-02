@@ -974,6 +974,24 @@ def test_a_catch_across_the_whole_slot(b, at, high, words):
     assert len(says) == 2 and all(words in s[1] for s in says)
 
 
+@pytest.mark.parametrize("outside", ["slanted", "round"])
+@pytest.mark.parametrize("at, high, words", [(0, 0, "takes the nut with"), (0, 0.2, "takes the nut with"), (1, 0.9, "leaves 1.80 of its height"),
+                                             (0, 0.9, "leaves 1.80 of its height"), (-1, 0.9, "leaves 1.80 of its height")])
+def test_what_stands_at_the_mouth_past_a_shorter_wall(b, outside, at, high, words):
+    """One wall of the slot ends before the other, or the middle of a round outside stands before both."""
+    from maceff_agentcad.holes import read_holes
+    block = b.Pos(0, 0, 5) * b.Box(20, 20, 10)
+    block = block - b.Pos(18, 0, 5) * b.Rot(0, 0, 25) * b.Box(20, 60, 20) if outside == "slanted" else b.Pos(0, 0, 5) * b.Cylinder(9, 10)
+    shape = block - _bore(b, 3.4, -1, 11) - (b.Pos(10, 0, 5.35) * b.Box(20, 5.7, 2.7) + _hex(b, 5.7, 4, 6.7))
+    if high:
+        y = 1.8 * at
+        mouth = 18 - 10 / math.cos(math.radians(25)) - y * math.tan(math.radians(25)) - 0.5 if outside == "slanted" else math.sqrt(81 - y * y) - 0.5
+        shape = shape + b.Pos(mouth, y, 4 + high / 2) * b.Cylinder(0.4, high)
+    assert len(shape.solids()) == 1
+    says = [s for h in read_holes(shape) if h["what"] == "hole" for s in hardware._nut("M3", h, 0.0)]
+    assert len(says) == 2 and all(words in s for s in says), says
+
+
 def test_a_slot_that_ends_inside_the_part_is_still_none(b):
     for end in (b.Pos(3.5, 0, 5.35) * b.Box(7, 5.7, 2.7), b.Pos(3, 0, 5.35) * b.Box(6, 5.7, 2.7) + b.Pos(6, 0, 5.35) * b.Cylinder(2.85, 2.7)):
         says, _ = _block_says(b, _bore(b, 3.4, 0, 10), _hex(b, 5.7, 4, 6.7) + end)

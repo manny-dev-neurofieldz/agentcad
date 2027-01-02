@@ -412,32 +412,41 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
             ring += [((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for p, q in zip(ring, ring[1:] + ring[:1])]
             return not any(_inside(solid, at((low + high) / 2, 0.999 * s, 0.999 * u)) for s, u in ring)
 
-        # how far the slot goes each way from the axis: to where the first of its walls ends; the other wall runs the other way
-        long = {1.0: min(a["to"], -b["from"]), -1.0: min(-a["from"], b["to"])}
-        # open where it ends; what stands in it before that is ``free``'s to tell
-        ways = [way for s, way in ((1.0, w), (-1.0, tuple(-x for x in w))) if all(
-            not _inside(solid, p := at(t, s * (long[s] + PAST_END), e)) and solid.is_open(p, way)
-            for t in (low + 0.02 * (high - low), high - 0.02 * (high - low)) for e in (-0.98 * half, 0.0, 0.98 * half))]
-        if not ways:
+        over = high + PAST_END if above else low - PAST_END
+        roof = all(_inside(solid, at(over, 0.0, e)) for e in (-0.95 * half, 0.95 * half))
+        # how far the slot goes each way from the axis: to where the last of its walls ends; the other wall runs the other way
+        long = {1.0: max(a["to"], -b["from"]), -1.0: max(-a["from"], b["to"])}
+        cells = max(2, math.ceil(1.94 * half / _APART_MM))
+        many = max(2, math.ceil((high - low - 2 * PAST_END) / _APART_MM))
+        rows = [low + PAST_END + (high - low - 2 * PAST_END) * k / many for k in range(many + 1)]
+
+        def blocked(s, t, k) -> bool:
+            """Whether something stands before the nut at one place of the slot's width and height: in the slot, or so near
+            before its mouth that the nut can't be put there."""
+            p = at(t, s * PAST_END, 0.97 * half * (2 * k / cells - 1))
+            return _inside(solid, p) or (far := solid.reach(p, [s * x for x in w])) is not None and far < long[s] + 2 * half
+
+        def opens(s) -> bool:
+            """Whether the slot is open on this side. What stands in a slot under a roof leaves a part of it open, and ``free``
+            tells it; what closes all of it is the part's own wall. Without a roof the nut comes from there, and the
+            end has to be open whole."""
+            if roof:
+                return any(not blocked(s, t, k) for t in rows for k in range(cells + 1))
+            return all(not _inside(solid, p := at(t, s * (long[s] + PAST_END), e)) and solid.is_open(p, [s * x for x in w])
+                       for t in (low + 0.02 * (high - low), high - 0.02 * (high - low)) for e in (-0.98 * half, 0.0, 0.98 * half))
+        sides = [s for s in (1.0, -1.0) if opens(s)]
+        if not sides:
             continue
         least, most = 0.0, 2 * half
         if not sits(most):
             while most - least > 1e-3:
                 mid = (least + most) / 2
                 least, most = (mid, most) if sits(mid) else (least, mid)
-        over = high + PAST_END if above else low - PAST_END
-        roof = all(_inside(solid, at(over, 0.0, e)) for e in (-0.95 * half, 0.95 * half))
 
-        def free(way) -> float:
-            """The height that is left for what is pushed in this way, over the whole width of the slot."""
-            s = 1.0 if way is w else -1.0
-
+        def free(s) -> float:
+            """The height that is left for what is pushed in from this side, over the whole width of the slot."""
             def shut(t):
-                across = max(2, math.ceil(1.94 * half / _APART_MM))
-                return any(_inside(solid, p) or (far := solid.reach(p, way)) is not None and far < long[s] - PAST_END
-                           for p in (at(t, s * PAST_END, 0.97 * half * (2 * k / across - 1)) for k in range(across + 1)))
-            many = max(2, math.ceil((high - low - 2 * PAST_END) / _APART_MM))
-            rows = [low + PAST_END + (high - low - 2 * PAST_END) * k / many for k in range(many + 1)]
+                return any(blocked(s, t, k) for k in range(cells + 1))
             closed = [shut(t) for t in rows]
             if not any(closed):
                 return high - low
@@ -461,8 +470,10 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
                     ends.append(good)
                 best, k = max(best, ends[1] - ends[0]), last + 1
             return best
-        out.append({"width": 2 * half, "low": low, "high": high, "room": most, "from": ways, "skin": skin, "roof": roof,
-                    "clear": _clear_six(solid, foot, d, n, low, high, most, math.inf), "free": max(free(way) for way in ways) if roof else high - low})
+        left = {s: free(s) if roof else high - low for s in sides}
+        sides = [s for s in sides if left[s] > 0.0] or sides         # closed on one side, it is a slot from the other
+        out.append({"width": 2 * half, "low": low, "high": high, "room": most, "from": [tuple(s * x for x in w) for s in sides], "skin": skin, "roof": roof,
+                    "clear": _clear_six(solid, foot, d, n, low, high, most, math.inf), "free": max(left.values())})
     return out
 
 
