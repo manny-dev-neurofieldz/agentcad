@@ -126,3 +126,22 @@ def test_what_openscad_draws_is_seen(tmp_path, capsys, text):
     source.write_text(text, encoding="utf-8")
     cli.main(["render", str(source), "-o", str(tmp_path / "out")])
     assert "Rendered 4 view(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (0, 0, 7), (20, 35, 50)])
+@pytest.mark.parametrize("wide, at, thick", [(15.55, 6.33, 0.59), (15.55, 5.2, 0.3), (10, 4.1, 0.3), (19, 8, 0.3)])
+def test_a_thin_rib_in_a_large_pocket_is_seen(b, wide, at, thick, turn):
+    """A rib of 0.59 stood between two of the places a ring was asked at; found by Bez."""
+    pocket = b.Box(30, 30, 12) - b.Cylinder(2.2, 12) - b.Pos(0, 0, 2) * b.Cylinder(wide / 2, 8)
+    part = b.Rot(*turn) * (pocket + b.Rot(0, 0, 2.6) * b.Pos((at + wide / 2 + 0.5) / 2, 0, 2) * b.Box(wide / 2 + 0.5 - at, thick, 8))
+    hole = next(h for h in holes.read_holes(part) if h["what"] == "hole")
+    clear, = [p["clear"] for p in hole["steps"] if p.get("clear") is not None]
+    assert abs(clear - at) < 0.1
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("r, at, thick", [(1.7, 1.16, 0.3), (4.25, 1.98, 0.3), (6, 2.75, 0.4), (10, 5.67, 0.4)])
+def test_a_thin_pin_in_the_bore_is_seen(b, r, at, thick, turn):
+    bored = b.Box(30, 30, 12) - b.Pos(0, 0, 2) * b.Cylinder(r, 12)
+    hole = next(h for h in holes.read_holes(b.Rot(*turn) * (bored + b.Rot(0, 0, 9) * b.Pos(at, 0, 1) * b.Cylinder(thick / 2, 10))) if h["what"] == "hole")
+    assert abs(hole["rod"] - (r + at - thick / 2)) < 0.08 * r
