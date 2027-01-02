@@ -34,8 +34,9 @@ _SLOPES, _LEVEL = math.cos(math.radians(46)), 0.9998
 _ROUND_ABOUT = 96
 #: How many lines across a hole are sent through it where something stands in it.
 _LINES = 41
-#: On how many rings round its axis, and at how many places of each, a pocket is asked for something standing in it.
-_RINGS, _ON_A_RING = 20, 64
+#: How far apart (mm) the places are at which a pocket is asked for something standing in it: less than the thinnest wall a
+#: nozzle of 0.4 prints. In a step wider than a head of M8 they are a part of its radius apart.
+_APART_MM, _APART = 0.25, 1 / 40
 #: The surfaces a round hole is made of.
 _ROUND = ("cylinder", "cone", "sphere", "torus")
 
@@ -405,11 +406,23 @@ def _behind(solid, foot, d, holes: Sequence[Dict[str, Any]]) -> None:
                 h["behind"].append({"above": met[0], "skin": met[1], "hole": k})
 
 
+def _rings(out_to: float, apart: float) -> List[float]:
+    """Radii from the middle of a hole to the last, no further apart than asked."""
+    many = max(1, math.ceil(out_to / apart))
+    return [out_to * k / many for k in range(many + 1)]
+
+
+def _ring(radius: float, apart: float) -> List[Tuple[float, float]]:
+    """Places round a ring, no further apart than asked."""
+    many = max(1, math.ceil(2 * math.pi * radius / apart))
+    return [(radius * math.cos(2 * math.pi * k / many), radius * math.sin(2 * math.pi * k / many)) for k in range(many)]
+
+
 def _rod(solid: _Material, hole: Mapping[str, Any]) -> Optional[float]:
     """The widest straight rod that goes through a hole with something standing in it, a bar, a pin or a neighbour's post;
     None where nothing does. The wall tells how wide a hole was drilled, and a later feature may fill it again. Lines along
-    the axis are sent through: a few to see whether anything is there, and then ``_LINES`` across, so that the width is good
-    to about a fortieth of the hole's. The last of a blind hole is left out, where a floor may slope. A countersink at its end
+    the axis are sent through: close together to see whether anything is there, and then ``_LINES`` across, so that the width
+    is good to about a fortieth of the hole's. The last of a blind hole is left out, where a floor may slope. A countersink at its end
     belongs to the way through, a drill's point doesn't; where the hole's own steps are narrower than its straight ones,
     that width is the rod's (``neck``)."""
     import numpy as np
@@ -427,18 +440,17 @@ def _rod(solid: _Material, hole: Mapping[str, Any]) -> Optional[float]:
     def filled(x: float, y: float) -> bool:
         p = tuple(float(c) for c in np.asarray(middle) + x * u + y * v)
         return _inside(solid, p) or (far := solid.reach(p, d)) is not None and far < high - low
-    turns = [2 * math.pi * k / 64 for k in range(64)]
-    if not any(filled(0.96 * r * math.cos(a), 0.96 * r * math.sin(a)) for a in turns) and \
-            not any(filled(s * r * math.cos(a), s * r * math.sin(a)) for s in (0.0, 0.4, 0.7) for a in turns[::8]):
+    apart = max(_APART_MM, _APART * r)
+    seen = [(x, y) for radius in _rings(0.97 * r, apart) for x, y in _ring(radius, apart) if filled(x, y)]
+    if not seen:
         return None
     step = 2 * r / _LINES
     places = np.array([(x, y) for x in (np.arange(_LINES) - _LINES // 2) * step for y in (np.arange(_LINES) - _LINES // 2) * step
                        if math.hypot(x, y) < r - 0.15 * step])
     full = np.array([filled(x, y) for x, y in places])
-    if not full.any():
-        return None
+    met = np.concatenate([places[full], np.array(seen)])              # what is thinner than a step lies between the places
     room = r - np.hypot(*places.T)
-    near = np.sqrt(((places[:, None] - places[full][None]) ** 2).sum(-1)).min(1) - step / 2
+    near = np.sqrt(((places[:, None] - met[None]) ** 2).sum(-1)).min(1) - step / 2
     rod = max(0.0, 2 * float(np.minimum(room, near).max()))
     neck = 2 * min(min(p["r_low"], p["r_high"]) for p in hole["steps"] if round_ones[0]["low"] <= p["low"] <= round_ones[-1]["low"])
     if neck < 2 * r - SAME_MM and rod > neck - 2 * step:
@@ -453,22 +465,26 @@ def _clear(solid: _Material, hole: Mapping[str, Any], step: Mapping[str, Any]) -
     d, a, b = hole["axis"], step["r_low"], step["r_high"]
     tall, most = step["high"] - step["low"], max(a, b)
 
-    def filled(radius: float, turn: int) -> bool:
+    def met(radius: float, places: Sequence[Tuple[float, float]]) -> List[Tuple[float, float]]:
+        """Those of some places round the axis, given on a ring of 1, at which something stands this far from it."""
         part = (radius - min(a, b)) / abs(b - a) if radius > min(a, b) and a != b else 0.0      # the cone's own wall is below that
         low = step["low"] + (part * tall if b > a else 0.0) + PAST_END
         high = step["high"] - (part * tall if a > b else 0.0) - PAST_END
         if high <= low:
-            return False
-        p = _over_the_end(hole["foot"], d, low, radius / 0.8, _ON_A_RING)[1 + turn]
-        return _inside(solid, p) or (far := solid.reach(p, d)) is not None and far < high - low
-    for k in range(_RINGS):
-        met = [turn for turn in range(_ON_A_RING) if filled(most * (k + 0.5) / _RINGS, turn)]
-        if met:
-            free, full = most * max(k - 0.5, 0.0) / _RINGS, most * (k + 0.5) / _RINGS
+            return []
+        middle, *ring = _over_the_end(hole["foot"], d, low, radius / 0.8, 4)
+        u, v = ([x - y for x, y in zip(ring[k], middle)] for k in (0, 1))
+        at = ((place, tuple(m + place[0] * x + place[1] * y for m, x, y in zip(middle, u, v))) for place in places)
+        return [place for place, p in at if _inside(solid, p) or (far := solid.reach(p, d)) is not None and far < high - low]
+    apart, before = max(_APART_MM, _APART * most), 0.0
+    for radius in _rings(0.97 * most, apart)[1:]:
+        if places := met(radius, _ring(1.0, apart / radius)):
+            free, full = before, radius
             for _ in range(6):
                 middle = (free + full) / 2
-                free, full = (free, middle) if any(filled(middle, turn) for turn in met) else (middle, full)
+                free, full = (free, middle) if met(middle, places) else (middle, full)
             return free
+        before = radius
     return None
 
 
