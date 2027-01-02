@@ -82,16 +82,34 @@ with whole.writing(sys.argv[1]) as part:
 """
 
 
+def heard():
+    """In the child: a run started with & or nohup hands on ignored signals, and the command would be right to ignore them too."""
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, signal.SIG_DFL)
+
+
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP", "SIGINT"])
 def test_a_command_ended_by_a_signal_leaves_nothing_and_dies_of_it(tmp_path, name):
     out = tmp_path / "out"
     out.mkdir()
     number = getattr(signal, name)
-    run = subprocess.Popen([sys.executable, "-c", WRITES, str(out / "a.txt")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    run = subprocess.Popen([sys.executable, "-c", WRITES, str(out / "a.txt")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, preexec_fn=heard)
     assert run.stdout.readline() == "writing\n"
     run.send_signal(number)
     rest, _ = run.communicate(timeout=20)
     assert run.returncode == -number and rest == "" and not any(out.iterdir())
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_the_command_was_started_to_ignore_does_not_end_it(tmp_path, name):
+    """nohup: the terminal closes, and the file is still written."""
+    number, there = getattr(signal, name), tmp_path / "a.txt"
+    run = subprocess.Popen([sys.executable, "-c", WRITES.replace("time.sleep(60)", "sys.stdin.read()"), str(there)], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(number, signal.SIG_IGN))
+    assert run.stdout.readline() == "writing\n"
+    run.send_signal(number)
+    rest, _ = run.communicate("", timeout=20)
+    assert run.returncode == 0 and rest == "" and there.read_text() == "half"
 
 
 def test_a_handler_somebody_set_is_left_alone(tmp_path):
@@ -114,7 +132,8 @@ def test_an_export_stopped_by_timeout_leaves_no_hidden_folder(tmp_path):
     (tmp_path / "ball.py").write_text("import time\n" + BALL.replace("    return", "    time.sleep(30)\n    return"))
     out = tmp_path / "out"
     out.mkdir()
-    run = subprocess.Popen([sys.executable, "-c", "from maceff_agentcad.cli import main; main()", "export", str(tmp_path / "ball.py"), "-o", str(out / "b.stl")])
+    run = subprocess.Popen([sys.executable, "-c", "from maceff_agentcad.cli import main; main()", "export", str(tmp_path / "ball.py"), "-o", str(out / "b.stl")],
+                           preexec_fn=heard)
     for _ in range(600):
         if leftovers(out):
             break
