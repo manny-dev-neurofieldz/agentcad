@@ -27,6 +27,12 @@ def check(model, config: Dict[str, str]) -> BedCheck:
     says all stays on it."""
     from maceff_agentcad.targets import TargetError
     from maceff_agentcad.targets.prusaslicer import _hull, _inside, bed_of
+    if not model.paths:
+        return BedCheck([Finding("something to print", "warning", "no line of filament was read", "a file that prints", "", "the file itself",
+                                 rule="prints", layer="the file itself",
+                                 message="the file has moves, but no filament was read from any: it lays none, or is written in a way not "
+                                         "known here." if model.unread else "the file prints nothing: no move in it lays filament.",
+                                 fix="slice it again; what is said of its settings is not about a print")])
     if not model.features_known:
         return BedCheck(notes=["on the bed: not checked: the file does not say which lines are the start G-code's"])
     try:

@@ -335,7 +335,7 @@ def test_a_file_with_nothing_to_print_is_warned_about_not_refused(files, tmp_pat
     empty = tmp_path / "empty.gcode"
     empty.write_text("; nothing sliced here\n")
     rc, out, err = run_cli(capsys, "gcode", "compare", files["a"], empty)
-    assert rc == 0 and "Warning: B (" in err and "has no extrusion in it; is it a sliced file?" in err
+    assert rc == 0 and "Warning: B (" in err and "prints nothing: no move in it lays filament" in err
     r = json.loads(run_cli(capsys, "gcode", "compare", files["a"], empty, "--json")[1])
     assert r["b"]["layers"] == 0 and r["b"]["top_z"] is None and r["delta"]["top_z"] is None
     assert r["delta"]["layers"] == -5

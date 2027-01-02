@@ -19,6 +19,19 @@ def test_a_file_that_prints_nothing_is_said_to(tmp_path, capsys, command, text, 
     assert said in err and ("Warning" in err) is bool(said)
 
 
+@pytest.mark.parametrize("text, said", [("; a file\n; of comments\n", "prints nothing"), (HEATS, "prints nothing"),
+                                        (MOVES, "no filament was read"), (None, "")])
+def test_compare_and_check_say_so_too(tmp_path, capsys, text, said):
+    config = plain_a()[plain_a().index("; prusaslicer_config = begin"):]
+    (tmp_path / "a.gcode").write_text(plain_a())
+    (tmp_path / "b.gcode").write_text(plain_a() if text is None else text + config)
+    _, _, err = run_cli(capsys, "gcode", "compare", tmp_path / "a.gcode", tmp_path / "b.gcode")
+    assert said in err and ("Warning: B" in err) is bool(said) and "Warning: A" not in err
+    _, out, err = run_cli(capsys, "gcode", "check", tmp_path / "b.gcode")
+    warned = "the file prints nothing" in out or "no filament was read" in out
+    assert said in out and warned is bool(said) and "Traceback" not in err
+
+
 @pytest.fixture
 def parts(tmp_path):
     b = pytest.importorskip("build123d")

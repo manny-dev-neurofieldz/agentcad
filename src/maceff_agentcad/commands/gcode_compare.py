@@ -10,6 +10,8 @@ def cmd_gcode_compare(args):
     """Compare two sliced files: time, filament, layers, supports, objects and the settings that differ.
 
     Exit status 0 whenever both files were read (a comparison gives no verdict), 1 when one could not be."""
+    from maceff_agentcad.cli import _warn_unread
+
     loaded = []
     for label, name in (("A", args.a), ("B", args.b)):
         try:
@@ -24,8 +26,7 @@ def cmd_gcode_compare(args):
     for label, s in zip("AB", loaded):
         if s.cut_short:
             print(f"Warning: {label} ({s.path}) is cut short: {s.cut_short}", file=sys.stderr)
-        if not s.model.paths:
-            print(f"Warning: {label} ({s.path}) has no extrusion in it; is it a sliced file?", file=sys.stderr)
+        _warn_unread(f"{label} ({s.path})", s.model)
     rec = compare.compare(loaded[0], loaded[1], min_area=args.min_area, band_mm=args.band_mm,
                           time_source=args.time_source, factor=args.layer_time_factor)
     if args.json:
