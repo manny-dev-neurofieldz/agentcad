@@ -2,6 +2,7 @@
 
 import csv
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -909,3 +910,57 @@ def test_every_width_in_steps_of_a_twentieth_is_judged_as_by_hand(b):
             want = "narrow" if c < h["thread"] - 5 else "thread" if c <= h["thread"] + max(20 * t["pitch"], 5) else "between" if c <= h["d"] else \
                 "binds" if c < h["close"] - 5 else "passes" if c <= h["loose"] + 5 else "wide"
             assert hardware._in_the_hole(t, 2 * (c / 200))[0] == want, (size, c)
+
+
+def _six_places(reach):
+    """Places over a six-sided pocket of 5.7, no wall of it nearer than 0.35."""
+    return [(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for r in reach for a in (0, 17, 30, 75, 200)]
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (180, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("x, y", _six_places([2.0, 2.4]))
+def test_a_post_in_a_nuts_pocket_keeps_the_nut_out(b, turn, x, y):
+    """A rib as thin as a nozzle prints is not missed, wherever it stands in the nut's way."""
+    post = b.Pos(x, y, 1.2) * b.Cylinder(0.2, 2.4)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), _hex(b, 5.7, 0, 2.4) - post, turn=turn)
+    assert len(says) == 1 and says[0][1].startswith("its six-sided pocket, 5.70 across the flats, takes no nut: something stands in it that leaves ")
+    left = float(says[0][1].split("leaves ")[1].split(" ")[0])        # the widest nut that gets past it
+    edge = [(x + 0.2 * math.cos(math.radians(v)), y + 0.2 * math.sin(math.radians(v))) for v in range(360)]
+    want = min(2 * max(abs(p * math.cos(k) + q * math.sin(k)) for k in (math.pi / 6, math.pi / 2, 5 * math.pi / 6)) for p, q in edge)
+    assert want - 0.02 < left < want + 0.1                            # a place beside its nearest edge, at the worst
+
+
+def test_a_bar_across_a_nuts_pocket_and_one_in_its_corner(b):
+    def says(thing):
+        return _block_says(b, _bore(b, 3.4, 0, 10), _hex(b, 5.7, 0, 2.4) - thing)[0][0]
+    assert "takes no nut: something stands in it" in says(b.Pos(0, 0, 1) * b.Box(0.4, 20, 0.4))[1]
+    low = says(b.Pos(0, 2.3, 2.3) * b.Cylinder(0.3, 0.2))            # a stub that hangs from the pocket's floor
+    assert "takes no nut: something stands in it" in low[1]
+
+
+def test_what_stands_before_a_sunk_nuts_pocket_is_in_the_way_too(b):
+    """The pocket lies under a round bore as wide as the nut's corners, and the post stands in the bore alone."""
+    tools = (_bore(b, 3.4, 0, 10), _hex(b, 5.7, 3, 5.4))
+    assert "takes the nut" in _block_says(b, *tools, _bore(b, 7.0, 0, 3))[0][0][1]
+    bar = b.Pos(0, 2.3, 1) * b.Box(20, 0.5, 0.5)
+    assert any("takes no nut: something stands in it" in s for s in _block_says(b, *tools, _bore(b, 7.0, 0, 3) - bar)[0][0])
+
+
+@pytest.mark.parametrize("turn", [(0, 0, 0), (20, 30, 40)])
+@pytest.mark.parametrize("post, words", [
+    ((2.2, 1.0, 0.0, 2.7), "takes no nut: something stands in it that leaves "),
+    ((7.0, 1.3, 0.0, 2.7), "takes no nut: something stands in the way that closes it"),
+    ((7.0, 1.3, 0.0, 1.0), "takes no nut: something stands in the way that leaves 1.70 of its height, and the nut is 2.4 thick"),
+    ((7.0, 1.3, 2.5, 0.2), "takes the nut with 0.20 of play and 0.30 along the screw")])
+def test_what_stands_in_a_nuts_slot(b, turn, post, words):
+    """In the nut's place or on its way in; a bump that leaves the nut its height is none of it."""
+    x, y, low, high = post
+    slot = _side_slot(b, 5.7, 2.7, None) - b.Pos(x, y, 4 + low + high / 2) * b.Cylinder(0.25, high)
+    says, _ = _block_says(b, _bore(b, 3.4, 0, 10), slot, turn=turn)
+    assert len(says) == 2 and all(words in s[1] for s in says)
+
+
+def test_no_length_is_told_through_a_nut_that_does_not_go_in(b):
+    pin = b.Pos(2.3, 0, 1.2) * b.Cylinder(0.2, 2.4)
+    assert "goes through the nut" in _long(b, "M3x12", _bore(b, 3.4, 0, 10), _hex(b, 5.7, 0, 2.4))[0][0]
+    assert _long(b, "M3x12", _bore(b, 3.4, 0, 10), _hex(b, 5.7, 0, 2.4) - pin) == [[]]

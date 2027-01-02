@@ -225,7 +225,13 @@ def _head(t, m: _Hole, up: bool) -> Tuple[float, str]:
 
 def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
     """Where a nut's pocket at this hole's outer end begins, on the screw's side; None where it has none."""
-    return next((m.at(n["at"]) for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up)), None)
+    return next((m.at(n["at"]) for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up) and not n["kept_out"]), None)
+
+
+def _no_nut(size: str, m: _Hole, up: bool) -> bool:
+    """Whether something stands in the nut's pocket at this hole's outer end, so that no nut lies there."""
+    lie = [n["kept_out"] for n in hw._nuts(size, m.hole, m.change) if n["above"] is m.outward(up)]
+    return bool(lie) and all(lie)
 
 
 def _shut(m: _Hole, up: bool) -> bool:
@@ -269,7 +275,8 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     else:
         holds = None
         nuts = {up: _far_nut(size, members, up) for up in (False, True)}
-        sunk = {up: at is not None for up, (at, _) in nuts.items()}
+        filled = {up: nuts[up][0] is None and _no_nut(size, last if up else first, up) for up in (False, True)}
+        sunk = {up: at is not None or filled[up] for up, (at, _) in nuts.items()}
         up = not sunk[True] or sunk[False]
         shut = {False: _shut(first, False) or _kept_out(t, first, False), True: _shut(last, True) or _kept_out(t, last, True)}
         if shut[True] is not shut[False]:                    # no head at the bottom of a blind hole
@@ -282,6 +289,8 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
         return up, [f"the hole ends inside part {top.part}, where the screw's head would have to be: nothing holds the screw"], False
     if _kept_out(t, top, up):
         return up, [f"something stands in the pocket of part {top.part} where the screw's head has to sit: no head goes in"], False
+    if holds is None and filled[not up]:
+        return up, [f"something stands in the pocket of part {end.part} where the nut has to sit: no nut goes in, and nothing holds the screw"], False
     if holds is None and not sunk[not up] and _shut(end, not up):
         return up, [f"the hole ends inside part {end.part} and has no thread, insert or nut: nothing holds the screw"], False
     begins, seated = _head(t, top, up)

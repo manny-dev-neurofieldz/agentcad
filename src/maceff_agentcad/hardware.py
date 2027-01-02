@@ -289,6 +289,17 @@ def _heads(t: Mapping[str, Any], across: float, hole: Mapping[str, Any], narrow:
     return out, seats
 
 
+def _in_the_way(size: str, x: Mapping[str, Any], change: float) -> str:
+    """What is to be said of a nut's pocket or slot that something stands in, so that the nut doesn't go in; "" where it does."""
+    flats, thick = TABLE[size]["nut"]
+    if x.get("clear") is not None and not _least(2 * x["clear"] + change, flats):
+        return f"takes no nut: something stands in it that leaves {2 * x['clear'] + change:.2f} across the flats, and the nut is {flats:g}"
+    if "free" in x and x["free"] < x["high"] - x["low"] - REACH_MM and not _least(x["free"], thick):
+        left = f"leaves {x['free']:.2f} of its height, and the nut is {thick:g} thick" if x["free"] > NEAR_MM else "closes it"
+        return f"takes no nut: something stands in the way that {left}"
+    return ""
+
+
 def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
     """What the six-sided pockets at a hole's ends are to the screw's nut."""
     out, (flats, thick) = [], TABLE[size]["nut"]
@@ -302,6 +313,9 @@ def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
         pocket = f"its six-sided pocket, {wide:.2f} across the flats,{_past(x['skin'])}"
         if not _least(wide, flats):
             out.append(f"{pocket} is too narrow for the nut ({flats:g})")
+            continue
+        if stands := _in_the_way(size, x, change):
+            out.append(f"{pocket} {stands}")
             continue
         turns = held(wide)
         if x["way"] is not None and not _least(x["way"] + change, sharp):
@@ -320,25 +334,27 @@ def _nut(size: str, hole: Mapping[str, Any], change: float) -> List[str]:
             out.append(f"{slot} is too low for the nut ({thick:g} thick)")
         elif not _least(x["room"] + change, flats):
             out.append(f"{slot} ends too close behind the hole: the nut ({flats:g}) doesn't get over it")
+        elif stands := _in_the_way(size, x, change):
+            out.append(f"{slot} {stands}")
         else:
             out.append(f"{slot} {held(wide)}" + (f" and {max(high - thick, 0):.2f} along the screw" if x["roof"] else f", {_below(high - thick)}"))
     return out
 
 
 def _nuts(size: str, hole: Mapping[str, Any], change: float) -> List[Dict[str, Any]]:
-    """Where the nut lies that a hole's pockets, slots and channels take: at which end (``above``), and where along the axis
-    it begins, on the screw's side."""
+    """Where the nut lies that a hole's pockets, slots and channels take: at which end (``above``), where along the axis
+    it begins, on the screw's side, and whether something in there keeps it out (``kept_out``)."""
     flats, thick = TABLE[size]["nut"]
     sharp = flats / math.cos(math.pi / 6)
     out = []
     for x in hole.get("hexagons") or []:
         if _least(x["flats"] + change, flats):
-            out.append({"above": x["floor"] >= hole["high"] - 1e-3, "at": x["floor"]})
+            out.append({"above": x["floor"] >= hole["high"] - 1e-3, "at": x["floor"], "kept_out": bool(_in_the_way(size, x, change))})
     for x in hole.get("nut_slots") or []:
         wide, high = x["width"] + change, x["high"] - x["low"]
         if _least(wide, flats) and _most(wide, sharp + REACH_MM) and _least(x["room"] + change, flats) and _least(high, thick if x["roof"] else thick / 2):
             above = x["low"] >= hole["high"] - 1e-3
-            out.append({"above": above, "at": x["low"] if above else x["high"]})
+            out.append({"above": above, "at": x["low"] if above else x["high"], "kept_out": bool(_in_the_way(size, x, change))})
     return out
 
 
@@ -469,6 +485,8 @@ def _reach(size: str, long: float, over: float, hole: Mapping[str, Any], narrow:
         if stop is not None and last["kind"] == "cone" and whole["open"][0 if above else 1] is False:
             stop = last["high"] if above else last["low"]          # the drill's point has no room for the screw's end
         nut = next((n for n in nuts if n["above"] is not above), None)
+        if nut and nut["kept_out"]:
+            continue                               # nothing holds the screw there
         start = into(narrow["high"] if above else narrow["low"])
         end = into(whole["low"] if above else whole["high"])
         if stop is not None and tip > into(stop) + NEAR_MM:

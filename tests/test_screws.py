@@ -476,3 +476,16 @@ def test_three_slots_that_cross_two_by_two_but_not_in_one_place_are_told():
 def test_an_insert_s_hole_that_prints_small_still_holds_the_insert():
     found = asked(lid(bore(3.6, 0, 4)), base(bore(4.0, -8, 0)), hole_mm=-0.15)["places"][0]["says"]
     assert "where its insert begins in part B" in found[-1] and any("0.15 narrower as printed than an insert 4.6 wide" in w for w in found)
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("swapped", [False, True])
+def test_a_nuts_pocket_with_something_in_it_holds_no_screw(turn, swapped):
+    """The head lies on the other part all the same: the pocket is where the nut was meant to be."""
+    plate = cut(b.Pos(0, 0, 2) * b.Box(20, 20, 4), bore(3.4, 0, 4))
+    under = cut(b.Pos(0, 0, -5) * b.Box(20, 20, 10), bore(3.4, -10, 0), six(5.7, -10, -7.5))
+    pin = b.Pos(2.3, 0, -8.75) * b.Cylinder(0.2, 2.5)
+    for shape, said in ((under, "through a nut in the pocket of part"), (under + pin, "something stands in the pocket of part")):
+        pair = (shape, plate) if swapped else (plate, shape)
+        words = " ".join(told(asked(*pair, "M3", turn)))
+        assert said in words and ("no nut goes in, and nothing holds the screw" in words) is (shape is not under)

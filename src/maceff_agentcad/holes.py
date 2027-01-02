@@ -280,7 +280,8 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]
         if max(beside) - min(beside) < SIDE_LEAST * 2 * away / math.sqrt(3):
             continue                               # too short: the far side of a neighbour, one of six round this axis
         along = [_dot(c, d) for c in f["corners"]]
-        side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"]}
+        at = _dot(foot, w)
+        side = {"away": away, "low": min(along), "high": max(along), "normal": f["normal"], "half": min(max(beside) - at, at - min(beside))}
         for g in groups:
             if all(abs(side[k] - g[0][k]) < SAME_MM for k in ("away", "low", "high")):
                 g.append(side)
@@ -301,8 +302,37 @@ def hexagons(flat: Sequence[Mapping[str, Any]], foot, d) -> List[Dict[str, Any]]
                 high = max(high, *along)
             elif abs(max(along) - g[0]["low"]) < SAME_MM:
                 low = min(low, *along)
-        out.append({"low": low, "high": high, "flats": 2 * away, "normal": g[0]["normal"]})
+        out.append({"low": low, "high": high, "flats": 2 * away, "normal": g[0]["normal"], "reach": math.hypot(away, min(s["half"] for s in g))})
     return out
+
+
+def _clear_six(solid: _Material, foot, d, n, low: float, high: float, flats: float, reach: float) -> Optional[float]:
+    """Half the width across the flats of the widest nut, standing as its pocket does (``n``, the way out of one of its sides),
+    that nothing in the pocket is in the way of; None where nothing stands in it. Lines along the axis are sent through it
+    at places ``_APART_MM`` apart. Further out than ``reach`` the pocket's corners may be rounded, and nothing is asked there."""
+    low, high, most = low + PAST_END, high - PAST_END, flats / 2
+    if high <= low:
+        return None
+    w = (d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0])
+    middle, slope = _along(foot, d, low), 1 / math.sqrt(3)
+
+    def met(half: float, places: Sequence[Tuple[float, float]]) -> List[Tuple[float, float]]:
+        """Those of some places, given on a six-sided ring of half width 1, at which something stands."""
+        at = ((q, tuple(m + half * (q[0] * x + q[1] * y) for m, x, y in zip(middle, n, w))) for q in places if half * math.hypot(*q) < 0.97 * reach)
+        return [q for q, p in at if _inside(solid, p) or (far := solid.reach(p, d)) is not None and far < high - low]
+    before = 0.0
+    for half in _rings(0.97 * most, max(_APART_MM, _APART * most))[1:]:
+        many = max(1, math.ceil(2 * slope * half / max(_APART_MM, _APART * most)))
+        side = [(1.0, slope * (2 * k / many - 1)) for k in range(many)]
+        turns = [(math.cos(math.radians(60 * k)), math.sin(math.radians(60 * k))) for k in range(6)]
+        if places := met(half, [(x * c - y * s, x * s + y * c) for c, s in turns for x, y in side]):
+            free, full = before, half
+            for _ in range(6):
+                mid = (free + full) / 2
+                free, full = (free, mid) if met(mid, places) else (mid, full)
+            return free
+        before = half
+    return None
 
 
 def _in_line(a, b) -> bool:
@@ -329,7 +359,11 @@ def _way_out(solid, foot, d, pocket: Mapping[str, Any], above: bool, rounds, oth
     rim = _over_the_end(foot, d, t + (PAST_END if above else -PAST_END), half)[1:]
     if all(_inside(solid, p) for p in rim):
         widths.append(0.0)
-    return {**pocket, "mouth": t, "floor": pocket["low"] if above else pocket["high"], "way": min(widths, default=None)}
+    way, floor, far = min(widths, default=None), pocket["low"] if above else pocket["high"], pocket["high"] if above else pocket["low"]
+    if way is None or way > pocket["flats"] / math.cos(math.pi / 6) - SAME_MM:
+        far = t                                    # as wide as the pocket all the way out: what stands there is in the way too
+    clear = _clear_six(solid, foot, d, pocket["normal"], min(floor, far), max(floor, far), pocket["flats"], pocket["reach"])
+    return {**pocket, "mouth": t, "floor": floor, "way": way, "clear": clear}
 
 
 def _parted(solid, foot, d, hole: Tuple[float, float], pocket: Tuple[float, float]) -> Optional[Tuple[bool, float]]:
@@ -358,7 +392,7 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
         beside = [_dot([a - b for a, b in zip(c, foot)], w) for c in f["corners"]]
         if min(beside) < SAME_MM and max(beside) > -SAME_MM:       # one that begins at the axis, at a round end, counts
             along = [_dot(c, d) for c in f["corners"]]
-            walls.append({"away": away, "low": min(along), "high": max(along), "normal": n, "way": w})
+            walls.append({"away": away, "low": min(along), "high": max(along), "normal": n, "way": w, "from": min(beside), "to": max(beside)})
     out = []
     for i, a in enumerate(walls):
         b = next((b for b in walls[i + 1:] if _dot(a["normal"], b["normal"]) < -1 + 1e-6
@@ -389,8 +423,44 @@ def nut_slots(solid: _Material, flat: Sequence[Mapping[str, Any]], foot, d, hole
                 mid = (least + most) / 2
                 least, most = (mid, most) if sits(mid) else (least, mid)
         over = high + PAST_END if above else low - PAST_END
-        out.append({"width": 2 * half, "low": low, "high": high, "room": most, "from": ways, "skin": skin,
-                    "roof": all(_inside(solid, at(over, 0.0, e)) for e in (-0.95 * half, 0.95 * half))})
+        roof = all(_inside(solid, at(over, 0.0, e)) for e in (-0.95 * half, 0.95 * half))
+
+        def free(way) -> float:
+            """The height that is left for what is pushed in this way, over the whole width of the slot."""
+            s = 1.0 if way is w else -1.0
+            long = min(a["to"], -b["from"]) if way is w else min(-a["from"], b["to"])        # the other wall runs the other way
+
+            def shut(t):
+                across = max(2, math.ceil(1.94 * half / _APART_MM))
+                return any(_inside(solid, p) or (far := solid.reach(p, way)) is not None and far < long - PAST_END
+                           for p in (at(t, s * PAST_END, 0.97 * half * (2 * k / across - 1)) for k in range(across + 1)))
+            many = max(2, math.ceil((high - low - 2 * PAST_END) / _APART_MM))
+            rows = [low + PAST_END + (high - low - 2 * PAST_END) * k / many for k in range(many + 1)]
+            closed = [shut(t) for t in rows]
+            if not any(closed):
+                return high - low
+            best, k = 0.0, 0
+            while k < len(rows):
+                if closed[k]:
+                    k += 1
+                    continue
+                last = k
+                while last + 1 < len(rows) and not closed[last + 1]:
+                    last += 1
+                ends = []
+                for row, past, edge in ((k, k - 1, low), (last, last + 1, high)):
+                    if not 0 <= past < len(rows):
+                        ends.append(edge)
+                        continue
+                    good, bad = rows[row], rows[past]
+                    for _ in range(6):
+                        mid = (good + bad) / 2
+                        good, bad = (good, mid) if shut(mid) else (mid, bad)
+                    ends.append(good)
+                best, k = max(best, ends[1] - ends[0]), last + 1
+            return best
+        out.append({"width": 2 * half, "low": low, "high": high, "room": most, "from": ways, "skin": skin, "roof": roof,
+                    "clear": _clear_six(solid, foot, d, n, low, high, most, math.inf), "free": max(free(way) for way in ways) if roof else high - low})
     return out
 
 
