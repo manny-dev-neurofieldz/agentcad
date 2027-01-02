@@ -96,6 +96,32 @@ def test_an_end_open_in_part(b):
     assert "hole d 8 along z, 5 long, its +z end open and its -z end open in part: at x 0.5, y 0, z 0 to 5" in said(aside)
 
 
+@pytest.mark.parametrize("turn", [(0, 0, 0), (31, 20, 7)])
+@pytest.mark.parametrize("size", [7.112, 7.05])
+def test_the_lobes_of_a_star_are_no_slots(b, turn, size, lobe=0.6, valley=1.108):
+    """The six-lobed opening for a driver's bit: lobes and the valleys between them, arcs that run into each other. At the
+    first size the lobes are half round, as a slot's ends are."""
+    import math
+    ring, tip = size / 2 - lobe, lobe + valley
+    half = 2 * ring * math.cos(math.pi / 6)
+    out = (half + math.sqrt(half * half - 4 * (ring * ring - tip * tip))) / 2
+    at = lambda r, turn: b.Vector(r * math.cos(math.radians(turn)), r * math.sin(math.radians(turn)))
+    lobes, valleys, edges = [at(ring, 60 * k) for k in range(6)], [at(out, 60 * k + 30) for k in range(6)], []
+    for k in range(6):
+        one, last, this, after = lobes[k], valleys[k - 1], valleys[k], lobes[(k + 1) % 6]
+        t = [one + (last - one).normalized() * lobe, one + (this - one).normalized() * lobe, after + (this - after).normalized() * lobe]
+        edges += [b.Edge.make_three_point_arc(t[0], at(size / 2, 60 * k), t[1]), b.Edge.make_three_point_arc(t[1], this - this.normalized() * valley, t[2])]
+    star = b.Pos(0, 0, -5) * b.extrude(b.Face(b.Wire(edges)), 10)
+    assert not [line for line in said(b.Rot(*turn) * drilled(b, star)) if "slot" in line]
+
+
+@pytest.mark.parametrize("long, wide", [(3.4, 3.2), (8, 3.4), (40, 3.4)])
+def test_a_slot_short_or_long_stays_one(b, long, wide):
+    part = drilled(b, b.Pos(0, 0, -5) * b.extrude(b.SlotOverall(long, wide), 10), box=(60, 20, 10))
+    line, = said(part)
+    assert line.startswith("slot ")
+
+
 def test_a_slots_floor_open_in_part(b):
     slot = b.extrude(b.SlotOverall(16, 4), 5)
     line, = said(drilled(b, slot, b.Pos(8, 0, -2) * b.Box(6, 10, 4), box=(30, 30, 10)))

@@ -25,6 +25,7 @@ def build(part="assembly", length=60.0, width=40.0, height=20.0, wall=2.0, floor
     box = outside - Pos(0, 0, floor) * Box(length - 2 * wall, width - 2 * wall, height, align=up)
     for x, y in places(length, width):
         box += Pos(x, y, 0) * Box(post, post, height, align=up) & outside
+    for x, y in places(length, width):                             # all posts first: a later one would fill an earlier hole
         box -= Pos(x, y, height - insert_deep) * Cylinder(INSERT_HOLE / 2, insert_deep, align=up)
 
     size = (length + 2 * overhang, width + 2 * overhang)
