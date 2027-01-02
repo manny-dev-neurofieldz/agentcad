@@ -33,7 +33,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 
 from maceff_agentcad.findings import Finding
-from maceff_agentcad.gcode.model import _WORD
+from maceff_agentcad.gcode.model import _WORD, plain
 
 RULE = "retraction"
 SOURCE = "the file's configuration"
@@ -107,6 +107,7 @@ class Readback:
 
 def read(text: str) -> Readback:
     """The retractions of one sliced file's G-code text."""
+    text = plain(text)
     out = Readback(scoped=";LAYER_CHANGE" in text)
     in_body = not out.scoped
     custom = False

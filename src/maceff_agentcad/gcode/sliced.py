@@ -141,7 +141,8 @@ def summary_record(s: Sliced, time_source: str = "auto", band_mm: Optional[float
     its statistics, read the same way from a .bgcode (its slicer and print metadata) and from a plain file (its
     configuration block and the statistics written before it), so one slice summarizes the same in either
     format. ``estimated_time``: the time the file states, or null. ``layer_time``: layer time by height band
-    (``maceff_agentcad.gcode.layertime``), its source named. ``cut_short``: how the file shows that its end is missing; only on such a file."""
+    (``maceff_agentcad.gcode.layertime``), its source named. ``cut_short``: how the file shows that its end is missing; only on such a file.
+    ``unread``: true where the file has moves and no filament was read from any; only then."""
     density = _first_number(s.config.get("filament_density", ""), 0.0) or None
     diameter = _first_number(s.config.get("filament_diameter", ""), DEFAULT_FILAMENT_DIAMETER)
     rec = gm.summary(s.model, diameter, density)
@@ -152,4 +153,6 @@ def summary_record(s: Sliced, time_source: str = "auto", band_mm: Optional[float
     rec["layer_time"] = layertime.table(s.model, time_source, band_mm)
     if s.cut_short:
         rec["cut_short"] = s.cut_short
+    if s.model.unread:
+        rec["unread"] = True
     return rec

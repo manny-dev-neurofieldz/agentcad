@@ -20,6 +20,41 @@ DEFAULT_FILAMENT_DIAMETER = 1.75
 
 _WORD = re.compile(r"([A-Z])(-?\d*\.?\d+)")
 
+#: A line that is not written as slicers write it: a move that is anything but "G1 X10.5 Y-.3 E.2", or numbered,
+#: indented, in small letters, without a space after its command, in inches.
+_UNUSUAL = re.compile(r"(?m)^(?:[ \t]*[Nn]\d|[ \t]+[GMgm]|[gm]\d|[GM][ \t]*0\d|[GM][ \t]+\d|[GM]\d+[A-Za-z]|G20\b"
+                      r"|G[0-3](?![\d.])(?!(?: [A-Z]-?\d*\.?\d+)*[ \t\r]*(?:;|$)))")
+_MOVES = re.compile(r"(?im)^[^;\n(]{0,12}?G[ \t]*0*[0-3](?!\d)")
+_LENGTHS = re.compile(r"([XYZEIJRF])(-?\d*\.?\d+)")
+_FREE_TEXT = ("M117", "M118", "M486", "M555", "M862")          # their words are names and messages
+
+
+def plain(text: str) -> str:
+    """The same lines as a slicer writes them: without line numbers and checksums, a space before each word, capital
+    letters, lengths in mm. Line for line, so a line's number stays its own; ordinary files come back as they are."""
+    if not _UNUSUAL.search(text):
+        return text
+    out, inches = [], False
+    for raw in text.split("\n"):
+        code, sep, comment = raw.partition(";")
+        code = re.sub(r"\*\d+\s*$", "", re.sub(r"^\s*[Nn]\d+\s*", "", code)) if re.match(r"\s*[Nn]\d", code) else code
+        head = re.match(r"\s*([GMTgmt])\s*(\d+)((?:\.\d+)?)(.*)", code, re.S)
+        if head:
+            name, rest = f"{head.group(1).upper()}{int(head.group(2))}{head.group(3)}", head.group(4)
+            if not name.startswith(_FREE_TEXT):
+                rest = re.sub(r"\([^)]*\)", " ", rest)          # a remark the way CAM programs write it
+                rest = re.sub(r"\s*([A-Z])\s*\+?(?=[-.\d])", r" \1", rest.upper())
+                if name in ("G20", "G21"):
+                    inches = name == "G20"
+                elif inches and name in ("G0", "G1", "G2", "G3", "G92"):
+                    rest = _LENGTHS.sub(lambda m: f"{m.group(1)}{float(m.group(2)) * 25.4:.6f}", rest)
+            elif rest and not rest[0].isspace():
+                rest = " " + rest
+            code = name + rest
+        out.append(code + sep + comment)
+    return "\n".join(out)
+
+
 SUPPORT_FEATURES = ("Support material", "Support material interface")
 BRIM_FEATURES = ("Skirt/Brim", "Skirt", "Brim")
 
@@ -61,6 +96,7 @@ class GCodeModel:
     final_retraction: float                   # a retraction at the end never primed again (<= 0)
     features_known: bool
     unknown_features: Dict[str, int] = field(default_factory=dict)
+    unread: bool = False                      # the text has moves, and no filament was read from any
     m73_marks: List[Tuple[int, float]] = field(default_factory=list)   # (layer index at the line, M73 R in seconds); -1 before the first layer
 
     @property
@@ -134,6 +170,8 @@ def parse(text: str) -> GCodeModel:
     feed = 0.0                                 # modal feedrate, mm/min
     parking = 0.0                              # seconds since the layer's last extrusion
     m73_marks: List[Tuple[int, float]] = []
+    relative_xyz = False                       # G91: X, Y and Z words are offsets; M82/M83 alone say it of E
+    text = plain(text)
     has_layer_comments = ";LAYER_CHANGE" in text   # then extrusion before the first one is priming, layer -1
 
     def start_layer(zv: Optional[float], h: Optional[float]) -> None:
@@ -176,6 +214,8 @@ def parse(text: str) -> GCodeModel:
             relative_e = False
         elif head == "M83":
             relative_e = True
+        elif head in ("G90", "G91"):
+            relative_xyz = head == "G91"
         elif head == "M486":
             rest = code[4:].lstrip()
             if rest.startswith("A"):
@@ -203,13 +243,17 @@ def parse(text: str) -> GCodeModel:
             words = dict((k, float(v)) for k, v in _WORD.findall(code[3:]))
             if "E" in words:
                 e_abs = words["E"]
+            x, y, z = words.get("X", x), words.get("Y", y), words.get("Z", z)
         elif head in ("G10", "G11"):
             de = -retract_len if head == "G10" else retract_len
             net += de
             trailing_retraction = trailing_retraction + de if head == "G10" else 0.0
         elif head in ("G0", "G1", "G2", "G3"):
             words = dict((k, float(v)) for k, v in _WORD.findall(code[len(head):]))
-            nx, ny, nz = words.get("X", x), words.get("Y", y), words.get("Z", z)
+            if relative_xyz:
+                nx, ny, nz = x + words.get("X", 0.0), y + words.get("Y", 0.0), z + words.get("Z", 0.0)
+            else:
+                nx, ny, nz = words.get("X", x), words.get("Y", y), words.get("Z", z)
             de = 0.0
             if "E" in words:
                 if relative_e:
@@ -258,7 +302,7 @@ def parse(text: str) -> GCodeModel:
             x, y = nx, ny
     if layers:                                       # raising the head at the end is no part of the last layer
         layers[-1].time_est -= parking
-    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, m73_marks)
+    return GCodeModel(layers, paths, objects, net, trailing_retraction, features_known, unknown, not paths and bool(_MOVES.search(text)), m73_marks)
 
 
 _KNOWN = {

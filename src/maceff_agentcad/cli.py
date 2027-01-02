@@ -1350,6 +1350,12 @@ def _warn_cut(path, cut):
         print(f"Warning: {path} is cut short: {cut}. What follows is about what is there", file=sys.stderr)
 
 
+def _warn_unread(path, model):
+    if model.unread:
+        print(f"Warning: {path} has moves, but no filament was read from any: either it lays none, or it is written in a way "
+              "not known here. The figures that follow are not about a print", file=sys.stderr)
+
+
 def cmd_gcode_summary(args):
     """Layers, filament, and extrusion by object and feature of a sliced file."""
     from maceff_agentcad.gcode import layertime, sliced
@@ -1362,6 +1368,7 @@ def cmd_gcode_summary(args):
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(2)
     _warn_cut(path, loaded.cut_short)
+    _warn_unread(path, loaded.model)
     stated = loaded.stated.get(sliced.FILAMENT_KEY)
     if args.json:
         print(json.dumps(s, indent=2))
@@ -1786,6 +1793,7 @@ def cmd_gcode_view(args):
     if out.suffix.lower() not in (".html", ".htm"):      # a page is opened by its extension
         out = out.with_name(out.name + ".html")
     m = model.parse(_read_sliced(_sliced_text, path))
+    _warn_unread(path, m)
     contacts = []
     if args.placement:
         from maceff_agentcad.gcode import supports
