@@ -114,8 +114,6 @@ def load_shape(source: Path, defines: Optional[Dict[str, str]] = None):
                 raise FileError(f"{source.name}: {e}") from e                  # it ran, and left no part
         for w in warnings:
             print(f"maceff_agentcad probe: {w}", file=sys.stderr)
-        if getattr(shape, "_wrapped", None) is None or not shape.vertices() and not shape.faces():
-            raise FileError(f"{source.name}: it ran, and the part it gives is empty: there is no shape in it")
         return shape
     raise FileError(f"{source}: probes read STEP or build123d programs exactly (probe section and probe rays also read "
                      f"an STL); no other kind of file is read: export the part as STEP or STL")

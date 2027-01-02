@@ -216,7 +216,7 @@ def _head(t, m: _Hole, up: bool) -> Tuple[float, str]:
     if m.narrow is not None:
         whole, _ = hw._joined(m.hole, m.narrow)
         for seat in hw._heads(t, m.across, m.hole, m.narrow, m.change)[1]:
-            if seat["above"] is m.outward(up):
+            if seat["above"] is m.outward(up) and seat["head"] is not None:
                 face = whole["high"] if seat["above"] else whole["low"]
                 return m.at(face - seat["deep"] if seat["above"] else face + seat["deep"]), f"{seat['head'].replace('with ', '', 1)} of part {m.part}" \
                     if "pocket" in seat["head"] else f"a countersunk head in part {m.part}"
@@ -231,6 +231,12 @@ def _nut(size: str, m: _Hole, up: bool) -> Optional[float]:
 def _shut(m: _Hole, up: bool) -> bool:
     """Whether this hole's outer end lies inside the part, with no pocket behind a bridging layer: no head or nut gets to it."""
     return m.hole["open"][1 if m.outward(up) else 0] is False and not _skins(m)
+
+
+def _kept_out(t, m: _Hole, up: bool) -> bool:
+    """Whether something stands in the pocket at this hole's outer end, so that no head sits there."""
+    seats = [s["head"] for s in hw._heads(t, m.across, m.hole, m.narrow, m.change)[1] if s["above"] is m.outward(up)] if m.narrow is not None else []
+    return None in seats and not any(seats)
 
 
 def _skins(m: _Hole) -> List[Mapping[str, Any]]:
@@ -265,7 +271,7 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
         nuts = {up: _far_nut(size, members, up) for up in (False, True)}
         sunk = {up: at is not None for up, (at, _) in nuts.items()}
         up = not sunk[True] or sunk[False]
-        shut = {False: _shut(first, False), True: _shut(last, True)}
+        shut = {False: _shut(first, False) or _kept_out(t, first, False), True: _shut(last, True) or _kept_out(t, last, True)}
         if shut[True] is not shut[False]:                    # no head at the bottom of a blind hole
             up = shut[False]
         elif not sunk[True] and not sunk[False]:       # the head goes where there is a seat for it
@@ -274,6 +280,8 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     top, end = (last, first) if up else (first, last)
     if _shut(top, up):
         return up, [f"the hole ends inside part {top.part}, where the screw's head would have to be: nothing holds the screw"], False
+    if _kept_out(t, top, up):
+        return up, [f"something stands in the pocket of part {top.part} where the screw's head has to sit: no head goes in"], False
     if holds is None and not sunk[not up] and _shut(end, not up):
         return up, [f"the hole ends inside part {end.part} and has no thread, insert or nut: nothing holds the screw"], False
     begins, seated = _head(t, top, up)

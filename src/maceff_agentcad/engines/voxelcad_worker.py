@@ -372,7 +372,6 @@ def _export(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
     t0 = time.time()
     model.export(path, **_surface_kwargs(job, model))
     if os.path.exists(path) and os.path.getsize(path) > 0:
-        out["output_path"] = path
         out["facet_count"] = _stl_facets(path)
         out["metadata"]["surface"] = _surface_record(job, model, triangles=out["facet_count"], seconds=round(time.time() - t0, 3))
         from maceff_agentcad.meshmeasure import measure_stl
@@ -383,6 +382,10 @@ def _export(model, job: Dict[str, Any], out: Dict[str, Any]) -> None:
             out["metadata"]["counts_error"] = stl.get("counts_error") or stl.get("mesh_error") or "the STL was not counted"
         # a VoxelCAD that has the warning compares every mesh it exports with the voxels
         out["metadata"]["mesh_checked"] = hasattr(sys.modules.get("voxelcad"), "ThinWallWarning")
+        if out["facet_count"]:
+            out["output_path"] = path
+        else:
+            out["errors"].append("the mesh is empty: nothing of the part is left to export")
     else:
         out["errors"].append("VoxelCAD produced no STL file")
 
