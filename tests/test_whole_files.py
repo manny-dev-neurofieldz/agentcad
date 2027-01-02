@@ -145,8 +145,10 @@ def call(folder, *args, room=None):
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)        # the write fails, as on a full disk; the writer lives
         if room:
             resource.setrlimit(resource.RLIMIT_FSIZE, (room, room))
+    # without room a coverage recorder in the command would run out of it too, and that isn't what is asked
+    env = {k: v for k, v in os.environ.items() if not (room and k.startswith("COVERAGE_"))}
     return subprocess.run([sys.executable, "-c", "from maceff_agentcad.cli import main; main()", *map(str, args)], cwd=folder, capture_output=True, text=True,
-                          preexec_fn=held, timeout=300)
+                          preexec_fn=held, timeout=300, env=env)
 
 
 @pytest.mark.parametrize("name", ["ball.stl", "ball.step", "ball.3mf", "ball.gcode", "ball.html"])
