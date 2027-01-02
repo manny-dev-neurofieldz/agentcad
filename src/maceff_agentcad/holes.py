@@ -128,13 +128,21 @@ def _whole_pieces(pieces: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def _chains(pieces: Sequence[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
-    """Pieces that meet end to end."""
-    out: List[List[Dict[str, Any]]] = []
-    for p in pieces:
-        if out and abs(out[-1][-1]["high"] - p["low"]) < SAME_MM:
-            out[-1].append(p)
-        else:
-            out.append([p])
+    """Pieces that meet end to end. Where more than one could follow, those whose widths are nearest belong together, the
+    same from either side. Another piece that lies over the same stretch of the axis, a ball in a ring of roundings, parts
+    none."""
+    after: Dict[int, int] = {}
+    for _, i, k in sorted((round(abs(p["r_high"] - q["r_low"]), 6), i, k) for i, p in enumerate(pieces) for k, q in enumerate(pieces)
+                          if i != k and abs(p["high"] - q["low"]) < SAME_MM):
+        if i not in after and k not in after.values():
+            after[i] = k
+    out = []
+    for i in sorted(set(range(len(pieces))) - set(after.values()), key=lambda i: pieces[i]["low"]):
+        chain = [pieces[i]]
+        while i in after:
+            i = after[i]
+            chain.append(pieces[i])
+        out.append(chain)
     return out
 
 
@@ -510,8 +518,8 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                     continue                       # a dimple or a ball, or a cone standing by itself
                 low, high = chain[0]["low"], chain[-1]["high"]
                 what = "hole" if hollow else "round"
-                if hollow and _inside(solid, _along(foot, d, (straight[0]["low"] + straight[0]["high"]) / 2)):
-                    what = "groove"                # it goes round a core
+                if hollow and all(_inside(solid, _along(foot, d, p["low"] + (p["high"] - p["low"]) * k)) for p in straight for k in (0.1, 0.3, 0.5, 0.7, 0.9)):
+                    what = "groove"                # it goes round a core; a domed floor or a pin across fills a part of it
                 found.append({"what": what, "foot": foot, "axis": d, "low": low, "high": high, "steps": chain,
                               "open": _ends(solid, d, _over_the_end(foot, d, low, chain[0]["r_low"]),
                                             _over_the_end(foot, d, high, chain[-1]["r_high"])) if what == "hole" else None,
