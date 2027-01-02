@@ -1354,6 +1354,8 @@ def _warn_unread(path, model):
     if model.unread:
         print(f"Warning: {path} has moves, but no filament was read from any: either it lays none, or it is written in a way "
               "not known here. The figures that follow are not about a print", file=sys.stderr)
+    elif not model.paths:
+        print(f"Warning: {path} prints nothing: no move in it lays filament. Is it a sliced file?", file=sys.stderr)
 
 
 def cmd_gcode_summary(args):
@@ -1628,6 +1630,7 @@ def _supports_report(args, read):
     from maceff_agentcad.gcode import supports
 
     path, cd, parsed, placement = read
+    _warn_unread(path, parsed)
     stl_root = _stl_places(args)
     meshes = {}
     # judged before either output is written, so --json and the text agree on the region of each contact and on the
@@ -1849,12 +1852,14 @@ def _deviation_detail(label, d):
 
 def _print_changes(res, shown=12):
     """What differs between the two parts, in words: the measures, then the faces."""
+    from maceff_agentcad import changes
     faces = res.get("faces") or {}
     if faces.get("same_part") and not faces["motion"]:
         print("the same part: every face of one is a face of the other, in its place to 0.005 mm")
         return
     if faces.get("same_part"):
-        print(f"the same part, {faces['motion']}: every face of one is a face of the other")
+        print(f"the same part, {faces['motion']}: every face of one is a face of the other"
+              + (f"; {changes.OTHER_HAND}" if faces.get("other_hand") else ""))
         return
     lines = res.get("differences", []) + [c["sentence"] for c in faces.get("changes", [])]
     if faces.get("note"):

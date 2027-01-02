@@ -555,6 +555,11 @@ def test_a_timeout_kills_the_whole_group_after_a_term(fake, cases, tmp_path, mon
     assert (next(logs.iterdir())).read_text() == "TERM"          # the session got a SIGTERM before any SIGKILL
 
 
+def _numbers(pids):
+    """The process numbers written so far: a file is there a moment before its number is."""
+    return [int(text) for text in (f.read_text() for f in pids.iterdir()) if text]
+
+
 def _start_tool(tmp_path, fake, jobs=2, ncases=4, group=False):
     toml = tmp_path / "many.toml"
     toml.write_text("".join(f'[[cases]]\nname = "c{i}"\nmode = "bare"\nquestion = "q"\nfinal_matches = ["done"]\n\n'
@@ -565,7 +570,7 @@ def _start_tool(tmp_path, fake, jobs=2, ncases=4, group=False):
     tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
                              str(tmp_path / "out"), "--claude", fake, "--jobs", str(jobs)],
                             env=env, start_new_session=group, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    assert _wait(lambda: len(list(pids.iterdir())) >= jobs), "the sessions never started"
+    assert _wait(lambda: len(_numbers(pids)) >= jobs), "the sessions never started"
     return tool, pids
 
 
@@ -573,7 +578,7 @@ def _start_tool(tmp_path, fake, jobs=2, ncases=4, group=False):
                                        (signal.SIGHUP, False)])
 def test_a_signal_kills_every_session_and_starts_no_queued_case(sig, group, fake, tmp_path):
     tool, pids = _start_tool(tmp_path, fake, group=group)
-    running = [int(f.read_text()) for f in pids.iterdir()]
+    running = _numbers(pids)
     assert all(_alive(p) for p in running)
     if group:
         os.killpg(tool.pid, sig)               # as a terminal does: the tool and the sessions' parent group
@@ -612,8 +617,8 @@ def test_a_second_signal_while_stopping_does_not_abandon_the_kill(fake, tmp_path
     tool = subprocess.Popen([sys.executable, str(ROOT / "tools" / "acceptance.py"), "run", str(toml), "--out",
                              str(tmp_path / "out"), "--claude", fake, "--jobs", "3"],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    assert _wait(lambda: len(list(pids.iterdir())) >= 3), "the sessions never started"
-    running = [int(f.read_text()) for f in pids.iterdir()]
+    assert _wait(lambda: len(_numbers(pids)) >= 3), "the sessions never started"
+    running = _numbers(pids)
     start = time.time()
     tool.send_signal(signal.SIGTERM)
     time.sleep(0.5)
@@ -739,7 +744,7 @@ def test_a_signal_during_the_plugin_export_stops_cleanly(tmp_path):
 
 def test_sigquit_stops_like_term(fake, tmp_path):
     tool, pids = _start_tool(tmp_path, fake)
-    running = [int(f.read_text()) for f in pids.iterdir()]
+    running = _numbers(pids)
     tool.send_signal(signal.SIGQUIT)
     assert tool.wait(timeout=20) == 128 + int(signal.SIGQUIT)
     assert _wait(lambda: not any(_alive(p) for p in running), 5), "a session survived"
@@ -749,7 +754,7 @@ def test_sigquit_stops_like_term(fake, tmp_path):
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux only")
 def test_a_killed_tool_does_not_leave_its_sessions(fake, tmp_path):
     tool, pids = _start_tool(tmp_path, fake)
-    running = [int(f.read_text()) for f in pids.iterdir()]
+    running = _numbers(pids)
     try:
         tool.kill()
         tool.wait(timeout=10)
@@ -1058,8 +1063,8 @@ def _patched_tool(tmp_path, fake, jobs, ncases, first_fails=True):
 
 def test_a_launch_failure_is_a_clean_status_and_a_stop_still_kills_the_rest(fake, tmp_path):
     tool, pids = _patched_tool(tmp_path, fake, jobs=2, ncases=2)
-    assert _wait(lambda: len(list(pids.iterdir())) >= 1), "the second session never started"
-    running = [int(f.read_text()) for f in pids.iterdir()]
+    assert _wait(lambda: len(_numbers(pids)) >= 1), "the second session never started"
+    running = _numbers(pids)
     runs = tmp_path / "out" / "runs"
 
     def failed():
