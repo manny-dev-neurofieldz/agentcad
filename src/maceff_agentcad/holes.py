@@ -555,6 +555,27 @@ def _walls(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[Dict[str,
     return out
 
 
+def _leans(solid: _Material, hole: Mapping[str, Any]) -> List[Optional[float]]:
+    """How many degrees the face round each end of a hole leans from square to it; None where the end isn't open, or where
+    what lies round it is no one flat face: a step, an edge near by, a round body."""
+    import numpy as np
+    d, out = hole["axis"], []
+    for i, (at, side) in enumerate(((hole["low"], -1.0), (hole["high"], 1.0))):
+        mouth = hole["steps"][-1]["r_high"] if i else hole["steps"][0]["r_low"]
+        radius = 1.3 * mouth + 0.2
+        ring = _over_the_end(hole["foot"], d, at + side * 2 * radius, radius / 0.8, 16)[1:]
+        far = [None if _inside(solid, p) else solid.reach(p, [-side * c for c in d]) for p in ring] if hole["open"][i] is not False else [None]
+        if None in far:
+            out.append(None)
+            continue
+        turn = 2 * np.pi * np.arange(16) / 16
+        flat = np.column_stack([np.cos(turn), np.sin(turn), np.ones(16)])
+        plane = np.linalg.lstsq(flat, np.array(far), rcond=None)[0]
+        level = np.abs(flat @ plane - far).max() < 0.02
+        out.append(math.degrees(math.atan(math.hypot(plane[0], plane[1]) / radius)) if level else None)
+    return out
+
+
 def _of_solid(solid) -> List[Dict[str, Any]]:
     faces, flat = _round_faces(solid), _flat_faces(solid)
     solid = _Material(solid)
@@ -587,6 +608,7 @@ def _of_solid(solid) -> List[Dict[str, Any]]:
                 if p["kind"] in ("cylinder", "cone") and min(p["r_low"], p["r_high"]) > least - SAME_MM and max(p["r_low"], p["r_high"]) > least + SAME_MM:
                     p["clear"] = _clear(solid, h, p)
             h["shell"] = cache(partial(_shell, solid, foot, d))
+            h["leans"] = cache(partial(_leans, solid, h))
             h["walls"] = cache(partial(_walls, solid, h))          # slow to measure, and asked for a few holes only
         round_ones = [p for p in rounds if p["kind"] == "cylinder"]
         halves += [(d, dict(p, foot=foot)) for p in pieces

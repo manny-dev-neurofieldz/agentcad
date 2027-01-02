@@ -285,6 +285,8 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
     if holds is None and not sunk[not up] and _shut(end, not up):
         return up, [f"the hole ends inside part {end.part} and has no thread, insert or nut: nothing holds the screw"], False
     begins, seated = _head(t, top, up)
+    leans = hw.tilted(t, top.hole, top.outward(up)) if "on the face" in seated else ""
+    leaning = [f"under the head, on part {top.part}, {leans}"] if leans else []
     sign = -1.0 if up else 1.0
 
     def into(height: float) -> float:
@@ -329,12 +331,12 @@ def _length(size: str, members: Sequence[_Hole], solids, long: Optional[float]) 
             [v for v in USUAL if needs - 1e-6 <= v <= most + hw.NEAR_MM][:1]             # a shallow hole: what still holds
     begin = f"with {seated}"
     if long is not None:
-        return up, [*filter(None, [shallow]), f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
+        return up, [*leaning, *filter(None, [shallow]), f"{long:g} long, {begin}, it " + (f"is {long - most:.2f} too long: it meets material before its head sits" if long > most + hw.NEAR_MM else does(long))], \
             not shallow and needs - 1e-6 <= long <= most + hw.NEAR_MM
     limit = f", {most:.2f} at most" if most < math.inf and holds is None else ""
     usual = f"; of the usual lengths {' or '.join(f'{v:g}' for v in fits)}" if fits else \
         f"; longer than the usual lengths, which end at {USUAL[-1]}" if needs > USUAL[-1] else "; no usual length fits"
-    return up, [*filter(None, [shallow]), f"length, {begin}: {what}{limit}{usual}"], bool(fits) and not shallow
+    return up, [*leaning, *filter(None, [shallow]), f"length, {begin}: {what}{limit}{usual}"], bool(fits) and not shallow
 
 
 def _told(size: str, members: Sequence[_Hole], solids, long: Optional[float]) -> Dict[str, Any]:
